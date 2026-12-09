@@ -94,7 +94,7 @@ password prompt. VIA is then `NAME-old`.
 ## 3. Download the installer
 
 ```sh
-curl -fL -o ~/Downloads/SecondKey-0.8.18.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.8.18/SecondKey-0.8.18.pkg
+curl -fL -o ~/Downloads/SecondKey-0.9.0.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.9.0/SecondKey-0.9.0.pkg
 ```
 
 ## 4. Give the person one command to run
@@ -102,7 +102,7 @@ curl -fL -o ~/Downloads/SecondKey-0.8.18.pkg https://github.com/secondkey-sh/sec
 Fill in KEY, NAME, ADDRESS and USER from step 2:
 
 ```sh
-sudo installer -pkg ~/Downloads/SecondKey-0.8.18.pkg -target / && sudo /Library/SecondKey/setup.sh --key KEY --servers "NAME=ADDRESS" --users USER --notify ntfy --no-install --ssh-config 2>&1 | tee ~/secondkey-setup.log
+sudo installer -pkg ~/Downloads/SecondKey-0.9.0.pkg -target / && sudo /Library/SecondKey/setup.sh --key KEY --servers "NAME=ADDRESS" --users USER --notify ntfy --no-install --ssh-config 2>&1 | tee ~/secondkey-setup.log
 ```
 
 The package is not signed. `installer` installs it anyway; only Finder warns about it.
@@ -268,8 +268,8 @@ replaces it.
 **Before version 0.4.3**, `purge` left more behind. Install the newest package first, then purge:
 
 ```sh
-curl -fL -o ~/Downloads/SecondKey-0.8.18.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.8.18/SecondKey-0.8.18.pkg
-sudo installer -pkg ~/Downloads/SecondKey-0.8.18.pkg -target / && sudo /Library/SecondKey/setup.sh purge
+curl -fL -o ~/Downloads/SecondKey-0.9.0.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.9.0/SecondKey-0.9.0.pkg
+sudo installer -pkg ~/Downloads/SecondKey-0.9.0.pkg -target / && sudo /Library/SecondKey/setup.sh purge
 ```
 
 # If something does not work

@@ -19,8 +19,8 @@ echo "latest release:  ${onsite:-could not read $RELEASES/latest/download/latest
 echo "installed here:  ${here:-nothing in /Library/SecondKey}"
 echo "pages name:      $pages"
 
-# The newest of the tag and the latest release, plus one in the last place.
-newest=$(printf '%s\n%s\n' "${tagged:-0.0.0}" "${onsite:-0.0.0}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+# The newest of the tag, the latest release and what this Mac runs, plus one in the last place.
+newest=$(printf '%s\n%s\n%s\n' "${tagged:-0.0.0}" "${onsite:-0.0.0}" "$(echo "$here" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || echo 0.0.0)" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
 next=$(echo "$newest" | awk -F. '{print $1 "." $2 "." $3 + 1}')
 echo "next version:    $next  (a new feature area may want the middle number instead)"
 

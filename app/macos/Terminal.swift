@@ -1,0 +1,305 @@
+// Opening a command in the person's terminal app: for connecting with ssh, and for commands
+// that may need them to type something (a password, a host key answer).
+
+import AppKit
+import SwiftUI
+
+enum TerminalApp: String, CaseIterable, Identifiable {
+    case terminal = "com.apple.Terminal"
+    case iterm = "com.googlecode.iterm2"
+    case ghostty = "com.mitchellh.ghostty"
+    case wezterm = "com.github.wez.wezterm"
+    case alacritty = "org.alacritty"
+    case kitty = "net.kovidgoyal.kitty"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .terminal: return "Terminal"
+        case .iterm: return "iTerm2"
+        case .ghostty: return "Ghostty"
+        case .wezterm: return "WezTerm"
+        case .alacritty: return "Alacritty"
+        case .kitty: return "kitty"
+        }
+    }
+
+    var url: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue) }
+
+    static var installed: [TerminalApp] { allCases.filter { $0.url != nil } }
+
+    // The one chosen in the window, if it is still installed; else Terminal.
+    static var chosen: TerminalApp {
+        if let raw = UserDefaults.standard.string(forKey: "terminal"), let t = TerminalApp(rawValue: raw), t.url != nil {
+            return t
+        }
+        return .terminal
+    }
+
+    // iTerm2 asks before it runs a file another app opens in it. Asked through its scripting
+    // instead, it opens a window and types the script's path, with no such question. The script
+    // takes the place of the window's shell (exec), so the window ends with it: an unlock the
+    // script asks for is then for that window's connection, not for the shell left behind; macOS asks
+    // once whether SecondKey may control iTerm2 (again after each rebuild, as the app is signed
+    // ad hoc). If that is refused, opening the file is the way left.
+    private func runInITerm(_ script: URL) -> Bool {
+        guard script.path.range(of: "^[A-Za-z0-9/._-]+$", options: .regularExpression) != nil else { return false }
+        let source = """
+            tell application id "\(rawValue)"
+                activate
+                set w to (create window with default profile)
+                tell current session of w to write text "exec '\(script.path)'"
+            end tell
+            """
+        var err: NSDictionary?
+        _ = NSAppleScript(source: source)?.executeAndReturnError(&err)
+        return err == nil
+    }
+
+    // Runs an executable script in a new window. Terminal and iTerm2 run a .command file they
+    // are asked to open; the others take the program to run as an argument. None of these
+    // needs permission to control another app.
+    func run(_ script: URL) throws {
+        guard let app = url else { throw ProvisionError.failed("\(title) is not installed.") }
+        let extra: [String]
+        switch self {
+        case .iterm where runInITerm(script):
+            return
+        case .terminal, .iterm:
+            NSWorkspace.shared.open([script], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            return
+        case .ghostty, .alacritty: extra = ["-e", script.path]
+        case .kitty: extra = [script.path]
+        case .wezterm: extra = ["start", "--", script.path]
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = ["-na", app.path, "--args"] + extra
+        try p.run()
+    }
+}
+
+extension Program {
+    // Writes `secondkey ARGS` lines into a script that removes itself, and runs it in the chosen
+    // terminal. Every value is checked to be plain text first, so nothing in it is read by the
+    // shell as anything but a word.
+    // holdOnFailure: when the last command fails, the window stays open to show why.
+    // sudo: the commands run as root, and sudo asks for the password in that window.
+    // via: the commands run on another Mac, through `ssh -t via`, with the program installed there.
+    static func openInTerminal(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil) throws {
+        let script = try terminalScript(commands, pause: pause, holdOnFailure: holdOnFailure, sudo: sudo, via: via)
+#if TESTS
+        // The tests open no window: they read the script that would have run.
+        TestRecord.terminalScripts.append(script)
+#else
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("secondkey-app", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = dir.appendingPathComponent("secondkey-\(UUID().uuidString.prefix(8)).command")
+        try script.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        try TerminalApp.chosen.run(file)
+#endif
+    }
+
+    // The script openInTerminal runs.
+    static func terminalScript(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil) throws -> String {
+        guard (commands.joined() + (via.map { [$0] } ?? [])).allSatisfy({ $0.range(of: "^[A-Za-z0-9._=:,@ -]+$", options: .regularExpression) != nil }) else {
+            throw ProvisionError.badInput("a name has characters the app will not put in a script")
+        }
+        let ssh = via.map { ["/usr/bin/ssh", "-t", "--", $0] } ?? []
+        let lines = commands.map { (sudo ? "sudo " : "") + (ssh + [installed] + $0).map { "'\($0)'" }.joined(separator: " ") }
+        var body = lines.joined(separator: "\n")
+        // On the last command, before the pause's lines: else a failure would say Done.
+        if holdOnFailure {
+            body += " || { s=$?; echo; echo \"It ended with status $s. Press Return to close this window.\"; read _; exit $s; }"
+        }
+        var script = "#!/bin/sh\nrm -f \"$0\"\n" + body + "\n"
+        if pause { script += "echo\necho 'Done. You can close this window.'\n" }
+        return script
+    }
+
+    // `secondkey ssh` to one of a key's servers, in a new terminal window. Unless an unlock
+    // already covers that window (one for any program), it asks for an unlock of that server
+    // only and waits there for the phone. The unlock is tied to that one ssh, so no other program
+    // can use it, and it ends when the connection does.
+    static func connect(key: String, server: String, user: String?, limit: Int?, usual: Int? = nil) throws {
+        try openInTerminal([connectArgs(key: key, server: server, user: user, limit: limit, usual: usual)], pause: false, holdOnFailure: true)
+    }
+
+    static func connectArgs(key: String, server: String, user: String?, limit: Int?, usual: Int? = nil) -> [String] {
+        // The key's usual time, else the app's. `secondkey ssh --for` is not cut to the key's
+        // limit, so the app cuts it here.
+        let seconds = min(max(usual ?? Prefs.connectSeconds, 60), limit ?? .max)
+        // A user goes in as user@server, which ssh prefers to the User line of SecondKey's entry.
+        // --scope process: the unlock is for this one command, which becomes ssh, so it ends with
+        // the connection even while the window stays open to show why ssh failed.
+        var args = ["ssh", "--key", key, "--scope", "process", "--for", "\(max(seconds / 60, 1))m",
+                    "--reason", "ssh \(server), from the SecondKey app"]
+        args.append(user.map { "\($0)@\(server)" } ?? server)
+        return args
+    }
+}
+
+extension AgentKey {
+    // The servers Connect can go to: all of the key's. A window asks for its own unlock.
+    var connectable: [String] { hostNames }
+}
+
+// Connect to a server of a key: one button for one server and one user, else a menu.
+struct ConnectButton: View {
+    @EnvironmentObject var store: Store
+    let key: AgentKey
+    var servers: [String]? = nil
+    var prominent = false
+    // fill: as wide as the place it is given, button and menu alike, for a column of them.
+    var fill = false
+
+    var body: some View {
+        // A git host is for git, not a login: nothing to connect to.
+        // Nor is an AWS account.
+        if !key.isGit && !key.isCloud { button }
+    }
+
+    private var button: some View {
+        let list = servers ?? key.connectable
+        return Group {
+            if list.count == 1 && key.usersOn(list[0]).count <= 1 {
+                Button { go(list[0], key.usersOn(list[0]).first) } label: {
+                    Label("Connect", systemImage: "terminal").frame(maxWidth: fill ? .infinity : nil)
+                }
+            } else if fill {
+                // In a column: the same button as the rows above and below, and the choice of
+                // server and user opens under it.
+                ConnectChoices(choices: list.flatMap { s -> [ConnectChoice] in
+                    let users = key.usersOn(s)
+                    if users.count <= 1 { return [ConnectChoice(title: s) { go(s, users.first) }] }
+                    return users.map { u in ConnectChoice(title: "\(u)@\(s)") { go(s, u) } }
+                })
+            } else {
+                Menu {
+                    ForEach(list, id: \.self) { s in
+                        // Who the key logs in as on this server; another of its servers may differ.
+                        let users = key.usersOn(s)
+                        if users.count <= 1 {
+                            // The key's one user, named: another key to this server may log in
+                            // as someone else, and then SecondKey's ssh_config names no user.
+                            Button(s) { go(s, users.first) }
+                        } else {
+                            ForEach(users, id: \.self) { u in Button("\(u)@\(s)") { go(s, u) } }
+                        }
+                    }
+                } label: { Label("Connect", systemImage: "terminal") }
+                .fixedSize()
+            }
+        }
+        .help("Opens ssh in \(TerminalApp.chosen.title). The window asks your phone for an unlock only it can use, "
+            + "which ends when you disconnect.")
+        .disabled(list.isEmpty)
+        .modifier(Prominent(on: prominent))
+    }
+
+    private func go(_ server: String, _ user: String?) {
+        do { try Program.connect(key: key.name, server: server, user: user, limit: parseGoDuration(key.maxTtl), usual: parseGoDuration(key.defaultTtl)) } catch {
+            store.note(key.name, error.localizedDescription, .problem)
+        }
+    }
+}
+
+// Connect to one server with whichever key opens it: one button when there is one key and one
+// user, else a menu of user and key. Only confirmed keys are offered.
+struct ServerConnectButton: View {
+    @EnvironmentObject var store: Store
+    let server: String
+    let keyNames: [String]
+    // fill: as wide as the place it is given, for a column of them.
+    var fill = false
+
+    private struct Way: Hashable {
+        let key: String
+        let user: String?
+        let limit: Int?
+        let usual: Int?
+    }
+
+    private var ways: [Way] {
+        store.keys.filter { keyNames.contains($0.name) && $0.status == "ready" && !$0.isGit && !$0.isCloud }.flatMap { k -> [Way] in
+            let limit = parseGoDuration(k.maxTtl), usual = parseGoDuration(k.defaultTtl)
+            let users = k.usersOn(server)
+            return users.isEmpty ? [Way(key: k.name, user: nil, limit: limit, usual: usual)]
+                : users.map { Way(key: k.name, user: $0, limit: limit, usual: usual) }
+        }
+    }
+
+    var body: some View {
+        let ways = ways
+        Group {
+            if ways.count <= 1 {
+                Button { if let w = ways.first { go(w) } } label: {
+                    Label("Connect", systemImage: "terminal").frame(maxWidth: fill ? .infinity : nil)
+                }
+            } else if fill {
+                ConnectChoices(choices: ways.map { w in
+                    ConnectChoice(title: "\(w.user.map { $0 + "@" } ?? "")\(server) with key \(w.key)") { go(w) }
+                })
+            } else {
+                Menu {
+                    ForEach(ways, id: \.self) { w in
+                        Button("\(w.user.map { $0 + "@" } ?? "")\(server) with key \(w.key)") { go(w) }
+                    }
+                } label: { Label("Connect", systemImage: "terminal") }
+                .fixedSize()
+            }
+        }
+        .help(ways.isEmpty ? "No confirmed key opens this server yet."
+              : "Opens ssh in \(TerminalApp.chosen.title). The window asks your phone for an unlock only it can use, "
+                + "which ends when you disconnect.")
+        .disabled(ways.isEmpty)
+    }
+
+    private func go(_ w: Way) {
+        do { try Program.connect(key: w.key, server: server, user: w.user, limit: w.limit, usual: w.usual) } catch {
+            store.note(w.key, error.localizedDescription, .problem)
+        }
+    }
+}
+
+// One way to connect, where a key or a server has several.
+struct ConnectChoice: Identifiable {
+    let id = UUID()
+    let title: String
+    let go: () -> Void
+}
+
+// Connect as a plain button that fills its place, with the choices in a list under it. A menu
+// button draws differently from a button and will not take a width, so a column of the two
+// never lined up.
+struct ConnectChoices: View {
+    let choices: [ConnectChoice]
+    // Not @State: see LoginItemState in App.swift.
+    @StateObject private var shown = Shown()
+
+    var body: some View {
+        Button { shown.value = true } label: { Label("Connect", systemImage: "terminal").frame(maxWidth: .infinity) }
+            .popover(isPresented: $shown.value, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Connect to").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                    ForEach(choices) { c in
+                        Button { shown.value = false; c.go() } label: {
+                            Label(c.title, systemImage: "terminal").frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 6).padding(.vertical, 3).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8).frame(minWidth: 220, alignment: .leading)
+            }
+    }
+}
+
+private struct Prominent: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.buttonStyle(.borderedProminent).controlSize(.large) } else { content }
+    }
+}

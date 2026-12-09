@@ -1,0 +1,8 @@
+# SecondKey
+
+> Lets an AI agent use SSH on a person's servers only while they approve it with a passkey on their iPhone. The SSH key lives in the Mac's Secure Enclave.
+
+- [Instructions for AI agents](https://secondkey.secondstack.ai/agent.md): set up, bring servers in from ssh config, add and remove keys, uninstall, troubleshooting
+- [Quickstart for people](https://secondkey.secondstack.ai/)
+- [User guide](https://secondkey.secondstack.ai/guide.html): the Mac app, keys, one key or several, servers, importing from ssh config (secondkey import), where servers are written down (secondkey servers), unlocking (secondkey ssh, lock all), phones and the Mac's list of passkeys, notifications, install and update, what it protects against, commands
+- [Architecture](https://secondkey.secondstack.ai/architecture.html): the parts, what each holds, an unlock step by step

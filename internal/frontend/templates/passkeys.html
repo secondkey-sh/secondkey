@@ -1,0 +1,97 @@
+{{define "content"}}
+<h1>Passkeys</h1>
+<p class="hint">A passkey is what approves. Each of these can sign in as {{.Approver}} and approve anything.</p>
+{{if .V.Unknown}}
+<article class="card alert">
+  <header><h2>The Mac accepts {{if eq (len .V.Unknown) 1}}a passkey that is{{else}}passkeys that are{{end}} not on this page</h2></header>
+  <p class="means">{{range $i, $c := .V.Unknown}}{{if $i}}, {{end}}<span class="fp">{{$c}}</span>{{end}}</p>
+  <p class="hint">Removing a passkey here does not take it off the Mac's own list. If you removed it, finish at the Mac, in a terminal: <code>sudo secondkey trust remove CODE</code>. Until then the Mac would still unlock on its approval. If you never had a passkey with this code, something on the Mac put it there: remove it the same way, and treat the Mac as tampered with.</p>
+</article>
+{{end}}
+{{range .V.Passkeys}}
+<article class="card" data-card data-id="{{.Code}}">
+  <header>
+    <h2><b>{{if .Name}}{{.Name}}{{else}}Passkey{{end}}</b></h2>
+    {{if .Current}}<span class="tag mode-command">signed in with this one</span>{{end}}
+  </header>
+  <p class="hint">Code <span class="fp">{{.Code}}</span> · added <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time>{{if not .Used.IsZero}} · last used <time datetime="{{rfc .Used}}" data-rel>{{utc .Used}}</time>{{end}}{{if .Holds}} · holds a copy for {{range $i, $k := .Holds}}{{if $i}}, {{end}}{{$k}}{{end}}{{end}}</p>
+  {{if $.V.Reported}}{{if .Accepted}}<p class="hint"><span class="good">This Mac accepts it.</span> The Mac checks each approval against its own list of passkeys, which this page cannot change.</p>
+  {{else}}<p class="hint"><span class="bad">Not yet accepted by the Mac.</span> It can sign in here, but the Mac will not unlock a key on its approval. At the Mac, in a terminal, run <code>sudo secondkey trust add</code> and compare the code it shows with <span class="fp">{{.Code}}</span>.</p>{{end}}{{end}}
+  <details class="more"><summary>Rename or remove</summary>
+    <input type="text" name="name" maxlength="40" value="{{.Name}}" placeholder="For example: iPhone" aria-label="Name">
+    <div class="actions">
+      <button type="button" data-act="rename_passkey">Rename with passkey</button>
+      <button class="danger" type="button" data-act="remove_passkey"{{if le (len $.V.Passkeys) 1}} disabled{{end}}>Remove with passkey</button>
+    </div>
+    {{if le (len $.V.Passkeys) 1}}<p class="hint">This is your only passkey. Add another before removing it.</p>{{end}}
+  </details>
+  <p class="status" role="status"></p>
+</article>
+{{end}}
+{{if .V.TouchID}}
+<section>
+  <h2 class="section">Touch ID on the Mac</h2>
+  {{range .V.TouchID}}
+  <article class="card" data-card data-id="{{.Agent}}">
+    <header><h2><b>{{.Agent}}</b></h2>{{if .Allowed}}<span class="tag mode-command">allowed</span>{{end}}</header>
+    {{if .Allowed}}
+    <p class="hint">Touch ID on this Mac can approve unlocks: of its own keys, and of the keys of another Mac of yours that accepts it. Code <span class="fp">{{.Code}}</span>, allowed by {{.AllowedBy}}. A key kept only with passkeys needs a passkey once more, at its next unlock, before Touch ID can approve it.</p>
+    <p class="hint">Another Mac accepts it only when you say so there: run <code>sudo secondkey trust add</code> on that Mac and compare this code.</p>
+    <details class="more"><summary>Remove</summary>
+      <p class="hint">Touch ID stops approving at once. Turn it off in the Mac app too, so the Mac drops the key from its own list.</p>
+      <div class="actions"><button class="danger" type="button" data-act="remove_touch_id" data-code="{{.Code}}">Remove with passkey</button></div>
+    </details>
+    {{else}}
+    <p class="means">The Mac asks to approve unlocks with Touch ID. Its code is <span class="fp">{{.Code}}</span>.</p>
+    <p class="hint">Allow only if the SecondKey app on the Mac shows this same code and you just turned this on there. Anyone at the Mac with your fingerprint could then approve unlocks of its keys, and of the keys of any other Mac of yours that accepts it, for as long as asked, on all the servers asked for. Asked <time datetime="{{rfc .Offered}}" data-rel>{{utc .Offered}}</time>.</p>
+    <div class="actions">
+      <button class="primary" type="button" data-act="allow_touch_id" data-code="{{.Code}}">Allow with passkey</button>
+      <button type="button" data-act="remove_touch_id" data-code="{{.Code}}">Refuse with passkey</button>
+    </div>
+    {{end}}
+    <p class="status" role="status"></p>
+  </article>
+  {{end}}
+</section>
+{{end}}
+<section>
+  <h2 class="section">Notifications on this phone</h2>
+  <article class="card" data-card data-push-key="{{.V.PushKey}}">
+    <p class="hint">With SecondKey on your Home Screen, it can notify this phone itself: a tap on a notification opens it here, not in Safari. It carries the same fixed text and link as ntfy, encrypted on its way through Apple.</p>
+    <div data-push-install hidden>
+      <p class="hint">First put it on the Home Screen: in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Open SecondKey from there, sign in, and come back to this page.</p>
+    </div>
+    <div data-push-here hidden>
+      <div class="actions"><button class="primary" type="button" data-act="add_push">Turn on notifications</button></div>
+    </div>
+    <p class="hint" data-push-none hidden>This browser cannot get notifications from a website.</p>
+    {{range .V.Pushes}}
+    <div class="row-line">
+      <p class="hint">A device on {{.Service}}'s push service, turned on <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time> with {{if .ByName}}{{.ByName}}{{else}}passkey <span class="fp">{{.By}}</span>{{end}}</p>
+      {{if .Missed}}<p class="hint warn">It has not said it showed the last {{if eq .Missed 1}}notification{{else}}{{.Missed}} notifications{{end}}{{if not .Shown.IsZero}}; the last one it showed was <time datetime="{{rfc .Shown}}" data-rel>{{utc .Shown}}</time>{{end}}. If this is the phone in your hand, send a test. If none appears, tap Stop with passkey, then turn notifications on again.</p>
+      {{else if not .Shown.IsZero}}<p class="hint">It last showed a notification <time datetime="{{rfc .Shown}}" data-rel>{{utc .Shown}}</time>.</p>{{end}}
+      <div class="actions"><button type="button" data-push-test="{{.ID}}">Send a test</button><button type="button" data-act="remove_push" data-id="{{.ID}}">Stop with passkey</button></div>
+    </div>
+    {{end}}
+    <p class="status" role="status"></p>
+  </article>
+</section>
+<section>
+  <article class="card" data-card>
+    <details class="more fold" data-fold><summary>Add a passkey</summary>
+    <p class="hint">For another phone, a computer or a hardware key. You need a code from the Mac and a passkey you already have.</p>
+    <ol class="steps hint">
+      <li>On the Mac, in a terminal, run <code>sudo secondkey admin approver code {{.Approver}}</code> and leave it running.</li>
+      <li>Type the code it prints here and add. You get a link that works once, for ten minutes.</li>
+      <li>Once the new passkey is made, the Mac shows its code and asks whether this page shows the same. Your yes is what lets the Mac unlock on its approvals.</li>
+    </ol>
+    <input type="text" name="code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code from the Mac, like 7KQ4-M2XD" aria-label="Code from the Mac">
+    <div class="actions">
+      <button class="primary" type="button" data-act="add_passkey">Add with passkey</button>
+    </div>
+    <p class="status" role="status"></p>
+    <p class="hint">A page alone cannot add a passkey, so a page that was tampered with cannot add one either. A passkey that can hold keys' passwords is one this version of SecondKey made; one made earlier cannot be given that later, so add a new one. If every passkey is lost, <code>sudo secondkey admin approver add {{.Approver}}</code> enrols one from the Mac alone.</p>
+    </details>
+  </article>
+</section>
+{{end}}

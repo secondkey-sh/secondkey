@@ -1,0 +1,48 @@
+# Publishes site/ on GitHub Pages, at https://secondkey.secondstack.ai, with install.sh carrying
+# the release key from packaging/macos/release-signers. The packages are not here: they are
+# assets of the GitHub releases, which packaging/macos/release.sh makes on the owner's Mac.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - packaging/macos/install.sh
+      - packaging/macos/release-signers
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the site together
+        run: |
+          set -eu
+          mkdir _site
+          cp site/* _site/
+          line=$(cat packaging/macos/release-signers)
+          case "$line" in "secondkey-release "*) ;; *) echo "release-signers is not a release key" >&2; exit 1 ;; esac
+          sed "s|@SIGNERS@|$line|" packaging/macos/install.sh > _site/install.sh
+          if grep -q '@SIGNERS@' _site/install.sh; then echo "install.sh did not get the key" >&2; exit 1; fi
+          sh -n _site/install.sh
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

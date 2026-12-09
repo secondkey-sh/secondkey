@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User guide · SecondKey</title>
+<link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
+<meta name="description" content="How to use SecondKey day to day: the Mac app, keys and servers, bringing servers in from your ssh config, unlocking, phones and passkeys, notifications, updates, and what it protects against.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/">SecondKey</a><nav class="top" aria-label="Site"><a href="/">Quickstart</a><a href="/guide.html" aria-current="page">User guide</a><a href="/architecture.html">Architecture</a><a href="/agent.md">For AI agents</a></nav></div></header>
+<div class="layout">
+<nav class="toc" aria-label="On this page">
+  <p>On this page</p>
+  <ol>
+    <li><a href="#names">Names in this guide</a></li>
+    <li><a href="#how">How it works</a></li>
+    <li><a href="#app">The Mac app</a></li>
+    <li><a href="#keys">Keys</a></li>
+    <li><a href="#one-or-many">One key or several</a></li>
+    <li><a href="#servers">Servers</a></li>
+    <li><a href="#import">From your ssh config</a></li>
+    <li><a href="#unlock">Unlocking</a></li>
+    <li><a href="#ssh">Connecting with ssh</a></li>
+    <li><a href="#aws">AWS</a></li>
+    <li><a href="#agents">AI agents</a></li>
+    <li><a href="#phones">Phones and passkeys</a></li>
+    <li><a href="#notifications">Notifications</a></li>
+    <li><a href="#site">The approval site</a></li>
+    <li><a href="#protects">What it protects against</a></li>
+    <li><a href="#update">Install and update</a></li>
+    <li><a href="#settings">Settings by hand</a></li>
+    <li><a href="#uninstall">Uninstall</a></li>
+    <li><a href="#reference">Command reference</a></li>
+  </ol>
+</nav>
+<main>
+<h1>User guide</h1>
+<p class="lead">How to use SecondKey after the <a href="/">quickstart</a>: the Mac app, keys and servers, unlocking, phones, notifications, updates, and what it does and does not protect.</p>
+
+<h2 id="names">Names in this guide</h2>
+<p>In the commands below, words in <var>CAPITALS</var>, in blue, are placeholders. Replace them with your own names:</p>
+<table>
+  <tr><th>Placeholder</th><th>What it is</th><th>Example</th></tr>
+  <tr><td><var>KEY</var></td><td>The name you gave a key when you made it. <code>secondkey status</code> lists your keys.</td><td><code>work</code></td></tr>
+  <tr><td><var>SERVER</var></td><td>The short name you gave a server in SecondKey. It is what you type after <code>ssh</code>. It is not the server's address.</td><td><code>web1</code></td></tr>
+  <tr><td><var>ADDRESS</var></td><td>The server's IP address or host name, with <code>:PORT</code> if its SSH port is not 22.</td><td><code>203.0.113.10</code></td></tr>
+  <tr><td><var>USER</var></td><td>The account you log in as on the server.</td><td><code>root</code>, <code>ubuntu</code></td></tr>
+</table>
+<p>Each step also says where you do it: <span class="place">App</span> in the SecondKey app on your Mac, <span class="place">Mac</span> in a terminal on your Mac, <span class="place">iPhone</span> on the phone, or <span class="place">Approval site</span> on SecondKey's pages, which you open on the iPhone. The approval site's address was shown at the end of the setup, and is in every notification.</p>
+
+<h2 id="how">How it works</h2>
+<table>
+  <tr><th>Part</th><th>What it does</th></tr>
+  <tr><td>Your Mac</td><td>Holds the SSH keys in its Secure Enclave. A key cannot be copied off the Mac, and the chip uses it only with a password that the Mac does not have on its own.</td></tr>
+  <tr><td>Your iPhone</td><td>Holds the passkey that approves. Approving releases the other half of the password for a set time. The Mac checks the passkey's signature itself before it unlocks.</td></tr>
+  <tr><td>Your servers</td><td>Have one line in <code>~/.ssh/authorized_keys</code> for each key. Nothing else changes on them.</td></tr>
+  <tr><td>Your AI agent</td><td>Asks for an unlock, waits for your approval, and uses <code>ssh</code> as usual while the key is unlocked.</td></tr>
+</table>
+<p>A key is <strong>locked</strong> until you approve an <strong>unlock</strong>. The unlock lasts as long as you approved, for example 30 minutes. Then the key locks again.</p>
+
+<h2 id="app">The Mac app</h2>
+<p>The installer puts <strong>SecondKey</strong> in your Applications folder. It lives in the menu bar: a closed lock while every key is locked, an open lock while one is unlocked, and a lock with a clock while a request waits for your phone. It does what the commands below do, and holds no key or password itself. It can never approve anything: that is always your passkey, on the phone.</p>
+<p>The menu shows each key with <strong>Unlock…</strong>, <strong>Lock</strong> or <strong>Connect</strong>, plus <strong>Lock all</strong>, <strong>Add servers…</strong> and <strong>Open SecondKey</strong>. The window has these pages:</p>
+<table>
+  <tr><th>Page</th><th>What it is for</th></tr>
+  <tr><td>Keys</td><td>Every key and its state. Click one for its page: unlock, lock, connect, its servers, check or put it on them, add servers to it, replace or delete it.</td></tr>
+  <tr><td>Servers</td><td>Every server, the keys that open it, and every place it is written down (see <a href="#where">Where each server is written down</a>).</td></tr>
+  <tr><td>Map</td><td>The approval service, this Mac with its passkeys, the keys and the servers, with lines that move while a key can be used. Click a key to unlock or lock it, a server to connect.</td></tr>
+  <tr><td>Passkeys</td><td>The passkeys this Mac accepts approvals from (see <a href="#trust">The Mac's own list of passkeys</a>).</td></tr>
+  <tr><td>Agent</td><td>The local agent and the approval service, and the three services on this Mac, with Start, Stop and Restart. Stopping the agent locks every key.</td></tr>
+  <tr><td>Settings</td><td>Your terminal app for <strong>Connect</strong> (Terminal, iTerm2, Ghostty and others), how long Connect asks for, <a href="#touch-id">approving with Touch ID</a>, notifications on the Mac, updates, and opening at login.</td></tr>
+</table>
+<p><strong>Connect</strong> opens <code>secondkey ssh <var>SERVER</var></code> in a new terminal window. If the key is locked, it asks your phone for that server only and connects when you approve. With iTerm2, macOS asks once whether SecondKey may control it.</p>
+<p>Changes to SecondKey's settings, such as adding servers or starting a service, need an administrator: the app shows macOS's own password or Touch ID dialog for each. A program running as you can show the same dialog, so approve it only right after you clicked something that asks for it.</p>
+
+<h2 id="keys">Keys</h2>
+<p>Each key has a name, a list of servers, the users it logs in as, and the longest time one unlock may last (2 hours unless you change it). It can also have a usual time, for an unlock whose program names none. To change either later, click <strong>Change…</strong> beside the times on the key's page, or run <code>secondkey key times NAME --max-ttl 8h --default-ttl 1h</code>. Every unlock is still approved, and you can make it shorter then.</p>
+<p><span class="place">App</span> On the key's page, <strong>Change…</strong> beside the users and beside "The Mac may ask" changes those too, the minus beside a server takes it out of the key, and the arrow beside it gives the server a key of its own. A click on a server, here or on the Servers page, opens its own page with the same two as buttons. The Servers page has a search, and can show only the servers that need attention or are open now, ordered by name, key or address. Each asks for an administrator. <span class="place">Mac</span> The same in a terminal:</p>
+<div class="code"><pre><code><span class="cmd">secondkey key users <var>NAME</var> root,deploy</span>
+<span class="cmd">secondkey key install <var>NAME</var></span>
+<span class="cmd">secondkey key open-only <var>NAME</var> on</span>
+<span class="cmd">secondkey key remove-server <var>NAME</var> <var>SERVER</var></span>
+<span class="cmd">secondkey key move-server <var>NAME</var> <var>SERVER</var></span></code></pre></div>
+<ul>
+  <li><strong>Users.</strong> Who the key logs in as. Afterwards put the key on its servers again, so they accept it as the new users. A key for GitHub, GitLab or AWS keeps its one user. A user you take away loses the key: every unlock names its users. Its line stays on the servers until you take it off.</li>
+  <li><strong>Open only.</strong> On: the key is unlocked only when you open it on the approval site. Nothing on the Mac can ask for it, not an agent, not git or aws, and Touch ID is not asked. Off: programs may ask again, and you approve each unlock.</li>
+  <li><strong>Remove a server.</strong> First the key's line comes off the server, with your own ssh. If that ssh cannot log in, nothing changes, because SecondKey may be your only way in; <code>--force</code> goes on and leaves the line. A key keeps at least one server: to stop using it, delete the key. A server you added on the approval site is taken out there.</li>
+  <li><strong>A key of its own.</strong> To stop using a shared key on one server, give the server a new key: the old key's line comes off it with your own ssh, the new key is made on this Mac, you confirm it on your phone, and its line goes on the server. It logs in as the same users, with the same times. <code>--to KEY</code> moves the server to a key you already have instead. A server that is its key's only one can go to a key you have, and the old key is then deleted; to give it a new key instead, rotate the key. On the server's page in the app: <strong>Put it on another key…</strong> or <strong>Rotate</strong>. If it stops halfway, run the same command again.</li>
+</ul>
+<p>Only an administrator of the Mac can change these, as with the rest of the settings. Turning open only off and adding a user let the key do more, so approve the administrator dialog only right after you clicked <strong>Change…</strong>.</p>
+
+<h3 id="new-key">Make a new key</h3>
+<p>A key always comes with the servers it opens, so you make one by adding servers.</p>
+<p><span class="place">App</span> Click <strong>Add servers…</strong> (in the menu, the toolbar, or File › Add Servers, ⌘N):</p>
+<ol>
+  <li>Type the servers in (name, address, port, user), or pick them from your ssh config.</li>
+  <li>Choose the key for each: a new one, or one you have. The app proposes one key per name prefix and user, or one per server.</li>
+  <li>Approve the administrator dialog, then confirm each new key on your phone: the app shows its short code and a QR code to the approval site.</li>
+  <li>The app puts the keys on the servers with your usual SSH.</li>
+</ol>
+<p>Or in a terminal, with the guided command below, or with <a href="#import"><code>secondkey import</code></a> for servers in your ssh config.</p>
+<p><span class="place">Mac</span> Run:</p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh add-key</span></code></pre></div>
+<p>It asks three questions:</p>
+<table>
+  <tr><th>Question</th><th>What to answer</th><th>Example</th></tr>
+  <tr><td>Key name</td><td>A name of your choice for the new key.</td><td><code>prod</code></td></tr>
+  <tr><td>Servers</td><td>Each server as <var>SERVER</var>=<var>ADDRESS</var>, separated by spaces. <var>SERVER</var> is a short name of your choice. A server SecondKey already knows can be given by its name alone.</td><td><code>web1=203.0.113.10 db1=203.0.113.20:2222</code></td></tr>
+  <tr><td>Users</td><td>The users the key logs in as, separated by commas.</td><td><code>root</code></td></tr>
+</table>
+<p>Then:</p>
+<ol>
+  <li><span class="place">Mac</span> It makes the key in the Mac's chip and shows a QR code and a short code, like <code>5099-b5bc-5ef7</code>.</li>
+  <li><span class="place">iPhone</span> Scan the QR code with the Camera app. Check that the page shows the same short code. Choose who keeps the other half of its password (see <a href="#keep">Who keeps the other half</a>), and tap <strong>Confirm</strong>. A key you have not confirmed can do nothing.</li>
+  <li><span class="place">Mac</span> It offers to put the key on the servers over your usual SSH. If it cannot, it prints the command to run (see <a href="#install">Put a key on its servers</a>).</li>
+</ol>
+<p>You can also give all three answers in one command. This makes a key called <code>prod</code> for two new servers, <code>web1</code> and <code>db1</code>, logging in as <code>root</code>:</p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh add-key --key prod --servers "web1=203.0.113.10 db1=203.0.113.20:2222" --users root</span></code></pre></div>
+
+<h3>See your keys</h3>
+<p><span class="place">Mac</span></p>
+<div class="code"><pre><code><span class="cmd">secondkey status</span></code></pre></div>
+<p>It lists each key with its short code and servers, and says whether it is locked or unlocked and for how long.</p>
+
+<h3 id="rotate">Replace a key</h3>
+<p>Replace a key if you think it was misused, for example after an alert about a login no unlock accounts for (see <a href="#protects">What it protects against</a>). The new key keeps the old one's name and servers. <span class="place">App</span> <strong>Rotate…</strong> on the key's page does the same as the steps below.</p>
+<p>The old key stops working at once, and the new one is put on the servers with your own SSH. So <code>key rotate</code> first logs in to each server with your own SSH, and stops if it cannot: if SecondKey were your only way in, you would lock yourself out. Put a key of your own on such a server first, or add <code>--force</code> to go on anyway.</p>
+<ol>
+  <li><span class="place">Mac</span> Make the new key in the chip:
+    <div class="code"><pre><code><span class="cmd">secondkey key rotate <var>KEY</var></span></code></pre></div>
+  </li>
+  <li><span class="place">iPhone</span> Open the approval site, check the short code on the key's card against the one the Mac printed, and tap <strong>Confirm</strong>. A key whose password was kept only with your passkeys stays that way; otherwise you choose again.</li>
+  <li><span class="place">Mac</span> Put the new key on the servers. This replaces the old key's line on each of them:
+    <div class="code"><pre><code><span class="cmd">secondkey key install <var>KEY</var></span></code></pre></div>
+  </li>
+</ol>
+
+<h3 id="remove-key">Remove a key</h3>
+<p><span class="place">App</span> <strong>Delete…</strong> on the key's page, optionally removing it from the policy too. Or <span class="place">Mac</span>:</p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh remove-key <var>KEY</var></span></code></pre></div>
+<p>Either way the key's line comes off each server first, over your own SSH. If your own SSH cannot log in to a server, it stops and names the server, because SecondKey may be your only way in and deleting the key would lock you out. Put a key of your own there first; or go on anyway (<code>secondkey key delete <var>KEY</var> --force</code>, or <strong>Delete anyway</strong> in the app): the line left behind is harmless once the key is gone.</p>
+<p>A key that was never made shows <strong>Not created yet</strong> on the first page. <span class="place">Approval site</span> Open <strong>Remove this key</strong> on its card and tap <strong>Remove with passkey</strong>. A key that exists is removed only at the Mac, with the command above, because only the Mac can delete it from the chip and take its line off the servers.</p>
+<p>For example, <code>remove-key prod</code>. It takes the key's line off its servers, deletes the key from the chip, and removes it from SecondKey. Servers that no other key uses are removed from the policy too.</p>
+
+<h2 id="one-or-many">One key for several servers, or one key each?</h2>
+<p>An unlock opens every server of the key, unless the request names only some of them (see <a href="#unlock">Unlocking</a>). So how you group servers into keys decides how much one approval opens.</p>
+<div class="pros">
+  <div>
+    <h4>One key for several servers</h4>
+    <ul>
+      <li>One approval covers a task that touches several servers, such as a deployment.</li>
+      <li>Fewer keys to name, confirm and install.</li>
+      <li>All the servers share the key's time limit and users.</li>
+      <li>One approval opens more than one task may need, unless the request names its servers.</li>
+    </ul>
+  </div>
+  <div>
+    <h4>A separate key for each server</h4>
+    <ul>
+      <li>Each approval opens one server, so you see exactly where the agent goes.</li>
+      <li>Each key can have its own time limit and users.</li>
+      <li>A task on three servers needs three approvals.</li>
+      <li>More keys to manage.</li>
+    </ul>
+  </div>
+</div>
+<p><strong>A good default: one key per environment or level of risk.</strong> For example a key <code>staging</code> for the test servers, a key <code>prod</code> for production, and a key of its own for anything you want to approve one by one, such as a database server or a firewall.</p>
+<p>Two more things to weigh:</p>
+<ul>
+  <li><strong>Users.</strong> A key logs in as the same users on all its servers. If you log in to one server as <code>root</code> and to another as <code>ubuntu</code>, make two keys. The app and <code>secondkey import</code> do that for you: they never put servers with different users on one key.</li>
+  <li><strong>Who owns the server.</strong> A server that belongs to someone else, or to another team, is better on a key of its own. Removing it later then touches nothing else.</li>
+</ul>
+
+<h2 id="servers">Servers</h2>
+
+<h3>Add a server to a key you have</h3>
+<p><span class="place">App</span> On the key's page, <strong>Add servers to this key…</strong>: type the server in or pick it from your ssh config, approve the administrator dialog, and the app puts the key on it. The key needs no new confirmation.</p>
+<p>Or on the approval site, from the phone:</p>
+<ol>
+  <li><span class="place">Approval site</span> Open <strong>Servers</strong> and scroll to <strong>Add servers</strong>. If you have more than one key, pick it under <strong>For which key</strong>.</li>
+  <li><span class="place">Approval site</span> In the box, type one line per server: <var>SERVER</var>, a space, and <var>ADDRESS</var>. For example:
+    <div class="code text"><pre><code><span class="cmd">web2 203.0.113.11</span></code></pre></div>
+    This adds a server you will call <code>web2</code>, at the address <code>203.0.113.11</code>.</li>
+  <li><span class="place">Approval site</span> Tap <strong>Add with passkey</strong> and confirm with Face ID.</li>
+  <li><span class="place">Mac</span> Put the key on the new server:
+    <div class="code"><pre><code><span class="cmd">secondkey key install <var>KEY</var> <var>SERVER</var></span></code></pre></div>
+    With the example above and a key called <code>work</code>: <code>secondkey key install work web2</code>.</li>
+</ol>
+
+<h3 id="install">Put a key on its servers</h3>
+<p><span class="place">Mac</span> In your own terminal, without <code>sudo</code>:</p>
+<div class="code"><pre><code><span class="cmd">secondkey key install <var>KEY</var></span></code></pre></div>
+<p>It connects to each of the key's servers with your usual SSH, adds one line to <code>~/.ssh/authorized_keys</code>, and checks that the server now accepts the key. Your SSH keys, 1Password and <code>~/.ssh/config</code> work as always. Add <var>SERVER</var> after <var>KEY</var> to do one server only.</p>
+<p>The remote script runs as <code>root</code> when the key includes that user, or as the only configured user when there is one. If the key has several users, your SSH account must be able to run passwordless <code>sudo</code> on the server; <code>key install</code> cannot ask for that server's password.</p>
+<p>If your <code>~/.ssh/config</code> has an entry with the server's address and port, <code>key install</code> goes through that entry by itself, with its user, key and jump host. To name another entry, use <code>--via</code>:</p>
+<div class="code"><pre><code><span class="cmd">secondkey key install <var>KEY</var> <var>SERVER</var> --via <var>SSH-NAME</var></span></code></pre></div>
+<p>For example, if you have always typed <code>ssh office-nas</code> to reach the server you named <code>nas</code> for the key <code>work</code>: <code>secondkey key install work nas --via office-nas</code>.</p>
+<p>The line does not limit which addresses the key is accepted from: the key cannot leave this Mac's chip, so only this Mac can use it, from home, the office or a VPN alike. Lines put there by versions before 0.7.22 may accept the key only from some addresses, and a server that sees the Mac through a router or a VPN then refuses it. <code>secondkey key install <var>KEY</var></code> replaces such a line.</p>
+<p>Each key's line ends with a mark naming the key and this Mac, for example <code>secondkey-key-work@mac.4f2a9c</code>. An install replaces only the line with this Mac's mark, so a colleague's key of the same name on the same server keeps its line.</p>
+
+<h3>Check a key's servers</h3>
+<p><span class="place">Mac</span></p>
+<div class="code"><pre><code><span class="cmd">secondkey key check <var>KEY</var></span></code></pre></div>
+<p>It asks each server whether it would accept the key, and prints one line per server. Nothing is unlocked. The <strong>Servers</strong> page does the same with <strong>Check now</strong>.</p>
+
+<h3>Remove a server from a key</h3>
+<p>Where you added the server decides where you remove it:</p>
+<ul>
+  <li><strong>Added on the Servers page:</strong> <span class="place">Approval site</span> on <strong>Servers</strong>, tap <strong>remove</strong> next to the key's name under that server, and confirm with your passkey.</li>
+  <li><strong>Added during the setup or with add-key:</strong> there is no command for this yet. Edit the settings file (see <a href="#settings">Settings by hand</a>).</li>
+</ul>
+<p>To take the key's line off the server, <span class="place">Mac</span> with your own SSH, without unlocking anything:</p>
+<div class="code"><pre><code><span class="cmd">secondkey key uninstall <var>KEY</var> <var>SERVER</var></span></code></pre></div>
+<p>It removes only this Mac's line for the key; other lines stay. <span class="place">App</span> <strong>Take it off the servers</strong> on the key's page does it for all of the key's servers.</p>
+
+<h3 id="where">Where each server is written down</h3>
+<p><span class="place">Mac</span> <code>secondkey servers</code>, or <span class="place">App</span> the <strong>Servers</strong> page, lists each server, the keys that open it, and every place it is written down:</p>
+<ul>
+  <li>the approval service's policy;</li>
+  <li>SecondKey's own <code>~/.secondkey/ssh_config</code>, with the line;</li>
+  <li>your own ssh config entries for it, with file and line: your <code>NAME-old</code> (your old way in); an entry with the very same name as SecondKey's, which mixes with it (rename yours <code>NAME-old</code>); or another name for the same address, which goes around SecondKey.</li>
+</ul>
+<p>Below that it counts the servers in your ssh config that are not in SecondKey yet.</p>
+
+<h2 id="import">Bring servers in from your ssh config</h2>
+<p><span class="place">App</span> <strong>Add servers…</strong>, then <strong>From your ssh config</strong>. Or <span class="place">Mac</span>:</p>
+<div class="code"><pre><code><span class="cmd">secondkey import</span></code></pre></div>
+<p>It lists the servers in <code>~/.ssh/config</code> and the files it includes (<code>--config <var>FILE</var></code> for another file), asks which to bring in, and proposes keys: one per name prefix and user, for example <code>hetzner2</code> for every <code>Hetzner2-*</code> server you log in to as <code>ubuntu</code>, or one key per server with <code>--each</code>. Left out, with the reason: patterns, servers SecondKey already has, a second name of one entry, servers behind a jump host (not supported yet), and git hosts such as github.com.</p>
+<p>Then, in order:</p>
+<ol>
+  <li>The policy, with <code>sudo</code> once (the administrator dialog in the app).</li>
+  <li>The new keys are made in the chip, and you confirm each on your phone.</li>
+  <li>For each server, your entry is renamed <code>NAME-old</code> (a copy of the file as it was is kept beside it), and the key is put on the server through it. From then on <code>ssh NAME</code> goes through SecondKey, and <code>NAME-old</code> still reaches the server your old way, until you remove that way yourself.</li>
+</ol>
+<p>The choices are saved as a plan in <code>~/.secondkey/import-plan.json</code>; <code>secondkey import --plan ~/.secondkey/import-plan.json</code> finishes it if you stopped half way.</p>
+<p>What a server is comes from <code>ssh -G</code>, as ssh itself would connect, which looks each host name up. In the app the list appears at once from the file's text, and only the servers you choose are checked with ssh; if ssh's answer differs, for example a <code>Match</code> block sets another user, the app says so.</p>
+
+<h2 id="unlock">Unlocking</h2>
+
+<h3>Unlock and connect in one step</h3>
+<p><span class="place">App</span> <strong>Connect</strong> beside a server, on the key's page, the Map or the menu. Or <span class="place">Mac</span>:</p>
+<div class="code"><pre><code><span class="cmd">secondkey ssh <var>SERVER</var></span></code></pre></div>
+<p>If the key that reaches the server is locked, it asks to unlock it for that server only, for 30 minutes, waits for your tap on the iPhone, and then connects. If the key is unlocked already, it connects at once. It takes everything <code>ssh</code> takes: <code>secondkey ssh web1 uptime</code> runs one command, and <code>secondkey ssh -L 8080:localhost:80 web1</code> forwards a port. <code>--for 2h</code> asks for longer, up to the key's limit.</p>
+<p>The phone shows the reason <em>ssh web1, typed at the terminal</em>. A script or an AI agent has to give its own with <code>--reason</code>, so you can tell its requests from yours.</p>
+
+<h3>Ask from the Mac</h3>
+<p><span class="place">App</span> On the key's page (or by clicking the key on the Map): choose the time and servers, write the reason, and click <strong>Ask for approval</strong>. Or <span class="place">Mac</span>:</p>
+<div class="code"><pre><code><span class="cmd">secondkey unlock <var>KEY</var> --for <var>TIME</var> --reason "<var>WHAT FOR</var>"</span></code></pre></div>
+<dl class="where">
+  <div><dt>TIME</dt><dd>How long, for example <code>30m</code> or <code>2h</code>. At most the key's limit.</dd></div>
+  <div><dt>WHAT FOR</dt><dd>Shown to you when you approve. Make it specific.</dd></div>
+</dl>
+<p>For example: <code>secondkey unlock work --for 30m --reason "update nginx on web1"</code>.</p>
+<p><span class="place">iPhone</span> A notification arrives. Open it, check the key, servers, time and reason, and tap <strong>Approve with passkey</strong>, or <strong>Deny</strong>. The command on the Mac waits until you answer.</p>
+
+<h3>Open only some of the key's servers</h3>
+<p><span class="place">Mac</span> Add <code>--hosts</code> with the server names, separated by commas:</p>
+<div class="code"><pre><code><span class="cmd">secondkey unlock <var>KEY</var> --hosts <var>SERVER</var> --for 30m --reason "<var>WHAT FOR</var>"</span></code></pre></div>
+<p>For example, to open only <code>web1</code> of the key <code>work</code>: <code>secondkey unlock work --hosts web1 --for 30m --reason "update nginx"</code>. When you approve, you can also untick servers on the page. The Mac then signs logins only to the servers you approved.</p>
+<p>The Mac tells servers apart by their host keys, which it remembers from the first time it sees each server. If you rebuild a server and it gets a new host key, the Mac no longer recognises it, and an unlock for that server alone stops working. <span class="place">Mac</span> Tell it to forget the old one: <code>sudo secondkey trust host <var>SERVER</var></code>. <code>secondkey trust hosts</code> lists what it remembers.</p>
+
+<h3>Unlock from the iPhone</h3>
+<p><span class="place">Approval site</span> On the first page, open the key's row, choose the time and tap <strong>Unlock</strong>. The Mac picks the unlock up within seconds. Use this before you work on a server yourself.</p>
+
+<h3 id="touch-id">Approve on the Mac with Touch ID</h3>
+<p>When you work at the Mac, you can approve there instead of on the iPhone: a window shows the request, and one touch approves it. It is off until you turn it on.</p>
+<ol>
+  <li><span class="place">App</span> In <strong>Settings</strong>, turn on <strong>Approve unlocks on this Mac with Touch ID</strong>. The app shows a short code, like <code>a1b2-c3d4-e5f6</code>.</li>
+  <li><span class="place">Approval site</span> On the <strong>Passkeys</strong> page, <strong>Touch ID on the Mac</strong> shows a code. If it is the same, tap <strong>Allow with passkey</strong>. Until you do, Touch ID approves nothing.</li>
+</ol>
+<p>From then on, a request that waits opens a window on the Mac with the key, the program, the time, the servers and the reason. The window shows a fingerprint, as 1Password's does: touch the sensor to approve. It starts listening half a second after it appears, so a touch already on its way does not count. The window starts with a picture of the Mac that asks: blue for this Mac, purple with its name for another Mac. It lists every server the request names, numbered ones as ranges such as web 1–16. To approve for less time than was asked, click a shorter time in the row under the picture before you touch the sensor: the window then waits for a finger again, for that time. It never offers more time than was asked. To approve fewer servers, use the iPhone. <strong>Deny</strong> withdraws the request; <strong>Leave for your phone</strong>, or closing the window, leaves it waiting for the iPhone, which still works as before. If macOS stops waiting for a finger after a while, the window says so: click it, or <strong>Try again</strong>, and it listens again.</p>
+<p>Touch ID approves a request as it was asked. For a shorter time or fewer servers, use the iPhone. A key whose other half is kept <a href="#keep">only with your passkeys</a> needs the iPhone once more, at its next unlock: the Mac then locks a copy of that half to its Touch ID, which the broker keeps but cannot open. After that, Touch ID approves it too. Touch ID works only with the app installed from the package.</p>
+<p>While you use the Mac (screen unlocked, keyboard or mouse in the last five minutes), the iPhone hears of a request only if it still waits after 30 seconds. If it did hear and you then approve on the Mac, its notification changes to say so. <strong>Approve first on</strong>, in the menu and in <strong>Settings</strong>, sets this by hand: <strong>Automatic</strong>, <strong>This Mac</strong> or <strong>Phone</strong>. Choose <strong>Phone</strong> when you walk away without locking the screen. Settings also lists, for each key, whether Touch ID can approve it now or after its next approval on the iPhone.</p>
+<p>If you turned Touch ID on with version 0.7.17, turn it on again in <strong>Settings</strong> and allow it once more on the <strong>Passkeys</strong> page.</p>
+<p>To turn it off, switch it off in <span class="place">App</span> <strong>Settings</strong>. <span class="place">Approval site</span> <strong>Remove with passkey</strong> under <strong>Touch ID on the Mac</strong> stops it at once from the iPhone.</p>
+
+<h3 id="touch-id-mac">Approve from another Mac with Touch ID</h3>
+<p>A second Mac of yours can approve the first one's unlocks: the same window opens there, and one touch approves it. Use it when an agent works on one Mac while you sit at another. The second Mac holds none of the first one's keys. Both Macs need version 0.8.6 or later. It is new, and has been tried on one pair of Macs so far.</p>
+<p>Below, <em>the first Mac</em> is the one whose keys are unlocked, and <em>the second Mac</em> is the one you touch.</p>
+<ol>
+  <li><span class="place">Second Mac</span> If it has SecondKey with keys of its own, link it to the first Mac's approval site, with a name for this Mac. It restarts this Mac's local agent, which locks its keys, and prints a line for the next step:
+    <div class="code"><pre><code><span class="cmd">sudo secondkey approve-for add <var>https://FIRST-MAC-APPROVAL-SITE</var> <var>NAME</var></span></code></pre></div>
+  </li>
+  <li><span class="place">First Mac</span> Run the line it printed:
+    <div class="code"><pre><code><span class="cmd">sudo secondkey admin agent add <var>NAME</var> '<var>ssh-ed25519 ...</var>'</span></code></pre></div>
+  </li>
+  <li><span class="place">Second Mac</span> <span class="place">App</span> In <strong>Settings</strong>, turn on <strong>Approve unlocks on this Mac with Touch ID</strong> if it is off, and note the code.</li>
+  <li><span class="place">Approval site</span> On the first Mac's <strong>Passkeys</strong> page, <strong>Touch ID on the Mac</strong> now also shows the second Mac's name and a code. If it is the same code, tap <strong>Allow with passkey</strong>.</li>
+  <li><span class="place">First Mac</span> Put the second Mac on this Mac's own list. It shows the code once more; answer <code>y</code> if it is the same:
+    <div class="code"><pre><code><span class="cmd">sudo secondkey trust add</span></code></pre></div>
+  </li>
+</ol>
+<p>From then on, a request on the first Mac opens the window on the second Mac while you use it, within about a minute of the last step. Its menu lists the request too. With version 0.8.10 or later on both Macs, the second Mac's app also has a page for the first Mac, under <strong>Other Macs</strong>: the requests that wait, and the first Mac's keys and whether each is unlocked. The <strong>Map</strong> shows the same. That page only shows: to lock a key, or to unlock one with no request waiting, use the approval site. <strong>Leave for &lt;that Mac&gt; or your phone</strong> closes the window and leaves the request waiting; only the first Mac can withdraw it. The iPhone is notified as before.</p>
+<p>A key kept <a href="#keep">only with your passkeys</a> needs the iPhone, or the first Mac's own Touch ID, once more after step 5. Until then the second Mac's menu says the request waits for the phone.</p>
+<p>From the moment you allow it in step 4, the second Mac is told the names of the first Mac's keys and servers and when each key is unlocked. It shows them as the first Mac's broker says them and cannot check them.</p>
+<p>The second Mac approves only while its app runs, it is awake and it can reach the first Mac's approval site. If no window appears, the second Mac's <strong>Settings</strong> says which step is missing.</p>
+<p>The second Mac shows the first by the name it was paired as. To show a friendlier name: <span class="place">First Mac</span> <strong>Settings, This Mac</strong>, or <code>secondkey name "Office Mac"</code>. The second Mac then shows that name, with the name it was paired as beside it. Approvals and the Touch ID window keep the paired name.</p>
+<p>To stop it: <span class="place">Approval site</span> <strong>Remove with passkey</strong> beside the second Mac's name, or <span class="place">First Mac</span> <code>sudo secondkey trust remove <var>CODE</var></code>. <span class="place">Second Mac</span> <code>sudo secondkey approve-for remove <var>URL</var></code> takes the link away.</p>
+
+<h3>Lock early</h3>
+<p><span class="place">Mac</span></p>
+<div class="code"><pre><code><span class="cmd">secondkey lock <var>KEY</var></span></code></pre></div>
+<p>To lock every key at once: <code>secondkey lock all</code>, or <span class="place">App</span> <strong>Lock all</strong>. It also withdraws every request still waiting; a request withdrawn on the Mac cannot unlock its key afterwards, even if you approve it at the same moment. Or <span class="place">Approval site</span> tap <strong>Lock now</strong> on the key's card. A key also locks by itself when its time is up.</p>
+
+<h2 id="ssh">Connecting with ssh</h2>
+<p>The setup adds this line at the top of <code>~/.ssh/config</code>:</p>
+<div class="code text"><pre><code><span class="cmd">Include ~/.secondkey/ssh_config</span></code></pre></div>
+<p>With it, while the key is unlocked, <code>ssh <var>SERVER</var></code> reaches the server through SecondKey, for example <code>ssh web1</code>. So do <code>scp</code>, <code>rsync</code>, <code>git</code> and Ansible. Without the line, add <code>-F ~/.secondkey/ssh_config</code> to each command.</p>
+<p>While the key is locked, <code>ssh web1</code> says so and suggests <code>secondkey ssh web1</code>. It never falls back to a password, and it never asks your phone by itself: editors and other tools read your ssh settings too, and each would send you a request.</p>
+<p>If your <code>~/.ssh/config</code> already had an entry with the same name as a new server, the setup offers to rename yours, adding <code>-old</code>: <code>web1</code> becomes <code>web1-old</code>. <code>ssh web1-old</code> still reaches the server with your old key, around SecondKey. Delete that entry once <code>secondkey key check</code> shows the server accepts the new key.</p>
+
+<h2 id="aws">AWS: the aws command</h2>
+<p>With version 0.8.11 or later, a key can be for an AWS account instead of for servers. It keeps an access key of an IAM user, and the <code>aws</code> command gets credentials only while the key is unlocked.</p>
+<p><span class="place">Mac</span> In the app (version 0.8.12 or later), click <strong>Add</strong>, then <strong>AWS account…</strong>. Type the access key id and the secret, and click <strong>Add the key…</strong>. The app asks AWS which account the access key belongs to, so there is no account number to type. It asks for an administrator once, to add the key to the policy, and you confirm the new key on your iPhone like any other. Then it shows lines for <code>~/.aws/config</code>, with a button to copy them:</p>
+<div class="code text"><pre><code><span class="cmd">[profile aws]
+credential_process = /Library/SecondKey/bin/secondkey aws credentials aws
+region = eu-central-1</span></code></pre></div>
+<p>From then on <code>aws --profile aws …</code> asks SecondKey each time it needs credentials. Terraform and the AWS SDKs read the same profile. While the key is locked, the command asks your phone and waits up to two minutes. The request says <strong>AWS credentials for account 123456789012</strong>.</p>
+<p>The same sheet takes another name for the key, another region, and a role to take. Without a role, AWS does not let these credentials change IAM; Terraform that manages IAM needs a role.</p>
+<p>Or in a terminal: <code>secondkey aws add</code> asks for the access key, the secret unseen, and does the same steps. <code>secondkey aws add <var>NAME</var> --region <var>REGION</var> --role <var>ROLE-ARN</var></code> sets the rest.</p>
+<p>The access key is encrypted to a second key in the Mac's chip, under the same password as the key. It opens only on this Mac, and only during an unlock. The approval service never sees it. The Mac trades it at AWS for credentials that end by themselves, and only those reach the program.</p>
+<p>What is different from a key for servers:</p>
+<ul>
+  <li><strong>The credentials can be copied, and a copy outlasts a lock.</strong> The program is handed credentials, and an AI agent that runs it can read them. A copy works until the end of the unlock, and never less than 15 minutes, the shortest AWS allows. Locking stops new credentials only.</li>
+  <li><strong>One unlock covers everything that IAM user or role may do</strong> in the account. Give it only what the work needs.</li>
+  <li><strong>The access key you typed existed before.</strong> Make a new access key for SecondKey, and delete the old one in the IAM console and from <code>~/.aws/credentials</code>.</li>
+  <li><strong>SecondKey does not read AWS's own log</strong>, so a use of the access key outside an unlock is not noticed.</li>
+</ul>
+<p>The app shows the key as an AWS account. Its page copies the lines for <code>~/.aws/config</code> again, and has <strong>Replace…</strong>, to store a new access key of the same account, and <strong>Forget</strong>, which takes the access key off the Mac and leaves the key. China and GovCloud regions, and sign-ins through IAM Identity Center, are not handled.</p>
+
+<h2 id="agents">AI agents</h2>
+<p><span class="place">Mac</span> Connect SecondKey to your agent once, then start a new session:</p>
+<div class="code"><pre><code><span class="cmd">claude mcp add --scope user secondkey -- secondkey mcp</span></code></pre></div>
+<p>For Codex: <code>codex mcp add secondkey -- secondkey mcp</code>.</p>
+<p>The agent then has these tools:</p>
+<table>
+  <tr><th>Tool</th><th>What it does</th></tr>
+  <tr><td><code>scopes</code></td><td>Lists the keys and servers the agent may ask for.</td></tr>
+  <tr><td><code>request_access</code></td><td>Asks for an unlock, with a time, a reason, and optionally some servers only.</td></tr>
+  <tr><td><code>wait_for_request</code></td><td>Waits for your answer.</td></tr>
+  <tr><td><code>ssh_run</code></td><td>Runs a command on a server while the key is unlocked.</td></tr>
+  <tr><td><code>give_back_access</code></td><td>Locks the key when the agent is done.</td></tr>
+  <tr><td><code>status</code></td><td>Shows what is unlocked and for how long.</td></tr>
+</table>
+<p>The agent cannot approve its own request. A denial is an answer: the agent should stop and tell you, not try another way.</p>
+
+<h2 id="phones">Phones and passkeys</h2>
+<p>The passkey on your iPhone is what approves. It belongs to the approval site's address. If iCloud Keychain and passkey syncing are enabled, Apple may make it available on your other Apple devices too; still enrol a separate phone when you need another recovery passkey or a passkey that can hold a key copy.</p>
+
+<h3>Add another phone</h3>
+<p><span class="place">App</span> On the <strong>Passkeys</strong> page, <strong>Add a passkey…</strong> walks you through it (also <strong>+</strong>, <strong>Passkey…</strong>). It opens Terminal for the one command that needs your Mac password; the steps are the second way below. You need a passkey you already have.</p>
+<p>Or <span class="place">Mac</span> run:</p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh add-phone</span></code></pre></div>
+<p><span class="place">iPhone</span> On the new phone, scan the QR code it shows with the Camera app and create the passkey.</p>
+<p><span class="place">Mac</span> The terminal shows the new passkey's short code. Check that the phone shows the same code, and type <code>y</code>.</p>
+<p>Or from a phone that is already set up:</p>
+<ol>
+  <li><span class="place">Mac</span> Get a one-time code. It works for ten minutes. Use the name the Passkeys page shows in its hint, and leave the command running:
+    <div class="code"><pre><code><span class="cmd">sudo secondkey admin approver code <var>YOUR-NAME</var></span></code></pre></div>
+  </li>
+  <li><span class="place">Approval site</span> On <strong>Passkeys</strong>, under <strong>Add a passkey</strong>, type the code and confirm with your passkey. You get a link that works once.</li>
+  <li><span class="place">iPhone</span> Open that link on the new phone and create the passkey.</li>
+  <li><span class="place">Mac</span> The command now shows the new passkey's short code. Check it against the code on the <strong>Passkeys</strong> page and type <code>y</code>.</li>
+</ol>
+
+<h3 id="trust">The Mac's own list of passkeys</h3>
+<p>The Mac unlocks a key only when the approval was signed by a passkey on its own list. Nothing but a person at the Mac can add to that list, so even SecondKey's approval service cannot unlock a key without you. Your <code>y</code> in the steps above is what puts a passkey on it.</p>
+<p>A new passkey that is not on the list yet can sign in to the approval site, but the Mac refuses its approvals. The <strong>Passkeys</strong> page says so beside it: <em>Not yet accepted by the Mac</em>.</p>
+<p><span class="place">Mac</span> To see the list, and to add what is missing:</p>
+<div class="code"><pre><code><span class="cmd">secondkey trust list</span>
+<span class="cmd">sudo secondkey trust add</span></code></pre></div>
+<p><code>trust add</code> shows the code of each passkey the Mac does not accept yet and asks whether the <strong>Passkeys</strong> page shows the same. Answer <code>y</code> only if it does.</p>
+
+<h3>Remove a passkey</h3>
+<p><span class="place">Approval site</span> On <strong>Passkeys</strong>, tap <strong>Remove with passkey</strong> on the one to remove. You cannot remove your only passkey. Then <span class="place">iPhone</span> delete it on that phone too: Settings › Passwords.</p>
+<p><span class="place">Mac</span> Then take it off the Mac's list too, with the code the passkey had. Until you do, the <strong>Passkeys</strong> page shows a warning with that code, and the Mac would still unlock on that passkey's approval:</p>
+<div class="code"><pre><code><span class="cmd">sudo secondkey trust remove <var>CODE</var></span></code></pre></div>
+
+<h3 id="keep">Who keeps the other half of a key's password</h3>
+<p>The Mac keeps one half of each key's password. When you confirm a new key, you choose who keeps the other:</p>
+<ul>
+  <li><strong>Only my passkeys</strong>, chosen as the page opens. SecondKey's approval service keeps only copies it cannot open, so nothing on the Mac can unlock the key without your passkey, and someone who copies the service's files gets nothing usable. The risk: if you lose every passkey that holds a copy, the key can never be unlocked again, and you must <a href="#rotate">replace it</a> on its servers. Add a second phone, and tap <strong>Let this passkey hold a copy</strong> on the key's card from that phone.</li>
+  <li><strong>The broker</strong>. The service keeps its half and releases it when you approve. A lost phone is replaced at the Mac and the keys keep working. Less secure: anyone who takes over the Mac with admin rights can use the key without you.</li>
+</ul>
+<p>A key kept with the broker can be handed to your passkeys later: <strong>Keep the password only with my passkeys</strong> on its card. There is no way back.</p>
+
+<h2 id="notifications">Notifications</h2>
+<p>A notification says a request is waiting and links to it. It never contains the request itself, the reason or the command.</p>
+<table>
+  <tr><th>Kind</th><th>What you need</th></tr>
+  <tr><td>ntfy (default)</td><td>The free ntfy app, subscribed to a topic name the setup makes up. No account. The topic name is the only secret.</td></tr>
+  <tr><td>Telegram</td><td>A bot of your own, from @BotFather, and your chat ID.</td></tr>
+  <tr><td>None</td><td>You see waiting requests only on the approval site.</td></tr>
+  <tr><td>The approval site on your Home Screen</td><td>Nothing more: the site notifies the iPhone itself, and a tap opens it there instead of in Safari. It works beside the others. Turn it on as below.</td></tr>
+</table>
+<h3>Notifications from the approval site itself</h3>
+<ol>
+  <li><span class="place">iPhone</span> Open the approval site in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</li>
+  <li><span class="place">iPhone</span> Open SecondKey from the Home Screen and sign in with your passkey. It keeps its own sign-in, apart from Safari's.</li>
+  <li><span class="place">Approval site</span> On <strong>Passkeys</strong>, under <strong>Notifications on this phone</strong>, tap <strong>Turn on notifications</strong> and allow them. Then tap <strong>Confirm</strong>.</li>
+</ol>
+<p>The notification says the same as ntfy's: fixed text and a link, never the reason or the command. It travels through Apple's push service, encrypted to your phone. To stop it, tap <strong>Stop with passkey</strong> beside the device on the same page.</p>
+<p>Once a phone has it turned on, ntfy or Telegram become the fallback: the phone tells SecondKey when it has shown a notification, and only if none does within 15 seconds does the same notification go out through ntfy or Telegram. So you get one notification, not two, and still one when the phone's own does not arrive.</p>
+<p><span class="place">Mac</span> To stop ntfy altogether, run <code>sudo /Library/SecondKey/setup.sh notify none</code>. It keeps the topic, so <code>notify ntfy</code> turns it back on with nothing to change in the ntfy app.</p>
+<p><span class="place">Mac</span> To change kind, or to start again with a new ntfy topic:</p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh notify ntfy</span></code></pre></div>
+<p>Use <code>telegram</code> or <code>none</code> in place of <code>ntfy</code> for the others. It shows the steps for the phone, sends a test, and asks whether it arrived. To send only a test:</p>
+<div class="code"><pre><code><span class="cmd">sudo secondkey admin notify-test</span></code></pre></div>
+
+<h2 id="site">The approval site</h2>
+<p>The approval site runs on your Mac and is reachable only from your tailnet. It has four pages:</p>
+<table>
+  <tr><th>Page</th><th>What it is for</th></tr>
+  <tr><td>Home</td><td>One card per key: locked, unlocked with the time left, or waiting for you. Approve, deny, unlock and lock here. A key that was never made can be removed here. Alerts appear at the top.</td></tr>
+  <tr><td>Servers</td><td>What each key opens. Add servers, remove ones added here, and check that they accept the key.</td></tr>
+  <tr><td>Activity</td><td>Every request, approval, unlock and reported login, as one story per request. An unlock the Mac refused says why.</td></tr>
+  <tr><td>Passkeys</td><td>Your passkeys, which keys each holds a copy for, and whether the Mac accepts each. Add, rename and remove passkeys.</td></tr>
+</table>
+<p>Every change on these pages needs your passkey, for that exact change.</p>
+<p>Opened from the Home Screen, the site has no reload button. Pull down from the top of a page to refresh it. It also reloads by itself when you come back to it after more than 30 seconds, unless a passkey prompt is open or you have typed something.</p>
+
+<h2 id="protects">What it protects against</h2>
+<ul>
+  <li><strong>An agent that goes too far.</strong> It gets SSH only while you have approved, only to the servers you approved, only as the key's users, and only for the time you approved.</li>
+  <li><strong>An approval service that was taken over.</strong> The Mac checks your passkey's signature itself, against its own list, and takes the time, servers and users from what the passkey signed. So the service can refuse to unlock a key, and cannot unlock one without you. What it sends the Mac is checked before use, so it cannot slip settings into your <code>ssh</code> configuration or pass one of your servers off as another.</li>
+  <li><strong>A copied key.</strong> There is no key file to copy. The key cannot leave the Mac's chip, and the chip needs a password the Mac has only during an unlock.</li>
+  <li><strong>A leaked approval service.</strong> It holds half of each password. The halves change at every unlock, and a half is useless alone.</li>
+</ul>
+<p>What it does not protect against:</p>
+<ul>
+  <li><strong>Malware with root on the Mac.</strong> It can keep the password from one real unlock and use the key afterwards, on this Mac. SecondKey watches for this: at each unlock the Mac reads each server's own log of logins, and a login with the key that no unlock accounts for appears as an alert on the first page. Then <a href="#rotate">replace the key</a>. No alert is not proof that nothing happened.</li>
+  <li><strong>Credentials for AWS that a program copied.</strong> A key for <a href="#aws">an AWS account</a> hands the program credentials. A copy works to the end of the unlock, even after you lock.</li>
+  <li><strong>Approving without reading.</strong> Read the servers, the time and the reason before you approve.</li>
+  <li><strong>Someone at the Mac, with Touch ID on.</strong> Anyone at the Mac with a finger enrolled in Touch ID can approve any key, including one kept only with your passkeys. Programs on the Mac cannot get the Touch ID keys or turn Touch ID on, but with it on, the iPhone is no longer the only way to approve. It is off unless you turn it on.</li>
+  <li><strong>A second Mac you let approve.</strong> Anyone with a finger enrolled on <a href="#touch-id-mac">that Mac</a> can approve any key of the first Mac, and malware with root there can spend one touch of yours on a request that waits. An approval service that has been taken over can learn its half of one key from one touch there; a half is useless alone.</li>
+  <li><strong>A passkey you removed only on the site.</strong> It stays on the Mac's list until you run <code>sudo secondkey trust remove <var>CODE</var></code>.</li>
+  <li><strong>Other ways in.</strong> Your old SSH keys still work on your servers until you remove them. The <a href="#where">Servers page</a> shows entries in your ssh config that go around SecondKey.</li>
+  <li><strong>The administrator dialog.</strong> Any program running as you can show the same macOS dialog the app shows. Approve one only right after you asked for it.</li>
+  <li><strong>The first install.</strong> The install command checks the package's signature against the release key it carries, but on a first install that command itself comes from this site. Once installed, every update is checked against the key the Mac already has.</li>
+</ul>
+<p>SecondKey is a prototype and has not had a security review.</p>
+
+<h2 id="update">Install and update</h2>
+<p><span class="place">Mac</span> The same command installs and updates:</p>
+<div class="code"><pre><code><span class="cmd">curl -fsSL https://secondkey.secondstack.ai/install.sh | sh</span></code></pre></div>
+<p>It downloads the newest release, checks that the release key signed it (the version, the file and its contents), and installs it; it asks for your password. It never installs an older version than you have unless you ask for one with <code>sh -s -- --version <var>X.Y.Z</var></code>. <span class="place">App</span> <strong>Settings › Updates</strong> does the same check and opens the package in Apple's Installer.</p>
+<p>An update restarts SecondKey's services, which locks every unlocked key, and opens the new app. The site keeps the newest release and the one before it.</p>
+
+<h2 id="settings">Settings by hand</h2>
+<p>A key's servers, users, times and open only have commands and buttons (<a href="#keys">Keys</a>). A few things have none: a user for one server only, servers named by label, and the options of the key's line. They are in the settings file, <code>/Library/SecondKey/etc/policy.toml</code>, in the <code>[[key]]</code> block whose <code>name</code> is your key's name:</p>
+<table>
+  <tr><th>To change</th><th>In the key's block</th></tr>
+  <tr><td>A user for one server only. Run <code>secondkey key install <var>KEY</var></code> afterwards.</td><td><code>hosts = "web1,ubuntu@proxy"</code></td></tr>
+  <tr><td>Its servers, by label</td><td><code>hosts = "label:web"</code></td></tr>
+</table>
+<p><span class="place">Mac</span> Edit it with <code>sudo nano /Library/SecondKey/etc/policy.toml</code>, then check and load it:</p>
+<div class="code"><pre><code><span class="cmd">sudo secondkey admin check-policy</span>
+<span class="cmd">sudo secondkey admin reload</span></code></pre></div>
+
+<h2 id="uninstall">Uninstall or start over</h2>
+<p><span class="place">Mac</span></p>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh purge</span></code></pre></div>
+<p>It lists what it will delete and asks you to type <code>purge</code>. It removes everything SecondKey put on the Mac, including the keys in the chip, the app, its line in <code>~/.ssh/config</code> and the MCP server.</p>
+<p><span class="place">iPhone</span> Then delete the passkey (Settings › Passwords, search for your Mac's name) and the topic in the ntfy app. The keys' lines on your servers are harmless once the keys are gone.</p>
+<p>To stop SecondKey but keep keys and settings, use <code>remove</code> in place of <code>purge</code>. Running the setup again brings it back.</p>
+
+<h2 id="reference">Command reference</h2>
+<p>As yourself, on the Mac:</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>secondkey status</code></td><td>Your keys, locked or unlocked, and what is waiting</td></tr>
+  <tr><td><code>secondkey ssh <var>SERVER</var></code></td><td>Connect; if the key is locked, ask to unlock it for this server, 30 minutes, and wait</td></tr>
+  <tr><td><code>secondkey unlock <var>KEY</var> --for 30m --reason "…"</code></td><td>Ask for an unlock and wait for your approval. <code>--hosts a,b</code> for some servers only</td></tr>
+  <tr><td><code>secondkey lock <var>KEY</var></code></td><td>Lock now</td></tr>
+  <tr><td><code>secondkey lock all</code></td><td>Lock every key that is unlocked, and withdraw any request still waiting</td></tr>
+  <tr><td><code>secondkey import [--config <var>FILE</var>] [--each]</code></td><td>Bring servers in from your ssh config: keys, policy, phone, servers</td></tr>
+  <tr><td><code>secondkey servers</code></td><td>Each server, its keys, and where it is written down</td></tr>
+  <tr><td><code>secondkey key install <var>KEY</var> [<var>SERVER</var>] [--via <var>SSH-NAME</var>]</code></td><td>Put the key on its servers</td></tr>
+  <tr><td><code>secondkey key uninstall <var>KEY</var> [<var>SERVER</var>]</code></td><td>Take this Mac's line for the key off its servers</td></tr>
+  <tr><td><code>secondkey key check <var>KEY</var></code></td><td>Ask the servers whether they accept the key</td></tr>
+  <tr><td><code>secondkey key times <var>KEY</var> [--max-ttl 8h] [--default-ttl 1h]</code></td><td>Show or change how long it may be unlocked (asks for your password)</td></tr>
+  <tr><td><code>secondkey key users <var>KEY</var> [root,deploy]</code></td><td>Show or change who it logs in as (asks for your password); then <code>key install</code></td></tr>
+  <tr><td><code>secondkey key open-only <var>KEY</var> [on|off]</code></td><td>Show or change whether only the approval site may unlock it (asks for your password)</td></tr>
+  <tr><td><code>secondkey key remove-server <var>KEY</var> <var>SERVER</var> [--force]</code></td><td>Take its line off the server with your own SSH, then the server out of the key (asks for your password)</td></tr>
+  <tr><td><code>secondkey key move-server <var>KEY</var> <var>SERVER</var> [--to <var>KEY</var>] [--force]</code></td><td>Give the server a new key of its own, or another key: old line off and new line on with your own SSH, the policy in between (asks for your password)</td></tr>
+  <tr><td><code>secondkey key create <var>KEY</var></code></td><td>Create a declared key in this Mac's Secure Enclave</td></tr>
+  <tr><td><code>secondkey key rotate <var>KEY</var> [--force]</code></td><td>Replace the key in the chip; first checks your own SSH reaches its servers</td></tr>
+  <tr><td><code>secondkey key delete <var>KEY</var> [--force]</code></td><td>Take its lines off the servers with your own SSH, then delete it; refuses where your own SSH cannot log in</td></tr>
+  <tr><td><code>secondkey aws add [<var>NAME</var>] [--region <var>REGION</var>] [--role <var>ROLE-ARN</var>]</code></td><td>Make a key for an AWS account and keep an access key under it</td></tr>
+  <tr><td><code>secondkey aws profile <var>KEY</var></code></td><td>Print the lines for <code>~/.aws/config</code> again</td></tr>
+  <tr><td><code>secondkey aws remove <var>KEY</var></code></td><td>Forget the access key; the key stays</td></tr>
+  <tr><td><code>secondkey trust list</code></td><td>The passkeys this Mac unlocks for</td></tr>
+</table>
+<p>With <code>sudo</code>, from your own account. <code>setup.sh</code> is <code>/Library/SecondKey/setup.sh</code>:</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>setup.sh</code></td><td>The guided setup. Safe to run again</td></tr>
+  <tr><td><code>setup.sh add-key</code></td><td>Make a new key, with its servers</td></tr>
+  <tr><td><code>setup.sh remove-key <var>KEY</var></code></td><td>Remove a key everywhere</td></tr>
+  <tr><td><code>setup.sh add-phone</code></td><td>Enrol another iPhone</td></tr>
+  <tr><td><code>setup.sh notify ntfy</code></td><td>Set up notifications again and test them (or <code>telegram</code>, <code>none</code>)</td></tr>
+  <tr><td><code>setup.sh status</code></td><td>What is installed and running</td></tr>
+  <tr><td><code>setup.sh service start|stop|restart [signer|web|agent|all]</code></td><td>Start, stop or restart the services; stopping the agent locks every key</td></tr>
+  <tr><td><code>setup.sh remove</code> · <code>purge</code></td><td>Stop SecondKey, or remove it completely</td></tr>
+  <tr><td><code>secondkey admin key add NAME --servers ...</code><br><code>secondkey admin key remove NAME</code></td><td>Declare or remove a key in the policy without the guided setup</td></tr>
+  <tr><td><code>secondkey admin key import <var>PLAN</var></code></td><td>Add the keys and servers of an import plan to the policy, in one change</td></tr>
+  <tr><td><code>secondkey admin notify-test</code></td><td>Send a test notification</td></tr>
+  <tr><td><code>secondkey trust add</code></td><td>Let the Mac accept a passkey, after you compare its code</td></tr>
+  <tr><td><code>secondkey trust remove <var>CODE</var></code></td><td>Stop accepting a passkey</td></tr>
+  <tr><td><code>secondkey trust hosts</code></td><td>The servers this Mac recognises, by their host keys</td></tr>
+  <tr><td><code>secondkey trust host <var>SERVER</var></code></td><td>Forget a server's host key, after it was rebuilt</td></tr>
+</table>
+<p>Logs are in <code>/var/log/secondkey-*.log</code>.</p>
+</main>
+</div>
+<script src="/site.js"></script>
+</body>
+</html>

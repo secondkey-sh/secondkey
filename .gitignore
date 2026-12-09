@@ -1,0 +1,6 @@
+test/e2e/bin/
+test/e2e/.tmp*/
+/bin/
+/dist/
+/.claude/worktrees/
+/.claude/settings.local.json

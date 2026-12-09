@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0f5f58">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SecondKey">
+<title>{{.Title}} · SecondKey</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="stylesheet" href="{{asset "style.css"}}">
+<script src="{{asset "box.js"}}" defer></script>
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body data-page="{{.Page}}"{{if .State}} data-state="{{.State}}"{{end}}{{if .Focus}} data-focus="{{.Focus}}"{{end}}>
+{{template "sprite"}}
+<header class="top">
+  <a class="brand" href="/">SecondKey</a>
+  {{if .SignedIn}}
+  <div class="who"><span>{{.Approver}}</span><button class="link" id="signout" type="button">Sign out</button></div>
+  {{end}}
+</header>
+{{if .SignedIn}}
+<nav class="tabs" aria-label="Pages">
+  <a href="/"{{if eq .Page "home"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "lock"}}{{if .Pending}}<span class="count">{{.Pending}}</span>{{end}}</span>Home</a>
+  <a href="/hosts"{{if eq .Page "hosts"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "server"}}</span>Servers</a>
+  <a href="/activity"{{if eq .Page "activity"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "clock"}}</span>Activity</a>
+  <a href="/passkeys"{{if or (eq .Page "passkeys") (eq .Page "passkey_add")}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "passkey"}}</span>Passkeys</a>
+</nav>
+{{end}}
+<main>
+<p class="flash" id="flash" role="status" hidden></p>
+{{template "content" .}}
+</main>
+</body>
+</html>
+
+{{/* One icon: {{template "i" "lock"}}. The drawings are in "sprite", once a page; they take the
+     colour of the text around them. An icon never stands alone for something a person must
+     know: the words are beside it, or in a span of class vh for a screen reader. */}}
+{{define "i"}}<svg class="i" aria-hidden="true" focusable="false"><use href="#i-{{.}}"/></svg>{{end}}
+
+{{define "sprite"}}<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.500" r="3.800"/><path d="M10.800 12.800 19 4.500M15.500 8l2.500 2.500M13 10.500l2 2"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.500 18.500a4 4 0 0 1-.6-7.950 5.500 5.500 0 0 1 10.700-.950A4.500 4.500 0 0 1 17 18.500z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.500" width="16" height="6.500" rx="2"/><rect x="4" y="13" width="16" height="6.500" rx="2"/><path d="M7.500 7.750h.01M7.500 16.250h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></symbol>
+  <symbol id="i-passkey" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M3 20a6 6 0 0 1 8.500-5.400"/><circle cx="17" cy="13.500" r="2.500"/><path d="M17 16v5l1.500-1.500"/></symbol>
+  <symbol id="i-app" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="M8 10.500l2.500 2-2.500 2M13 14.500h3"/></symbol>
+  <symbol id="i-say" viewBox="0 0 24 24"><path d="M5 6h14v10h-8l-4 3v-3H5z"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10c0 3.500-6 2.500-9.300 5.500"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.500 20.500 19h-17zM12 10v4M12 16.500h.01"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M12 18h7"/></symbol>
+</svg>{{end}}

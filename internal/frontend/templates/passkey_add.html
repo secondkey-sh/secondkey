@@ -1,0 +1,15 @@
+{{define "content"}}
+<h1>Add a passkey</h1>
+<p class="hint">This link works once and lasts ten minutes. The new passkey can approve as {{.Approver}} as soon as it is made.</p>
+<article class="card">
+  <h2><b>On this device</b></h2>
+  <div class="actions"><a class="button primary" href="{{.Path}}">Create the passkey here</a></div>
+</article>
+<article class="card">
+  <h2><b>On another device</b></h2>
+  <p class="hint">Scan this with its camera, or open the link on it. It has to be able to reach this address.</p>
+  <div class="qr">{{.QR}}</div>
+  <p class="fp">{{.Link}}</p>
+</article>
+<p><a href="/passkeys">Back to passkeys</a></p>
+{{end}}

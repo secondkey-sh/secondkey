@@ -1,0 +1,62 @@
+# Throwaway test estate: one broker, one agent machine, one machine that steals a certificate,
+# and three hosts running stock sshd. Driven by run.sh.
+x-node: &node
+  build: .
+  image: ${COMPOSE_PROJECT_NAME:-secondkey}-node
+  init: true
+  volumes:
+    # The directory, not the file: a rebuilt binary is then seen without restarting containers.
+    - ./bin:/opt/secondkey:ro
+
+services:
+  broker:
+    <<: *node
+    hostname: broker
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.10" } }
+    # The approval pages, reachable from this machine's browser. Passkeys work on localhost
+    # without TLS.
+    ports:
+      - "127.0.0.1:${SK_PORT:-8443}:8443"
+  agent:
+    <<: *node
+    hostname: agent
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.20" } }
+  intruder:
+    <<: *node
+    hostname: intruder
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.30" } }
+  hosta:
+    <<: *node
+    hostname: hosta
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.101" } }
+  hostb:
+    <<: *node
+    hostname: hostb
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.102" } }
+  crown:
+    <<: *node
+    hostname: crown
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.103" } }
+  # Hosts that take one line in authorized_keys and know nothing about the CA: stand-ins for
+  # appliances that cannot use certificates. This Mac's own ssh reaches them on localhost, for
+  # the enclave-key demo (demo.sh enclave). Not started by the certificate tests.
+  keya:
+    <<: *node
+    profiles: ["enclave"]
+    hostname: keya
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.111" } }
+    ports:
+      - "127.0.0.1:${SK_KEYA_PORT:-2221}:22"
+  keyb:
+    <<: *node
+    profiles: ["enclave"]
+    hostname: keyb
+    networks: { sk: { ipv4_address: "${SK_NET:-10.77.0}.112" } }
+    ports:
+      - "127.0.0.1:${SK_KEYB_PORT:-2222}:22"
+
+networks:
+  sk:
+    ipam:
+      config:
+        - subnet: ${SK_NET:-10.77.0}.0/24

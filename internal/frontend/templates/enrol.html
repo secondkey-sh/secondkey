@@ -1,0 +1,18 @@
+{{define "content"}}
+<section class="gate" id="enrol-box" data-token="{{.Token}}">
+  <h1>Register a passkey</h1>
+  <p>This link works once and lasts ten minutes.</p>
+  <button class="primary big" id="enrol" type="button">Create passkey</button>
+  <p class="status" role="status"></p>
+  <div class="done" id="enrol-done" hidden>
+    <p>Passkey created for <b id="enrol-who"></b>. Confirm this code on the broker console:</p>
+    <p class="code" id="enrol-code"></p>
+    <p class="hint">It can approve nothing until it is confirmed there.</p>
+  </div>
+  <div class="done" id="enrol-ready" hidden>
+    <p>Passkey added for <b id="enrol-ready-who"></b>. Its code is</p>
+    <p class="code" id="enrol-ready-code"></p>
+    <p><a class="button primary" href="/">Sign in with it</a></p>
+  </div>
+</section>
+{{end}}

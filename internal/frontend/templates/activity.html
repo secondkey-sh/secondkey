@@ -1,0 +1,56 @@
+{{define "content"}}
+<h1>Activity</h1>
+<div class="filters">
+  <select data-filter="agent" aria-label="Agent">
+    <option value="">All agents</option>
+    {{range .V.Agents}}<option value="{{.}}"{{if eq . $.Filter.Agent}} selected{{end}}>{{.}}</option>{{end}}
+  </select>
+  {{if .V.Keys}}<select data-filter="key" aria-label="Key">
+    <option value="">All keys</option>
+    {{range .V.Keys}}<option value="{{.}}"{{if eq . $.Filter.Key}} selected{{end}}>{{.}}</option>{{end}}
+  </select>{{end}}
+  <select data-filter="host" aria-label="Server">
+    <option value="">All servers</option>
+    {{range .V.Hosts}}<option value="{{.}}"{{if eq . $.Filter.Host}} selected{{end}}>{{.}}</option>{{end}}
+  </select>
+  <select data-filter="status" aria-label="Outcome">
+    <option value="">Any outcome</option>
+    {{range .Statuses}}<option value="{{.}}"{{if eq . $.Filter.Status}} selected{{end}}>{{statusOf .}}</option>{{end}}
+  </select>
+</div>
+{{if not .V.Stories}}<div class="empty"><p>Nothing matches.</p></div>{{end}}
+{{range .V.Stories}}
+<details class="story">
+  <summary>
+    <span class="badge b-{{.Status}}">{{if .Refused}}Not unlocked{{else}}{{statusOf .Status}}{{end}}</span>
+    <time datetime="{{rfc .Time}}" data-rel>{{utc .Time}}</time>
+    <span class="what">{{if .Key}}{{if .Opened}}you unlocked{{else}}unlock{{end}} key <b>{{.Key}}</b>{{else}}{{if .Opened}}opened by you{{else}}{{.Mode}}{{end}} as <b>{{.User}}</b> on {{plural (len .Hosts) "server"}}{{end}}</span>
+    <span class="brief">{{storyBrief .}}</span>
+  </summary>
+  <dl class="facts">
+    <div><dt>{{if .Opened}}Opened for{{else}}Asked by{{end}}</dt><dd>{{.Agent}}, <time datetime="{{rfc .Time}}" data-abs>{{utc .Time}}</time></dd></div>
+    <div><dt>Servers</dt><dd>{{if .Hosts}}{{join .Hosts ", "}}{{else}}none resolved{{end}}</dd></div>
+    {{if .Command}}<div><dt>Command</dt><dd><pre class="command">{{.Command}}</pre>{{if .Repeat}}repeatable{{else}}at most once on each host{{end}}</dd></div>{{end}}
+    {{if .Reason}}<div><dt>The agent said</dt><dd>{{.Reason}}</dd></div>{{end}}
+    {{if .Note}}<div><dt>Note</dt><dd>{{.Note}}</dd></div>{{end}}
+    {{if .Why}}<div><dt>Refused because</dt><dd>{{.Why}}</dd></div>{{end}}
+    {{if .Scope}}<div><dt>May use it</dt><dd>{{if eq .Scope "any"}}any program on {{.Agent}}{{else if eq .Scope "app"}}programs started by the app {{.Program}}{{else}}{{.Program}} and the programs it starts{{end}}</dd></div>{{end}}
+    {{if .Requested}}<div><dt>Asked for</dt><dd>{{human .Requested}}</dd></div>{{end}}
+    {{if .Approver}}<div><dt>{{if eq .Status "denied"}}Denied by{{else}}Approved by{{end}}</dt><dd>{{.Approver}}{{if .Passkey}}, passkey signature on record{{end}}{{if .Parent}}, under opened grant <code>{{.Parent}}</code>{{end}}, <time datetime="{{rfc .Decided}}" data-abs>{{utc .Decided}}</time></dd></div>{{end}}
+    {{if .Granted}}<div><dt>Granted</dt><dd>{{human .Granted}}, until <time datetime="{{rfc .Ends}}" data-abs>{{utc .Ends}}</time></dd></div>{{end}}
+    {{if .Key}}<div><dt>Key</dt><dd>{{.Key}}, as {{usersWords .User}} <span class="fp">{{.Fingerprint}}</span></dd></div>{{end}}
+    {{if .Refused}}<div><dt>The Mac did not unlock</dt><dd>{{refusedWhy .Refused}}</dd></div>{{end}}
+    {{if .Released}}<div><dt>Unlock secret</dt><dd>released to {{.Agent}}, encrypted to the one-time key of this request</dd></div>{{end}}
+    {{if and .Signatures (cloudText .User .SignedHosts)}}<div><dt>Credentials</dt><dd>{{.Agent}} reported that it gave AWS credentials for account {{accounts .SignedHosts}} to a program {{plural .Signatures "time"}}. This is that machine's own account. What was done with them is in AWS's own log, which SecondKey does not read.
+      <ol class="timeline">{{range .Logins}}<li><time datetime="{{rfc .Time}}" data-abs>{{utc .Time}}</time> account <b class="mono">{{accounts (list .Host)}}</b></li>{{end}}</ol>
+      {{if gt .Signatures (len .Logins)}}<span class="hint">Showing the last {{len .Logins}}.</span>{{end}}</dd></div>
+    {{else if .Signatures}}<div><dt>Logins</dt><dd>{{.Agent}} reported {{plural .Signatures "login"}}{{if .SignedHosts}} to {{join .SignedHosts ", "}}{{end}}. This is that machine's own account.
+      <ol class="timeline">{{range .Logins}}<li><time datetime="{{rfc .Time}}" data-abs>{{utc .Time}}</time> {{if .Host}}<b class="mono">{{.Host}}</b>{{else}}a server it could not name{{end}}{{if .User}} as {{.User}}{{end}}</li>{{end}}</ol>
+      {{if gt .Signatures (len .Logins)}}<span class="hint">Showing the last {{len .Logins}}.</span>{{end}}</dd></div>{{end}}
+    {{if .Certificates}}<div><dt>Certificates</dt><dd>{{.Certificates}} issued{{if eq .FirstSerial .LastSerial}} (serial {{.FirstSerial}}){{else}} (serials {{.FirstSerial}} to {{.LastSerial}}){{end}}</dd></div>{{end}}
+    {{if not .Ended.IsZero}}<div><dt>Ended</dt><dd>{{if eq .Status "revoked"}}revoked by {{.EndedBy}}{{else if eq .Status "released"}}given back by the agent{{else}}reached its end time{{end}}, <time datetime="{{rfc .Ended}}" data-abs>{{utc .Ended}}</time></dd></div>{{end}}
+    {{if .ID}}<div><dt>ID</dt><dd><code>{{.ID}}</code></dd></div>{{end}}
+  </dl>
+</details>
+{{end}}
+{{end}}

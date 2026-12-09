@@ -1,0 +1,500 @@
+# SecondKey
+
+Phone-approved SSH access for AI agents. An AI agent gets to use SSH only while a person has
+approved it with a passkey on their phone, through a small self-hosted broker that the agent
+cannot reach around. The part of the broker that faces the network holds no secret.
+
+There are two ways the agent gets access. Both use the same broker, passkeys, policy file and
+audit log.
+
+| | Enclave keys (the current focus) | Certificates |
+|---|---|---|
+| What the agent machine holds | An SSH key in the Mac's Secure Enclave that cannot be copied, and half of the password the chip needs to use it; the broker keeps the other half | Nothing that lasts: a five-minute certificate while a grant is live |
+| What an approval does | Releases the broker's half to the Mac for a set time | Lets the broker sign certificates for a set time, or for one exact command |
+| Host setup | One line in `authorized_keys` | `sshd` trusts the broker's CA |
+| Works with | Anything that accepts an SSH key: Linux, appliances, Git hosting | Hosts with OpenSSH certificate support |
+| Scope of one approval | Every host the key is installed on | Chosen hosts, or one command run at most once per host |
+| Agent machine | A Mac with a Secure Enclave | Any |
+
+> **Status: prototype.** SecondKey has not had a security review. Do not use it on production
+> systems. What it does not protect against is written down in
+> [docs/enclave-keys.md](docs/enclave-keys.md#what-it-protects-against).
+
+SecondKey is source-available under the [Functional Source License](LICENSE.md)
+(FSL-1.1-ALv2). You may use, change and run it for free, at home or at work, including to
+protect your company's own servers. You may not sell it, or offer it or something built from
+it as a competing product or service. Two years after each release, that release also becomes
+available under the Apache License 2.0. See [License](#license).
+
+## Install
+
+You need:
+
+- A Mac with Apple silicon
+- An iPhone with Face ID and the [ntfy](https://ntfy.sh) app, for approvals
+- [Tailscale](https://tailscale.com) on the Mac and the iPhone, signed in to the same tailnet,
+  with HTTPS certificates turned on
+- A Linux server you can already reach over SSH with your usual key
+
+In Terminal:
+
+```
+curl -fsSL https://secondkey.secondstack.ai/install.sh | sh
+sudo /Library/SecondKey/setup.sh
+```
+
+The first command downloads the newest package, checks it is signed with the SecondKey release
+key, and installs it (it asks for your password). Run it again to upgrade. The second sets up
+the broker and the local agent on this Mac, enrols your iPhone's passkey from a QR code, makes
+a first key in the Mac's chip and puts it on your server. Then:
+
+```
+secondkey ssh web1                                  # asks your phone, then connects
+claude mcp add --scope user secondkey -- secondkey mcp   # let Claude Code ask too
+```
+
+The [quickstart](https://secondkey.secondstack.ai) has every step and what to do when one fails. To
+build from source instead, see [Prototype](#prototype).
+
+## Documentation
+
+- [Enclave keys on a Mac](docs/enclave-keys.md): how it works, what it protects against, setup.
+  Also its [requirements](docs/enclave-keys-requirements.md) and
+  [spike results](docs/enclave-keys-prototype.md).
+- [First-version spec](docs/spec-v1.md): the broker, policy, certificates, approval, audit and
+  host checks, threat model, milestones and acceptance tests. Open decisions are in section 13.
+- [Product brief](docs/product-brief.md): the problem, who it is for, the competition, how it
+  differs, risks. Written for the certificate modes.
+- [AGENTS.md](AGENTS.md): for AI coding agents and people working on this repository.
+
+## Enclave keys on a Mac
+
+The SSH key lives in the Mac's chip. The chip refuses to use it without a password, and the
+password is in two halves: the local agent keeps one, the broker the other. Approving on the
+phone sends the broker's half to the local agent for a set time; it puts the password together,
+holds it in memory, signs logins with it, and forgets it when the time is up or you revoke. At
+each unlock it also picks new halves, so a broker half that leaked is worth nothing afterwards.
+The broker runs under its own accounts on the same Mac, or on another machine.
+
+![Enclave key architecture](docs/enclave-architecture.drawio.png)
+
+The local agent runs as a system service under its own account, so other programs of yours,
+including the AI agent, cannot read the key, the password or the agent's memory. They ask it for
+signatures through a socket, with plain `ssh`.
+
+```
+go build -o bin/secondkey ./cmd/secondkey
+swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave
+test/e2e/enclave.sh                       # 409 checks on the real chip, no containers, no root
+
+sudo packaging/macos/setup.sh             # guided set-up of everything on this Mac (below)
+secondkey ssh web1                        # unlocks web1 only (30m) if locked, waits, connects
+secondkey unlock fleet --for 2h --reason "patching"                # waits for your approval
+secondkey unlock fleet --hosts web1,web2 --for 30m                 # only those of its servers
+secondkey unlock fleet --scope app                                 # any program of this app, not only this tab
+ssh -F ~/.secondkey/ssh_config HOST       # plain ssh while unlocked
+secondkey lock fleet | lock all           # lock one key, or every key that is unlocked
+secondkey status | key list | key rotate fleet | key delete fleet   # both check you keep a way in
+secondkey name "Office Mac"               # what your other Macs and the app call this Mac
+secondkey key uninstall fleet [SERVER]    # take this Mac's line off its servers
+secondkey key times fleet --max-ttl 8h --default-ttl 1h   # longest unlock, and the one when none is asked (sudo)
+secondkey key open-only fleet on|off      # only the approval pages may unlock it, or the Mac too (sudo)
+secondkey key users fleet root,deploy     # who it logs in as (sudo); then key install fleet
+secondkey key remove-server fleet db1     # its line off db1 with your own ssh, then db1 out of the key (sudo)
+secondkey key move-server fleet db1       # give db1 a new key of its own (or --to KEY): old line off, new key on
+secondkey import                          # bring servers in from ~/.ssh/config (or --config FILE)
+secondkey git add github                  # a key for git push and pull on GitHub (or gitlab, or a host)
+secondkey aws add                         # a key for an AWS account: the aws command gets credentials while it is unlocked
+secondkey servers                         # each server, its keys, and where it is written down
+secondkey trust list | trust hosts        # the passkeys and the server host keys this Mac trusts
+packaging/macos/build-app.sh              # the menu bar app, dist/SecondKey.app (below)
+```
+
+`curl -fsSL https://secondkey.secondstack.ai/install.sh | sh` installs or upgrades from the GitHub
+releases, checking the package's signature; `packaging/macos/release.sh VERSION` builds, signs and
+publishes a release from this Mac (see [docs/enclave-keys.md](docs/enclave-keys.md#releases)).
+`packaging/macos/build-pkg.sh` makes an installer package (`dist/SecondKey-VERSION.pkg`, unsigned)
+that puts the programs and the set-up script in `/Library/SecondKey` and the menu bar app in
+`/Applications`; installing a newer one over a running set-up upgrades both in place.
+
+`packaging/macos/setup.sh` installs the broker and the local agent as three services under their
+own hidden accounts, publishes the pages on your tailnet, shows a QR code in the terminal to enrol
+your phone's passkey, has the agent make a first key in the chip, and waits while you confirm it
+on the phone. `add-phone` enrols another passkey the same way; the Passkeys page can also add one,
+with a code from `sudo secondkey admin approver code NAME` and a passkey signature. To keep the broker on another
+machine instead, `packaging/macos/service.sh` installs only the local agent. A quickstart and set-up
+instructions for an AI agent are in `site/` (published at https://secondkey.secondstack.ai).
+`sudo packaging/macos/setup.sh add-key` adds a further key, named by you, with its servers, and puts it on
+them over SSH; `remove-key NAME` takes it off its servers, out of the chip and out of the policy. `secondkey key check NAME`
+asks each of a key's servers whether it accepts the key, without unlocking it; `secondkey key install NAME
+[SERVER] [--via SSH-HOST]`, run as you without `sudo`, puts a confirmed key on them over your own ssh, which
+the set-up cannot do for keys in 1Password or servers behind a jump host. `ssh` to a server whose key is
+locked says so, with the unlock command, and never falls through to a password. The set-up names the Mac
+after its network name (`--name` to choose), and offers to rename an `~/.ssh/config` entry that has the
+same name as a new server. Both use
+`sudo secondkey admin key add|remove`, which edit the policy file block by block (your comments stay) and
+reload the broker, so the file need not be edited by hand; the set-up and `add-key` also take their answers as options (`--key work --servers
+"web1=203.0.113.10" --users root`). A key can log in as different users on different servers
+(`--servers "web1=203.0.113.10 ubuntu@proxy=203.0.113.11"`): the approval shows and signs the user of each
+server, and the Mac signs a login only as a user named for that server. `sudo packaging/macos/setup.sh notify ntfy` (or `telegram`, `none`) changes how the phone is told
+about a waiting request: for ntfy it makes up a topic, prints the taps for the ntfy app, waits, sends a test
+and asks whether it arrived.
+
+On the broker, `[[key]]` in the policy file declares a key, `secondkey admin host-setup --key NAME
+HOST` prints the script that installs it on a host, and `secondkey admin key line NAME` prints the
+bare `authorized_keys` line. [The guide](docs/enclave-keys.md) has the policy, the steps and the
+threat model.
+
+`test/e2e/demo.sh enclave` adds this mode to the demo estate below: two hosts that take a plain
+key, this Mac as the agent machine, approvals from the phone.
+
+An unlock can be for all of a key's servers or only some: asked for that way, narrowed when
+approving, or chosen when unlocking from the page. The local agent then signs logins to those
+servers only. While a key is unlocked the agent also reads each server's own log of logins, and
+a login with the key that no unlock accounts for shows up on the first page and as a
+notification.
+
+An unlock is also for one program: by default the one that asked and what it starts (a Terminal
+tab, or one agent thread in T3 Code or Claude), so another program on the Mac cannot use the key,
+and the key locks when that program quits. `--scope app` widens it to the app, `--scope any` to
+every program. The approval page shows which. A key can be unlocked for several programs at
+once, each with its own approval. The menu bar app does not ask for unlocks: it lists them and
+locks them, and its Connect button opens a terminal window that asks for an unlock only that
+window can use.
+
+A key can also be for **GitHub or GitLab**: `secondkey git add github` makes one whose user is
+`git`, has you paste its public key into GitHub's settings, and checks GitHub accepts it (the
+menu bar app: **+ Add**, **GitHub or GitLab…**). From then on `git push` and `git pull` to github.com go
+through SecondKey. As with 1Password, using the locked key asks: the Touch ID window or the
+phone, and once approved, the app that asked (T3 Code, Terminal) can push and pull until the
+time is up or it quits. The approval says it covers every repository the account can reach:
+SecondKey cannot see which repository is pushed to, and GitHub keeps no log it can read. Your
+old key on GitHub (1Password's, say) goes around all of this until you take it off.
+
+And a key can be for an **AWS account**: **Add**, **AWS account…** in the app, or
+`secondkey aws add`, keeps an IAM user's access key encrypted to the Mac's chip, under a key of
+its own, and gives a profile for `~/.aws/config`.
+The `aws` command, Terraform and the SDKs then get credentials from SecondKey, only while that
+key is unlocked for the program that asks, and made to end with the unlock. This is weaker than
+a login to a server in one way, and the pages say so: the program is handed the credentials, so
+it can copy them, and a copy works until it ends by itself (never sooner than 15 minutes after
+it was made), also after you lock the key. The broker never sees the access key.
+
+When you work at the Mac you can approve there instead: turn on **Touch ID** in the menu bar
+app's Settings and allow it once with your passkey on the Passkeys page, after comparing a code.
+A request that waits then opens a window, and one touch approves it as asked, or for a shorter
+time picked in the window. A key kept only
+with your passkeys needs the phone once more, at its next unlock, which gives Touch ID a copy of
+its half that only the Mac's chip opens; approving fewer servers always needs the phone.
+While you use the Mac, the phone hears of a request only if Touch ID has not answered it within
+30 seconds, and a notification it did get is replaced once the request ends on the Mac. Anyone at the Mac with an enrolled finger can approve, so it is
+off by default (see docs/enclave-keys.md, "Approving on the Mac with Touch ID").
+
+The local agent checks each approval itself. The broker hands it your passkey's signature, and
+the agent unlocks only if that signature is from a passkey on the Mac's own list
+(`secondkey trust list`) and is for the request it made: the same key, reason, servers, users
+and time. So a broker that has been taken over can refuse to unlock a key, and cannot unlock
+one. The agent also checks every server name, address and id the broker sends before using it,
+and remembers each server's host key, so a server it knows cannot be passed off as another.
+
+The broker's half can be kept only with your passkeys: the broker then holds copies it cannot
+open, and your browser opens one and locks it for the Mac when you approve. The page handles a
+half, never a whole password. It needs a passkey made with a current SecondKey. Built and tested
+with a software passkey; not yet tried with a real one on a phone. Keys from before the split
+(kept whole by the signer, or handed to a passkey the older way) still unlock, and are split at
+that unlock.
+
+Not protected, in plain words: an approval page that was tampered with can turn one real tap
+into a different action and copy the broker's half (useless alone). The pages are published with
+`tailscale serve` as your own account, so a program running as you, including a misled AI agent,
+can change what the tailnet address serves and put such a page there. Tailscale lets any admin
+account on the Mac do this, and making a hidden account its "operator" did not stop it. Code with root, or running
+as the local agent's account, can read the agent's half and keep the password after one approval,
+and can change the Mac's list of passkeys. A passkey removed on the pages stays on that list
+until `sudo secondkey trust remove CODE`.
+[The guide](docs/enclave-keys.md#what-it-protects-against) has the full table.
+
+What it does not do yet: bring a fleet in from `~/.ssh/config`, and anything that stops malware
+with root on the Mac, which it can only notice afterwards.
+
+## Certificates
+
+![Architecture](docs/architecture.drawio.png)
+
+Both diagrams open for editing in draw.io.
+
+The agent holds no standing credentials: read access is issued automatically, and every write
+needs a passkey approval. Approved access is a five-minute certificate limited to the approved
+hosts, or to one exact command, renewed only while the grant is live. Milestones M0 to M2 of the
+[spec](docs/spec-v1.md) are built: the broker, the agent-side client and MCP server, and the
+approval pages with passkeys.
+
+## Prototype
+
+Needs Go 1.27 or later, containers for the certificate end-to-end test and the demo (on the
+Mac we use OrbStack, which provides the `docker` command; any Docker engine works), and for
+enclave keys a Mac with a Secure Enclave and the Swift compiler (the Xcode command line tools).
+
+```
+go build -o secondkey ./cmd/secondkey     # one binary for broker and agent machine
+go test ./...                             # unit tests
+test/app/run.sh                           # the menu bar app: fake agent, JSON against Go, every view drawn
+test/e2e/run.sh                           # end-to-end test against real sshd, about four minutes
+test/e2e/enclave.sh                       # enclave keys on this Mac's chip, under a minute
+test/e2e/demo.sh                          # the same estate, left running, pages on localhost:8443
+```
+
+The end-to-end test starts a throwaway estate in containers (a broker, an agent machine, a machine
+that steals a certificate, three hosts running stock `sshd`) and checks the spec's acceptance
+items 1 to 8. Approvals in the test are made by a software passkey (`test/e2e/testkey`) through
+the same HTTP calls the pages make. The test estate has its own name, network and port, so it can
+run while the demo is up.
+
+### Trying it
+
+`test/e2e/demo.sh` prints the steps: enrol your passkey with one console command, open
+`http://localhost:8443`, then play the agent in a second terminal, or let Claude Code be the
+agent through the MCP server. Passkeys work on `localhost` without TLS, so the demo runs in this
+machine's browser with Touch ID. `test/e2e/demo.sh restart` picks up new code without losing the
+enrolled passkey.
+
+`test/e2e/demo.sh phone` moves the demo onto this Mac's Tailscale name over HTTPS
+(`tailscale serve` on port 8443, tailnet only) so a phone on the tailnet can approve, and sends
+notifications to an ntfy topic. ntfy.sh needs no account; the topic name is the only secret, so
+the script makes up a random one. A notification carries the agent's name, the mode, the user,
+the host count and a link to the request, never the reason or the command.
+`test/e2e/demo.sh telegram CHAT_ID < token-file` switches the notifications to a Telegram bot
+instead; the token is read from standard input.
+
+### Using it from an AI agent
+
+`secondkey mcp` serves the client's operations as MCP tools on standard input and output. On the
+agent machine, for Claude Code:
+
+```
+claude mcp add secondkey -- secondkey mcp
+```
+
+| Tool | What it does |
+|---|---|
+| `scopes` | What this agent may ask for |
+| `status` | Live grants, grants opened in advance, pending requests |
+| `request_access` | Ask for access, or with `key` for an enclave key to be unlocked, for all of its servers or only the `hosts` given. Waits for the approval, and returns the request id if it is still pending |
+| `wait_for_request` | Keep waiting for a pending request |
+| `ssh_run` | Run a command on a host with the access held; fetches read access by itself |
+| `give_back_access` | Hand a grant back early, which for a key locks it again, or withdraw a pending request |
+
+The tool descriptions tell the agent to ask for the narrowest grant, to prefer one exact command
+over a session, and to treat a denial as an answer.
+
+The pages, made for a phone (tabs along the bottom, and "Add to Home Screen" makes it open like
+an app):
+
+- **Home:** what waits for you, with Approve and Deny; then one card per key, saying Locked,
+  Unlocked with the time left counting down, or New, with one button: Unlock, Lock now or Confirm.
+  Confirming a new key also chooses who keeps the other half of its password: only your passkeys
+  (chosen as the page opens; a lost passkey means making those keys again) or the broker (less
+  secure: admin rights on the Mac are enough to use the key).
+  It shows whether the key's Mac is answering. Certificate access that is live, and access you
+  can open ahead of a request, follow. The page reloads itself when anything changes.
+- **Servers:** every server with the keys that open it, whether the key is installed there, and
+  the last login. Search, add servers by pasting a list, and **Check now**, which has the Mac ask
+  each server whether it would accept the key, without unlocking anything.
+- **Activity:** one row per request: who asked for what, the reason given, who decided and
+  whether a passkey signature is on record, each login with its server and time, and how it ended.
+- **Passkeys:** your passkeys with a name, a short code, the keys each holds a copy for, and
+  whether the Mac accepts its approvals; rename, remove one, or add another with a code from the
+  Mac and a passkey signature, which gives a link that works once, shown as a QR code for
+  another device.
+
+Every change on any page is one passkey signature. Adding a passkey also needs a one-time code
+from the Mac's console. A notification's link opens the request it is about.
+
+### What is built
+
+- The **signer** as its own process: CA, policy file and validator, grant ledger, hash-chained
+  audit log. It verifies each agent request's signature, freshness and policy itself, and it
+  verifies every passkey signature itself.
+- The **front end** as a second process under a second Unix user. It serves the agent API and
+  the pages and holds no key. It can read only with a session the signer issued after a passkey
+  sign-in, and it can change nothing without a passkey signature over a challenge the signer
+  issued for that exact action.
+- **Passkeys:** enrolment through a one-time link confirmed on the console, or from the Passkeys
+  page with a one-time code from the console and a signature from a passkey you already have;
+  sign-in, kept across a broker restart;
+  and signed approve, deny, open, revoke and every other change. Each signature is stored in the
+  audit log.
+- The **client**: `agent-init`, `request`, `ssh`, `status`, `release`, `scopes`, a generated
+  `ssh_config` fragment, and a background loop that renews certificates while a grant is live.
+- All three modes: `auto`, `session`, and `command` (with `force-command` and closed standard
+  input), plus grants the approver opens in advance.
+- **A command runs at most once on each host** unless the request says `--repeat`. A guard inside
+  the certificate makes a marker on the host before running and refuses if it is there; renewed
+  certificates share the marker.
+- The **MCP server** (`secondkey mcp`), built on the official Go SDK.
+- **Approving from another Mac**: a second Mac's Touch ID approves the first one's unlocks, once
+  a passkey allowed its keys and the first Mac put them on its own list (`sudo secondkey trust
+  add`, with a code to compare). The second Mac holds no key and no half. A Mac that has its own
+  broker links to the other's with `sudo secondkey approve-for add URL NAME`. Its app has a page
+  for the first Mac: the requests that wait, and the first Mac's keys and whether they are
+  unlocked, as its broker says, and **Add a key there**, which runs `secondkey aws add`, `git
+  add` or `import` on that Mac over your own ssh, in a terminal. Approving was tried on one pair
+  of Macs; that page was not yet.
+  The unit tests stand in for the chips.
+- **ntfy and Telegram notifications** for requests that wait for approval, sent by the front end with
+  settings the signer hands it; `admin notify-test` sends a test. **Notifications to the
+  home-screen app** (Web Push): turned on per phone on the Passkeys page with a passkey
+  signature, encrypted to the phone, opening the approval site itself rather than Safari. The phone
+  confirms each one it shows; ntfy and Telegram are sent only when no phone confirms within 15
+  seconds. `setup.sh notify none` keeps the ntfy topic for turning it back on. The signer keeps
+  whether each phone has been showing its notifications; `secondkey notify` says so, `secondkey
+  notify test` sends a fixed test each way and says which phone showed it, and `sudo secondkey
+  admin notify set ntfy|telegram|none` changes the backup; `secondkey notify telegram-chat` finds
+  the chat id Telegram needs, from the bot's token on standard input. The app's Settings has all three as
+  buttons, with a test of Touch ID, and warns when a phone has stopped showing notifications
+  and nothing backs it up.
+- **Unlocks for some servers only**, enforced by the local agent, which checks the server's own
+  signature on each connection before it signs. **Logins that no unlock accounts for**, found by
+  reading the servers' logs while a key is unlocked. **MCP tools for keys.** An **installer
+  package**.
+- **Unlocks for one program**: the local agent ties each unlock to the process that asked (or
+  its app, or nobody), signs only for programs under it, and locks the key when it quits.
+- **`secondkey ssh SERVER`**: asks for an unlock of that one server if its key is locked, waits
+  for the approval, and runs `ssh` with your own options. **`secondkey lock all`** locks every
+  unlocked key and withdraws waiting requests.
+- **A key's line on a server names no addresses** (no `from=`): the key cannot leave the Mac's
+  chip, so a list of addresses added nothing and refused the Mac behind a router or a VPN. Lines
+  from older versions still carry one; `secondkey key install KEY` replaces them.
+- **On the first page, a key that was never made can be removed** with a passkey signature. A key
+  that exists is removed at the Mac.
+- **A menu bar app for the Mac** (`app/macos`, built with `packaging/macos/build-app.sh`): the
+  icon shows whether a key is locked, unlocked or waiting; its menu and window (Keys, Servers, Git,
+  Map, Passkeys, Agent, Settings) list each unlock with the program it is for, lock it, lock all,
+  withdraw a request, and **Connect** in the terminal you choose, whose window asks for its own
+  unlock. **+ Add** brings servers in, typed in or from your ssh config,
+  with new or existing keys, through one administrator dialog, then the phone, then the servers.
+  It also takes keys off servers, rotates and deletes them (checking you keep a way in), shows
+  where each server is written down, starts and stops the services, notifies on the Mac, and
+  updates SecondKey from the release site after checking the signature. It talks to the local
+  agent's socket and runs the installed `secondkey` as the commands do, holds no secret, and
+  approves only with Touch ID, if you turned it on and a passkey allowed it. The installer package puts it in `/Applications`, owned by root; it is signed
+  ad hoc.
+- **Keys for git hosts**: `secondkey git add github|gitlab|HOST`, and git hosts in `import`.
+- **Keys for AWS accounts**: `secondkey aws add`, and **AWS account…** in the app's Add menu,
+  with Replace and Forget on the key's page. An IAM user's access key is kept encrypted to
+  the chip, and the `aws` command (Terraform and the SDKs too) gets credentials that end with
+  the unlock. They can be copied by the program that gets them, and a copy outlasts a lock by
+  up to the unlock's end. Not yet tried against AWS itself.
+  The pages and the app say "push and pull" for a key whose one user is `git`; GitHub's and
+  GitLab's published host keys are built in; the Mac learns which account the key is from the
+  host's greeting. A locked git key asks for an unlock for the app that used it, as 1Password
+  does, once per app at a time and not again for ten minutes after a denial. The app adds one
+  with **+ Add**, **GitHub or GitLab…**, and lists them on its **Git** page. Not built: deploy keys per repository.
+- **`secondkey import`** brings servers in from `~/.ssh/config`, and **`secondkey servers`**
+  shows where each server is written down (see the guide's sections on both).
+- **Signed releases**: `release.sh` signs each package and a manifest with the release
+  key; `install.sh` and the app install nothing else. Each key's line on a server carries a mark
+  naming the key and this Mac, so keys of the same name from different Macs do not replace each
+  other's lines.
+- **The app on the Home Screen** has pull to refresh, and reloads when you come back to it.
+- **The Mac's own check of each approval**: the local agent verifies the passkey signature
+  against its own list (`secondkey trust list|add|remove`), takes the time, servers and users
+  from the signed text, signs only SSH logins as those users, and reports an unlock it refuses.
+  It checks the names, addresses and ids a broker sends, and remembers servers' host keys
+  (`secondkey trust host NAME` after a rebuild).
+- **Enclave keys:** `[[key]]` in the policy, key creation and confirmation by passkey, unlock
+  requests and grants opened by the approver, the chip's password split between the local agent
+  and the broker with new halves at each unlock, the broker's half sealed to a one-time key the
+  passkey signed, the local agent (`secondkey agent`) as a service under its own account, the Secure
+  Enclave helper (`helper/enclave`), rotation, and audit entries for each release and each login
+  the agent reports.
+- Console: `admin init`, `approver add|code|list|remove|export`, `pending`, `grants`, `deny`, `revoke`,
+  `host-setup`, `key list|line`, `box-pub`, `check-policy`, `log verify`. There is no console
+  approval.
+
+### What is not built yet
+
+- Notifications other than ntfy and Telegram (Slack, generic webhook).
+- Built-in certificate management. `serve --tls-cert --tls-key` serves HTTPS with a certificate
+  you provide, which a phone needs; without it passkeys work on `localhost` only, and the agent
+  API is plain HTTP.
+- The sealed CA key, log forwarding, `lockdown`, the checker and `log reconcile`, CA rotation (M3).
+  The broker's halves of unlock passwords are stored the same way as the CA key: unencrypted in
+  the signer's state, unless kept only with passkeys.
+- For enclave keys: importing from an inventory (Ansible and the like), servers behind a jump
+  host, and an Apple signature on the installer. The menu bar app does not change the list of
+  passkeys; it shows the commands for that.
+
+### Where the prototype differs from the spec
+
+- **Passkey verification is written by hand** in `internal/passkey` (ES256 only, about 200
+  lines) instead of using `go-webauthn`, which pulls HTTP code into the signer. It has tests,
+  but it is security-critical code that needs an outside review.
+- The signer has **two sockets** (`signer.sock` for the front end, `admin.sock` for the console)
+  separated by file permissions, instead of one socket that checks peer credentials.
+- State is a JSON file, not SQLite. Sign-in sessions are kept in memory and end when the signer
+  restarts.
+- The Activity page reads the whole audit log on each view.
+- A grant covers at most 256 hosts.
+- The replay cache for agent API calls is in memory and is empty after a signer restart.
+- The agent accepts a host's key on first contact (`StrictHostKeyChecking accept-new`). The spec
+  does not yet say how the agent machine should verify host keys.
+- When the agent holds several certificates for one host, plain `ssh` with the generated
+  `ssh_config` offers them in turn. `secondkey ssh` and the `ssh_run` tool use exactly one grant
+  (`--grant ID` chooses). A revoked grant's certificate stays usable until it expires, at most
+  `cert_ttl`.
+- "At most once" is enforced by the host, with a marker under `/var/lib/secondkey-once`. An agent
+  that also holds a `session` grant as the same user on that host can remove the marker; it is
+  root there anyway. Markers are empty directories and are not cleaned up yet.
+- The once-per-host guard assumes the account's login shell is a POSIX shell.
+
+### Running it for real
+
+On the broker machine:
+
+```
+secondkey admin init                         # creates the CA key in /var/lib/secondkey
+$EDITOR /etc/secondkey/policy.toml           # see docs/spec-v1.md section 5; set public_url
+secondkey admin check-policy
+secondkey signer &                           # as the signer's user
+secondkey serve --listen :8443 --tls-cert cert.pem --tls-key key.pem &   # as another user
+secondkey admin approver add ivan            # prints the enrolment link, asks you to confirm
+secondkey admin host-setup vm113 | ssh root@vm113 sh
+```
+
+On the agent machine:
+
+```
+secondkey agent-init --broker https://approve.example.com --name ops-agent
+secondkey ssh vm113 -- uptime                                       # read access, no approval
+secondkey request --hosts label:guest --user root --for 30m --reason "kernel patch"
+```
+
+The request waits until it is approved or denied on the first page.
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not in a
+public issue.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and, for the rules every change must keep,
+[AGENTS.md](AGENTS.md).
+
+## License
+
+Copyright 2026 Ivan Baranov.
+
+SecondKey is licensed under the Functional Source License, Version 1.1, with the Apache 2.0
+future license ([LICENSE.md](LICENSE.md)). In short:
+
+- **Allowed:** using it for your own or your employer's servers, changing it, sharing your
+  changes, education and research, and setting it up for clients as a consultant.
+- **Not allowed:** selling it, or offering a commercial product or service that stands in for
+  SecondKey or does substantially the same thing.
+- **Later:** each version becomes available under the Apache License 2.0 two years after it
+  is released.
+
+This summary is not the license; [LICENSE.md](LICENSE.md) is. SecondKey is source-available,
+not open source in the OSI sense, until a version turns into Apache 2.0.

@@ -1,0 +1,682 @@
+// The app's state (Store) against a fake local agent: what it asks, and what it shows of the
+// answers. No administrator dialog, Touch ID, window or notification: the store is given
+// recorders for those.
+
+import Foundation
+import LocalAuthentication
+
+@MainActor
+func store(_ agent: FakeAgent, approveOn: ApproveOn = .phone) -> Store {
+    UserDefaults.standard.set(approveOn.rawValue, forKey: "approveOn")
+    let s = Store(client: agent.client, live: false)
+    s.touchIDSign = { _, _, _ in throw Stop(description: "a test asked Touch ID to sign without saying how") }
+    s.asRoot = { _, _ in throw Stop(description: "a test ran something as root without saying how") }
+    return s
+}
+
+// The status of a Mac with three keys: home locked, prod unlocked for two programs with a
+// request waiting, staging waiting for the phone.
+let mixedStatus: [String: Any] = [
+    "agent": "mac", "site": "https://mac.example.ts.net", "accepts": [["approver": "owner", "code": "4F2A-91C7"]],
+    "keys": [
+        agentKey("staging", ["pending": "req-s", "waiting": [["id": "req-s", "for": "Terminal"]]]),
+        agentKey("prod", hosts: ["web1", "web2"], [
+            "unlocked": true, "grant": "g1", "left": 600, "for": "Claude Code",
+            "unlocks": [["grant": "g1", "left": 600, "for": "Claude Code"], ["grant": "g2", "left": 300, "only": ["web2"], "for": "Terminal"]],
+            "pending": "req-p", "waiting": [["id": "req-p", "for": "T3 Code"]],
+        ]),
+        agentKey("home"),
+    ],
+]
+
+struct RootCall {
+    let program: String
+    let script: String
+}
+
+@MainActor
+func storeTests() async {
+    await Tests.run("a refresh shows the keys in name order, every unlock and every request that waits") {
+        let agent = try FakeAgent(["status": mixedStatus])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectEqual(s.problem, nil)
+        expect(s.loaded, "loaded")
+        expectEqual(s.keys.map(\.name), ["home", "prod", "staging"])
+        expectEqual(s.unlocks.map(\.unlock.grant), ["g1", "g2"])
+        expectEqual(s.unlocks.map(\.unlock.who), ["Claude Code", "Terminal"])
+        expectEqual(s.waitingRequests.map(\.request.id), ["req-p", "req-s"])
+        expectEqual(s.unlockedKeys.map(\.name), ["prod"])
+        expectEqual(s.pendingKeys.map(\.name), ["prod", "staging"])
+        expectEqual(s.site, "https://mac.example.ts.net")
+        expectEqual(s.accepts.map(\.approver), ["owner"])
+        expectEqual(agent.ops.first, "status")
+    }
+
+    await Tests.run("a server's page stays open across a refresh, and a page for nothing goes back to Keys") {
+        let agent = try FakeAgent(["status": mixedStatus])
+        defer { agent.stop() }
+        let s = store(agent)
+        s.selection = Pane.server("web1")
+        await s.refresh()
+        expectEqual(s.selection, Pane.server("web1"))
+        expectEqual(Pane.serverName(s.selection), "web1")
+        s.selection = "no-such-key"
+        await s.refresh()
+        expectEqual(s.selection, Pane.keys)
+        expectEqual(Pane.serverName(Pane.keys), nil)
+        expectEqual(Pane.serverName("__server:"), nil, "a server's page names a server")
+    }
+
+    await Tests.run("the menu's summary counts unlocked keys first, then waiting, then says all locked") {
+        @MainActor func summary(_ keys: [[String: Any]]) async throws -> String {
+            let agent = try FakeAgent(["status": ["keys": keys]])
+            defer { agent.stop() }
+            let s = store(agent)
+            await s.refresh()
+            return s.menuSummary
+        }
+        let unlocked = agentKey("a", ["unlocked": true, "grant": "g", "left": 60])
+        let waiting = agentKey("b", ["pending": "r"])
+        let locked = agentKey("c")
+        expectEqual(try await summary([unlocked, waiting, locked]), "1 key unlocked")
+        expectEqual(try await summary([unlocked, agentKey("d", ["unlocked": true, "grant": "h", "left": 60]), waiting]), "2 keys unlocked")
+        expectEqual(try await summary([waiting, locked]), "waiting for your phone")
+        expectEqual(try await summary([locked]), "all locked")
+        expectEqual(try await summary([]), "")
+    }
+
+    await Tests.run("Lock key sends lock with the key's name and says the password is forgotten") {
+        let agent = try FakeAgent(["status": mixedStatus, "lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        await s.lock(key: "home")
+        let locks = agent.requests("lock")
+        expectEqual(locks.count, 1)
+        expectEqual(locks.first?["key"] as? String, "home")
+        expect(locks.first?["id"] == nil, "no id: the whole key")
+        expectEqual(s.notes["home"]?.text, "Locked. The password is forgotten.")
+        expectEqual(s.notes["home"]?.kind, .done)
+        expectEqual(agent.ops.last, "status", "it reads again after")
+        expect(!s.busy.contains("home"), "the key is not left busy")
+    }
+
+    await Tests.run("Lock key on a key that only waits says the request was withdrawn") {
+        let agent = try FakeAgent(["status": mixedStatus, "lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        await s.lock(key: "staging")
+        expectEqual(s.notes["staging"]?.text, "The request was withdrawn.")
+    }
+
+    await Tests.run("Withdraw sends lock with the request's id only, and says it was withdrawn") {
+        let agent = try FakeAgent(["status": mixedStatus, "lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.lock(key: "prod", id: "req-p", wasPending: true)
+        let lock = try require(agent.requests("lock").first, "a lock request")
+        expectEqual(lock["id"] as? String, "req-p")
+        expect(lock["key"] == nil, "no key: the other unlocks of prod stay")
+        expectEqual(s.notes["prod"]?.text, "The request was withdrawn.")
+    }
+
+    await Tests.run("Lock on one unlock locks it for that program only") {
+        let agent = try FakeAgent(["lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.lock(key: "prod", id: "g2", wasPending: false)
+        expectEqual(agent.requests("lock").first?["id"] as? String, "g2")
+        expectEqual(s.notes["prod"]?.text, "Locked for that program.")
+    }
+
+    await Tests.run("an error from the agent becomes a problem note on the key, not a crash") {
+        let agent = try FakeAgent(["lock": ["error": "no key named prod on this Mac"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.lock(key: "prod")
+        expectEqual(s.notes["prod"]?.text, "no key named prod on this Mac")
+        expectEqual(s.notes["prod"]?.kind, .problem)
+    }
+
+    await Tests.run("a warning with a lock is shown as a problem, starting with a capital") {
+        let agent = try FakeAgent(["lock": ["status": "locked", "warning": "the broker was not told; it will forget the grant by itself"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.lock(key: "prod")
+        expectEqual(s.notes["prod"]?.text, "The broker was not told; it will forget the grant by itself")
+        expectEqual(s.notes["prod"]?.kind, .problem)
+    }
+
+    await Tests.run("an error in the status is the app's problem, and the keys read before stay") {
+        let reads = Counter()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            return reads.next() == 1 ? .json(mixedStatus) : .json(["error": "the broker did not answer"])
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        await s.refresh()
+        expectEqual(s.problem, "the broker did not answer")
+        expectEqual(s.keys.count, 3)
+    }
+
+    await Tests.run("an agent that is not there is shown as not running, with where the app looked") {
+        let dir = try shortTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let s = Store(client: AgentClient(path: dir + "/none.sock"), live: false)
+        await s.refresh()
+        expect(s.loaded, "loaded, so the menu shows it")
+        expectContains(s.problem, "The local agent is not running, or not at \(dir)/none.sock")
+        expectEqual(s.keys.count, 0)
+    }
+
+    await Tests.run("a reply that is not JSON is said to be unreadable") {
+        let agent = try FakeAgent { _, _ in .raw(Data("<html>".utf8)) }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectContains(s.problem, "The local agent sent a reply the app cannot read")
+    }
+
+    await Tests.run("an agent that hangs up is said to have closed the connection, with what to check") {
+        let agent = try FakeAgent { _, _ in .hangUp }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectContains(s.problem, "closed the connection")
+        expectContains(s.problem, "allow_users")
+    }
+
+    await Tests.run("Lock all is one request, and each key it names gets its own note") {
+        let agent = try FakeAgent(["lock.all": ["keys": [agentKey("prod", ["unlocked": true]), agentKey("staging", ["pending": "r"])]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.lockAll()
+        expectEqual(agent.requests("lock.all").count, 1)
+        expectEqual(agent.requests("lock").count, 0)
+        expectEqual(s.notes["prod"]?.text, "Locked. The password is forgotten.")
+        expectEqual(s.notes["staging"]?.text, "The request was withdrawn.")
+    }
+
+    await Tests.run("Forget the access key sends cloud.remove for that key and says it still works at AWS") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.forgetAccessKey("aws-prod")
+        expectEqual(agent.requests("cloud.remove").first?["key"] as? String, "aws-prod")
+        expectContains(s.notes["aws-prod"]?.text, "It still works at AWS")
+    }
+
+    await Tests.run("turning Touch ID off sends touchid.remove, and the agent's refusal is shown") {
+        let agent = try FakeAgent(["touchid.remove": ["error": "Touch ID is not on"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.setTouchID(false)
+        expectEqual(agent.requests("touchid.remove").count, 1)
+        expectEqual(s.touchIDError, "Touch ID is not on")
+    }
+
+    await Tests.run("the approval pages open only at an http or https address") {
+        let good = try FakeAgent(["status": ["site": "https://mac.example.ts.net", "keys": []]])
+        defer { good.stop() }
+        let s = store(good)
+        await s.refresh()
+        s.openSite()
+        expectEqual(TestRecord.opened.map(\.absoluteString), ["https://mac.example.ts.net"])
+        let bad = try FakeAgent(["status": ["site": "file:///etc/passwd", "keys": []]])
+        defer { bad.stop() }
+        let t = store(bad)
+        await t.refresh()
+        t.openSite()
+        t.openSite(of: AgentMac(name: "mini", site: "javascript:alert(1)", allowed: true, reached: true))
+        expectEqual(TestRecord.opened.count, 1, "nothing more opened")
+    }
+
+    await Tests.run("an answered request tells the person by key name, and a denied one says so") {
+        let reads = Counter()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            switch reads.next() {
+            case 1: return .json(["keys": [agentKey("prod", ["pending": "r1"]), agentKey("home", ["pending": "r2"])]])
+            default: return .json(["keys": [agentKey("prod", ["unlocked": true, "grant": "g", "left": 1800]), agentKey("home")]])
+            }
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectEqual(TestRecord.notifications, [], "nothing on the first read")
+        await s.refresh()
+        expectEqual(TestRecord.notifications.count, 2)
+        expect(TestRecord.notifications.contains { $0.hasPrefix("prod is unlocked: For ") }, "prod unlocked: \(TestRecord.notifications)")
+        expect(TestRecord.notifications.contains("home was not unlocked: The request was denied, withdrawn or ran out."), "home not unlocked")
+    }
+
+    await touchIDTests()
+    await rootTests()
+    await programTests()
+}
+
+// MARK: Touch ID, without the chip
+
+let promptJSON: [String: Any] = [
+    "id": "req-p", "key": "prod", "for": "Claude Code", "program": "claude", "reason": "restart nginx", "duration": "2h0m0s",
+    "servers": ["web1"], "users": "root", "intent": "secondkey unlock v1\nid req-p", "nonce": Data([1, 2, 3]).base64EncodedString(),
+    "blob": Data([9]).base64EncodedString(), "times": ["2h0m0s", "1h0m0s", "30m0s"],
+]
+
+@MainActor
+func prompt(duration: String = "2h0m0s") throws -> TouchIDPrompt {
+    var p = promptJSON
+    p["duration"] = duration
+    return try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["prompt": p])).prompt, "a prompt")
+}
+
+@MainActor
+func touchIDTests() async {
+    await Tests.run("picking a shorter time asks the agent for a new prompt of that time, for the same request") {
+        let agent = try FakeAgent { op, req in
+            guard op == "touchid.prompt" else { return .json([:]) }
+            var p = promptJSON
+            p["duration"] = req["duration"] as? String ?? "2h0m0s"
+            return .json(["prompt": p])
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        let (p, err) = await s.touchIDPrompt(id: "req-p", duration: "30m0s")
+        expectEqual(err, nil)
+        expectEqual(p?.duration, "30m0s")
+        let sent = try require(agent.requests("touchid.prompt").first, "a touchid.prompt request")
+        expectEqual(sent["id"] as? String, "req-p")
+        expectEqual(sent["duration"] as? String, "30m0s")
+        _ = await s.touchIDPrompt(id: "req-p", duration: nil)
+        expect(agent.requests("touchid.prompt").last?["duration"] == nil, "the time asked: no duration sent")
+    }
+
+    await Tests.run("a prompt for another request than the one shown is not taken") {
+        var other = promptJSON
+        other["id"] = "req-other"
+        let agent = try FakeAgent(["touchid.prompt": ["prompt": other]])
+        defer { agent.stop() }
+        let (p, err) = await store(agent).touchIDPrompt(id: "req-p", duration: "30m0s")
+        expectEqual(p, nil)
+        expectEqual(err, "The local agent sent no prompt.")
+    }
+
+    await Tests.run("the agent's refusal of a time is the window's error") {
+        let agent = try FakeAgent(["touchid.prompt": ["error": "Touch ID approves for the time asked (2h0m0s) or one of the shorter times offered, never longer"]])
+        defer { agent.stop() }
+        let (p, err) = await store(agent).touchIDPrompt(id: "req-p", duration: "3h0m0s")
+        expectEqual(p, nil)
+        expectContains(err, "never longer")
+    }
+
+    await Tests.run("a Touch ID wait that is cancelled returns stopped, sets no error and approves nothing") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        s.touchIDSign = { _, _, _ in throw LAError(.userCancel) }
+        let stopped = await s.approveTouchID(try prompt(), context: LAContext())
+        expect(stopped, "returns stopped, so the window offers to wait again")
+        expectEqual(s.touchIDError, nil)
+        expectEqual(agent.requests("touchid.approve").count, 0)
+    }
+
+    await Tests.run("a Touch ID failure is shown and approves nothing") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        s.touchIDSign = { _, _, _ in throw TouchID.Failure.unavailable("This Mac has no Secure Enclave.") }
+        let stopped = await s.approveTouchID(try prompt(), context: LAContext())
+        expect(!stopped, "not a stop")
+        expectEqual(s.touchIDError, "This Mac has no Secure Enclave.")
+        expectEqual(agent.requests("touchid.approve").count, 0)
+    }
+
+    await Tests.run("a touch sends the prompt's id, text and nonce with the signature and the shared secret") {
+        let agent = try FakeAgent(["touchid.approve": ["status": "unlocked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        var reason = ""
+        s.touchIDSign = { _, _, r in reason = r; return TouchID.Approval(signature: Data([48, 2]), shared: Data([7])) }
+        let p = try prompt(duration: "30m0s")
+        let stopped = await s.approveTouchID(p, context: LAContext())
+        expect(!stopped, "not a stop")
+        expectEqual(reason, "approve unlocking prod for 30 min")
+        let sent = try require(agent.requests("touchid.approve").first, "a touchid.approve request")
+        expectEqual(sent["id"] as? String, "req-p")
+        expectEqual(sent["intent"] as? String, p.intent)
+        expectEqual(sent["nonce"] as? String, p.nonce.base64EncodedString())
+        expectEqual(sent["signature"] as? String, Data([48, 2]).base64EncodedString())
+        expectEqual(sent["shared"] as? String, Data([7]).base64EncodedString())
+        expectEqual(s.notes["prod"]?.text, "Approved with Touch ID.")
+        expectEqual(s.touchIDError, nil)
+    }
+
+    await Tests.run("the agent's refusal of a touch is shown in the window") {
+        let agent = try FakeAgent(["touchid.approve": ["error": "the signature is not over this request"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        s.touchIDSign = { _, _, _ in TouchID.Approval(signature: Data([1])) }
+        _ = await s.approveTouchID(try prompt(), context: LAContext())
+        expectEqual(s.touchIDError, "the signature is not over this request")
+        expectEqual(s.notes["prod"], nil)
+    }
+
+    let touchStatus: [String: Any] = [
+        "touch_id": ["state": "allowed", "code": "a1b2"],
+        "keys": [agentKey("prod", ["pending": "req-p", "touch_id": "ready"]), agentKey("home", ["pending": "req-h", "touch_id": "next"])],
+    ]
+
+    await Tests.run("a request Touch ID can approve opens its window by itself, once, while you are at the Mac") {
+        let agent = try FakeAgent(["status": touchStatus, "touchid.prompt": ["prompt": promptJSON]])
+        defer { agent.stop() }
+        let s = store(agent, approveOn: .mac)
+        await s.refresh()
+        expectEqual(TestRecord.touchIDWindows.count, 1)
+        expectEqual(agent.requests("touchid.prompt").map { $0["id"] as? String }, ["req-p"], "only prod's: home needs the phone this time")
+        await s.refresh()
+        expectEqual(TestRecord.touchIDWindows.count, 1, "not again for the same request")
+    }
+
+    await Tests.run("with approvals on the phone, no window opens by itself") {
+        let agent = try FakeAgent(["status": touchStatus, "touchid.prompt": ["prompt": promptJSON]])
+        defer { agent.stop() }
+        let s = store(agent, approveOn: .phone)
+        await s.refresh()
+        expectEqual(TestRecord.touchIDWindows.count, 0)
+        expectEqual(agent.requests("touchid.prompt").count, 0)
+    }
+
+    await Tests.run("Deny withdraws this Mac's request, and leaves another Mac's waiting") {
+        let agent = try FakeAgent(["lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.denyTouchID(try prompt())
+        expectEqual(agent.requests("lock").map { $0["id"] as? String }, ["req-p"])
+        var theirs = try prompt()
+        theirs.mac = "mini"
+        await s.denyTouchID(theirs)
+        expectEqual(agent.requests("lock").count, 1, "another Mac's request is not this Mac's to withdraw")
+    }
+}
+
+// MARK: What runs as root: checked before any administrator dialog
+
+@MainActor
+func rootTests() async {
+    func recording(_ s: Store) -> () -> [RootCall] {
+        var calls: [RootCall] = []
+        s.asRoot = { program, script in calls.append(RootCall(program: program, script: script)); return "" }
+        return { calls }
+    }
+
+    await Tests.run("unlock times that are out of bounds are refused before any administrator dialog") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        for (max, usual) in [(30, 0), (25 * 3600, 0), (3600, 7200), (3600, 30), (0, 0)] {
+            s.notes = [:]
+            s.setKeyTimes("prod", max: max, usual: usual)
+            expectEqual(s.notes["prod"]?.kind, .problem, "max \(max), usual \(usual)")
+        }
+        s.setKeyTimes("prod;rm", max: 3600, usual: 0)
+        expectContains(s.notes["prod;rm"]?.text, "is not a key name")
+        expectEqual(calls().count, 0, "no administrator dialog")
+    }
+
+    await Tests.run("unlock times in bounds go to admin key times in minutes, through the administrator dialog") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        s.setKeyTimes("prod", max: 8 * 3600, usual: 3600)
+        let c = try require(calls().first, "one command as root")
+        expectEqual(c.program, Program.installed)
+        expectContains(c.script, "'admin' 'key' 'times' 'prod' '--max-ttl' '480m' '--default-ttl' '60m' 2>&1")
+        expectContains(c.script, "with prompt \"SecondKey wants to change how long the key prod may be unlocked.\" with administrator privileges")
+        expectEqual(s.notes["prod"]?.text, "Unlocks for up to 8 h, usually 1 h.")
+        s.setKeyTimes("prod", max: 24 * 3600, usual: 0)
+        expectContains(calls().last?.script, "'--max-ttl' '1440m' '--default-ttl' '0m'")
+        expectEqual(s.notes["prod"]?.text, "Unlocks for up to 24 h.")
+    }
+
+    await Tests.run("a cancelled administrator dialog changes nothing and says nothing") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        s.asRoot = { _, _ in throw ProvisionError.cancelled }
+        s.setKeyTimes("prod", max: 3600, usual: 0)
+        s.setOpenOnly("prod", true)
+        expectEqual(s.notes["prod"], nil)
+    }
+
+    await Tests.run("open-only goes to admin key open-only on or off, and a bad name never gets there") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        s.setOpenOnly("prod", true)
+        s.setOpenOnly("prod", false)
+        s.setOpenOnly("../x", true)
+        expectEqual(calls().count, 2)
+        expectContains(calls().first?.script, "'admin' 'key' 'open-only' 'prod' 'on'")
+        expectContains(calls().last?.script, "'admin' 'key' 'open-only' 'prod' 'off'")
+        expectContains(s.notes["../x"]?.text, "is not a key name")
+    }
+
+    await Tests.run("users that are not user names are refused before any administrator dialog") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let key = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("prod")]])).keys?.first, "a key")
+        for users in [[], ["Root"], ["root", "a b"], ["root'"], ["$(id)"]] {
+            await s.setKeyUsers(key, users)
+        }
+        expectEqual(calls().count, 0, "no administrator dialog")
+        expectContains(s.notes["prod"]?.text, "Users are names of small letters")
+    }
+
+    await Tests.run("taking a user away from an unlocked key locks it before the policy changes") {
+        let agent = try FakeAgent(["lock": ["status": "locked"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        var locksBefore = -1
+        var said = ""
+        s.asRoot = { _, script in
+            locksBefore = agent.requests("lock").count
+            said = script
+            return ""
+        }
+        let key = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("prod", users: ["root", "deploy"], ["unlocked": true])]])).keys?.first, "a key")
+        await s.setKeyUsers(key, ["deploy"])
+        expectEqual(locksBefore, 1, "locked before the administrator dialog")
+        expectContains(said, "'admin' 'key' 'users' 'prod' 'deploy'")
+        expectEqual(agent.requests("lock").first?["key"] as? String, "prod")
+        expectEqual(s.notes["prod"]?.text, "Logs in as deploy now.")
+    }
+
+    await Tests.run("a server added on the approval pages is not taken out from the Mac") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let key = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("prod", status: "unconfirmed", hosts: ["web1", "db-1"], ["added": ["db-1"]])]])).keys?.first, "a key")
+        await s.removeServer(key, "db-1", force: false)
+        expectEqual(calls().count, 0)
+        expectContains(s.notes["prod"]?.text, "was added on the approval pages")
+        await s.removeServer(key, "web1;x", force: false)
+        expectEqual(calls().count, 0)
+        await s.removeServer(key, "web1", force: false)
+        expectContains(calls().first?.script, "'admin' 'key' 'remove-server' 'prod' 'web1'")
+    }
+
+    await Tests.run("moving a server asks the administrator for exactly that move, and puts the key on once it is confirmed") {
+        let keys = [agentKey("prod", status: "unconfirmed", hosts: ["web1", "db-1"]), agentKey("stage", status: "unconfirmed", hosts: ["db-2"])]
+        let agent = try FakeAgent(["status": ["keys": keys]])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let key = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": keys])).keys?.first, "a key")
+        await s.moveServer(key, "web1", to: "stage", force: false)
+        expectEqual(calls().count, 1)
+        expectContains(calls().first?.script, "'admin' 'key' 'move-server' 'prod' 'web1' 'stage'")
+        expectEqual(s.installWhenReady, ["stage": "web1"])
+        expectEqual(s.selection, "stage")
+        expectContains(s.notes["prod"]?.text, "moved to stage")
+    }
+
+    await Tests.run("a key's only server moves only to a key that exists, and then the old key is deleted on this Mac") {
+        let keys = [agentKey("solo", status: "unconfirmed", hosts: ["web9"]), agentKey("stage", status: "unconfirmed", hosts: ["db-2"])]
+        let agent = try FakeAgent(["status": ["keys": keys], "key.delete": ["status": "deleted"]])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        await s.refresh()
+        let key = try require(s.keys.first { $0.name == "solo" }, "a key")
+        await s.moveServer(key, "web9", to: "web9", force: false)
+        expectEqual(calls().count, 0)
+        expectContains(s.notes["solo"]?.text, "Rotate gives it a new key")
+        expect(!agent.ops.contains("key.delete"), "nothing deleted")
+        await s.moveServer(key, "web9", to: "stage", force: false)
+        expectContains(calls().first?.script, "'admin' 'key' 'move-server' 'solo' 'web9' 'stage'")
+        expect(agent.requests.contains { $0["op"] as? String == "key.delete" && $0["key"] as? String == "solo" }, "the old key is deleted")
+        expectContains(s.notes["stage"]?.text, "had no other server and is deleted")
+        expectEqual(s.installWhenReady, ["stage": "web9"])
+    }
+
+    await Tests.run("a move with a bad name, to the same key, or of a server added on the pages asks no administrator") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let key = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("prod", status: "unconfirmed", hosts: ["web1", "db-1"], ["added": ["db-1"]])]])).keys?.first, "a key")
+        await s.moveServer(key, "web1", to: "a;b", force: false)
+        await s.moveServer(key, "web1", to: "prod", force: false)
+        await s.moveServer(key, "web1;x", to: "web1", force: false)
+        await s.moveServer(key, "db-1", to: "db-1", force: false)
+        expectEqual(calls().count, 0)
+        expectContains(s.notes["prod"]?.text, "was added on the approval pages")
+        expectEqual(s.installWhenReady, [:])
+    }
+
+    await Tests.run("the command for the administrator dialog refuses quotes, shell characters and odd prompts") {
+        for bad in ["a'b", "a\"b", "a\\b", "$(id)", "a`b`", "a;b", "a\nb", "a|b", "a&b", "ключ", ""] {
+            expect((try? Program.adminScript(["admin", "key", "remove", bad], prompt: "ok")) == nil, "takes argument \(String(reflecting: bad))")
+        }
+        for bad in ["say \"hi\"", "a\\b", "a\nb", "$(id)"] {
+            expect((try? Program.adminScript(["admin"], prompt: bad)) == nil, "takes prompt \(String(reflecting: bad))")
+        }
+        expect((try? Program.adminScript(["admin"], prompt: "ok", program: "/tmp/x'y")) == nil, "takes a program path with a quote")
+        let ok = try Program.adminScript(["admin", "key", "times", "prod", "--max-ttl", "60m"], prompt: "SecondKey wants to change the key's times.", program: "/p/secondkey")
+        expectEqual(ok, "do shell script \"'/p/secondkey' 'admin' 'key' 'times' 'prod' '--max-ttl' '60m' 2>&1\" with prompt \"SecondKey wants to change the key's times.\" with administrator privileges")
+    }
+
+    await Tests.run("only a program that root alone can change is run as root") {
+        let dir = try shortTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let mine = dir + "/secondkey"
+        FileManager.default.createFile(atPath: mine, contents: Data("#!/bin/sh\n".utf8))
+        do { try Program.checkRootOwned(mine); expect(false, "a program of this user passed") } catch ProvisionError.unsafeProgram(let p) {
+            expectEqual(p, mine)
+        }
+        do { try Program.checkRootOwned(dir + "/missing"); expect(false, "a missing program passed") } catch ProvisionError.notInstalled {}
+        try Program.checkRootOwned("/bin/sh")
+    }
+}
+
+// MARK: The installed program, as a fake
+
+@MainActor
+func programTests() async {
+    // A stand-in for /Library/SecondKey/bin/secondkey that writes what it was given and says
+    // what the test wants.
+    func fakeProgram(_ say: String, exit code: Int32 = 0) throws -> (dir: String, log: String) {
+        let dir = try shortTempDir()
+        let log = dir + "/log"
+        let script = """
+            #!/bin/sh
+            {
+              for a in "$@"; do printf '%s|' "$a"; done; echo
+              echo "sock=$SECONDKEY_AGENT_SOCK askpass=$SSH_ASKPASS_REQUIRE"
+              echo "stdin=$(cat)"
+            } >> '\(log)'
+            printf '%s' '\(say)'
+            exit \(code)
+            """
+        let path = dir + "/secondkey"
+        try script.write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        Program.installed = path
+        return (dir, log)
+    }
+    func restore() { Program.installed = "/nonexistent/secondkey" }
+
+    await Tests.run("the installed program runs with the app's socket, no askpass, and a secret only on standard input") {
+        let (dir, log) = try fakeProgram("done")
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let r = await Program.run(["notify", "telegram-chat", "--json"], socket: dir + "/a.sock", timeout: 10, input: "123:secret\n")
+        expect(r.ok, "it ran")
+        expectEqual(r.output, "done")
+        let said = try String(contentsOfFile: log, encoding: .utf8)
+        expectContains(said, "notify|telegram-chat|--json|")
+        expectContains(said, "sock=\(dir)/a.sock askpass=never")
+        expectContains(said, "stdin=123:secret")
+        expect(!said.components(separatedBy: "\n")[0].contains("secret"), "the secret is not an argument")
+    }
+
+    await Tests.run("a program that is not installed is said so, and nothing runs") {
+        let r = await Program.run(["key", "create", "prod"], socket: "/nonexistent.sock", timeout: 5)
+        expect(!r.ok, "not ok")
+        expectContains(r.output, "SecondKey is not installed in /Library/SecondKey")
+    }
+
+    await Tests.run("making a key runs key create with its name and says to confirm it on the phone") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let (dir, log) = try fakeProgram("made")
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.createKey("prod")
+        expectContains(try String(contentsOfFile: log, encoding: .utf8), "key|create|prod|")
+        expectEqual(s.notes["prod"]?.text, "Made in this Mac's Secure Enclave. Now confirm it on your phone.")
+    }
+
+    await Tests.run("a key create that fails shows what the program said") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let (dir, _) = try fakeProgram("the chip said no", exit: 1)
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.createKey("prod")
+        expectEqual(s.notes["prod"]?.text, "the chip said no")
+        expectEqual(s.notes["prod"]?.kind, .problem)
+    }
+
+    await Tests.run("a delete refused for access offers the same command with --force") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let (dir, _) = try fakeProgram("web1: could not log in; run it again with --force to delete anyway", exit: 1)
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.removeAction("prod", ["key", "delete", "prod"], doing: "Deleting…", forceLabel: "Delete anyway")
+        let out = try require(s.outputs["prod"], "an output")
+        expect(!out.ok, "failed")
+        expectEqual(out.force, ["key", "delete", "prod", "--force"])
+        expectEqual(out.forceLabel, "Delete anyway")
+    }
+
+    await Tests.run("the app trusts an installed program to guard deletes only if its help says so") {
+        let (dir, _) = try fakeProgram("usage: secondkey key uninstall NAME SERVER\n  secondkey key delete NAME [--force]")
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        expect(await Program.guardsRemoval(socket: "/x.sock"), "a new program")
+        let (old, _) = try fakeProgram("usage: secondkey key delete NAME")
+        defer { try? FileManager.default.removeItem(atPath: old) }
+        expect(!(await Program.guardsRemoval(socket: "/x.sock")), "an old program")
+    }
+}

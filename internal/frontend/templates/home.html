@@ -1,0 +1,273 @@
+{{define "content"}}
+{{with agentsOf .V.Keys}}<p class="agents">{{range .}}<span class="where"><span class="dot{{if .Online}} on{{end}}" aria-hidden="true"></span>{{.Agent}}{{if .Online}} is online{{else if .Seen.IsZero}} has not been heard from{{else}} was last heard from <time datetime="{{rfc .Seen}}" data-rel>{{utc .Seen}}</time>{{end}}</span>{{end}}</p>{{end}}
+{{if .V.Findings}}
+<section>
+  <h2 class="section">Needs your attention</h2>
+  {{range .V.Findings}}
+  <article class="card alert" data-card data-id="{{.ID}}">
+    <header class="head">
+      <span class="ico red">{{template "i" "alert"}}</span>
+      <div class="grow"><h2>Key <b>{{.Key}}</b> was used on <b>{{.Host}}</b> {{if eq .Kind "uncovered"}}outside what was unlocked{{else}}while it was locked{{end}}</h2></div>
+    </header>
+    <p class="means">Someone logged in as <b>{{.User}}</b>{{if .From}} from {{.From}}{{end}} at <time datetime="{{rfc .Time}}">{{utc .Time}}</time>. {{if eq .Kind "uncovered"}}The unlock at that time was for other servers.{{else}}No unlock was live then.{{end}}</p>
+    <p class="hint">From the server's own log, read by {{.Agent}} <time datetime="{{rfc .Found}}" data-rel>{{utc .Found}}</time>. If it was not you: on {{.Agent}}, run <code>secondkey key rotate {{.Key}}</code>, then put the new line on the servers and remove the old one.</p>
+    <div class="actions"><button type="button" data-act="dismiss_finding">{{template "i" "passkey"}}Dismiss<span class="vh"> with passkey</span></button></div>
+    <p class="status" role="status"></p>
+  </article>
+  {{end}}
+</section>
+{{end}}
+{{if or .V.Pending (keysWith "unconfirmed" .V.Keys)}}
+<section>
+  <h2 class="section">Waiting for you</h2>
+  {{range .V.Pending}}
+  <article class="card ask" data-card data-id="{{.ID}}" id="r-{{.ID}}">
+    <header class="head">
+      <span class="ico">{{template "i" "unlock"}}</span>
+      <div class="grow">
+        {{if eq .Mode "key"}}<h2>Unlock key <b>{{.Key}}</b> on <b>{{.Agent}}</b></h2>
+        {{else}}<h2>{{if eq .Mode "command"}}One command{{else}}Any command{{end}} as <b>{{.User}}</b></h2>{{end}}
+        <p class="sub asked">{{if eq .Mode "key"}}Asked{{else}}{{.Agent}} asked{{end}} <time datetime="{{rfc .Created}}" data-rel>{{utc .Created}}</time></p>
+      </div>
+    </header>
+    <ul class="lines">
+      <li>{{if and (eq .Mode "key") (cloudText .User .Hosts)}}{{template "i" "cloud"}}{{else if and (eq .Mode "key") (gitText .User)}}{{template "i" "git"}}{{else}}{{template "i" "server"}}{{end}}<div class="grow">
+        <p class="means">{{if and (eq .Mode "key") (cloudText .User .Hosts)}}<b>AWS credentials</b> for account <b>{{accounts .Hosts}}</b>: everything the access key kept on {{.Agent}} may do there. The program gets credentials it can copy. A copy works until the time is up, and for at least 15 minutes, also if you lock the key before then.{{else if and (eq .Mode "key") (gitText .User)}}<b>Push and pull in every repository</b> your account on {{join .Hosts ", "}} can reach, force-pushes and deleted branches included. SecondKey cannot limit it to one repository.{{else if eq .Mode "key"}}<b>Any command</b>{{if not (perServer .User)}} as <b>{{.User}}</b>{{else if eq (len .Hosts) 1}} as <b>{{usersOn .User (index .Hosts 0)}}</b>{{end}} on <b>{{plural (len .Hosts) "server"}}</b>{{if and (perServer .User) (gt (len .Hosts) 1)}}, as the user named for each{{end}}.{{else if eq .Mode "command"}}<b>Only the command below</b> as <b>{{.User}}</b> on <b>{{plural (len .Hosts) "server"}}</b>, {{if .Repeat}}as often as the agent likes{{else}}once on each{{end}}.{{else}}<b>Any command</b> as <b>{{.User}}</b> on <b>{{plural (len .Hosts) "server"}}</b> until the time is up.{{end}}</p>
+        {{if and (eq .Mode "key") (gt (len .Hosts) 1)}}
+        {{$who := .User}}{{if le (len .Hosts) 6}}<fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
+        {{else}}<details class="more"><summary>Show all {{len .Hosts}} servers</summary>
+          <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
+        </details>{{end}}
+        <p class="hint">Untick servers to allow fewer.</p>
+        {{else if and (eq .Mode "key") (cloudText .User .Hosts)}}{{/* the sentence above names the account */}}
+        {{else if le (len .Hosts) 4}}<p class="hosts">{{join .Hosts ", "}}</p>{{else}}<details class="hosts"><summary>Show all {{len .Hosts}} servers</summary><p>{{join .Hosts ", "}}</p></details>{{end}}
+      </div></li>
+      {{if .Scope}}<li>{{template "i" "app"}}<div class="grow">
+        {{if eq .Scope "session"}}<p class="means">Only <b>{{.Program}}</b> and the programs it starts can use the key. It locks when that program quits.</p>
+        {{else if eq .Scope "app"}}<p class="means">Only programs started by the app <b>{{.Program}}</b> can use the key. It locks when the app quits.</p>
+        {{else if eq .Scope "any"}}<p class="means"><b>Any program</b> on {{.Agent}} can use the key, not only the one that asked.</p>{{end}}
+      </div></li>{{end}}
+      {{if .Command}}<li>{{template "i" "term"}}<div class="grow">
+        <pre class="command">{{.Command}}</pre>
+        <p class="hint">{{len .Command}} bytes, {{plural (lines .Command) "line"}}.</p>
+      </div></li>{{end}}
+      {{if .Reason}}<li>{{template "i" "say"}}<figure class="says grow">
+        <figcaption>The agent says</figcaption>
+        <blockquote>{{.Reason}}</blockquote>
+      </figure></li>{{end}}
+      <li>{{template "i" "clock"}}<div class="grow">
+        <p class="label vh">For how long</p>
+        <div class="chips" role="radiogroup" aria-label="Duration">{{range shorter .Duration}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
+      </div></li>
+    </ul>
+    <div class="actions">
+      <button class="primary" type="button" data-act="approve">{{template "i" "passkey"}}Approve with passkey</button>
+      <button type="button" data-act="deny">Deny</button>
+    </div>
+    {{if .Fingerprint}}<p class="foot">Key code <span class="fp">{{code .Fingerprint}}</span></p>{{end}}
+    <p class="status" role="status"></p>
+  </article>
+  {{end}}
+  {{/* A key that was just made waits here too, where the eye lands, not at the end of the keys. */}}
+  {{range cards .V.Keys (keysWith "unconfirmed" .V.Keys)}}{{template "keycard" .}}{{end}}
+</section>
+{{end}}
+
+{{with cards .V.Keys (inUseFirst (keysNot "unconfirmed" .V.Keys))}}
+<section>
+  <h2 class="section">Keys</h2>
+  <div class="group">
+  {{range .}}{{template "keycard" .}}{{end}}
+  </div>
+</section>
+{{end}}
+
+{{if .V.Grants}}
+<section>
+  <h2 class="section">Other live access</h2>
+  {{range .V.Grants}}
+  <article class="card" data-card data-id="{{.ID}}">
+    <header class="head">
+      <span class="ico amber">{{template "i" "unlock"}}</span>
+      <div class="grow">
+        <h2>as <b>{{usersWords .User}}</b> on <b>{{plural (len .Hosts) "server"}}</b> <span class="tag {{if .Open}}mode-open{{else}}mode-{{.Mode}}{{end}}">{{if .Open}}opened by you{{else if eq .Mode "auto"}}read only{{else}}{{.Mode}}{{end}}</span></h2>
+        <p class="sub"><b class="left"><time datetime="{{rfc .Ends}}" data-countdown>{{utc .Ends}}</time> left</b> · {{.Agent}} · approved by {{.Approver}}{{if .Parent}}, under access you opened{{end}}{{if .Note}} · {{.Note}}{{end}}</p>
+      </div>
+      {{if not .Parent}}<button class="danger small" type="button" data-act="revoke">{{template "i" "passkey"}}End now<span class="vh"> with passkey</span></button>{{end}}
+    </header>
+    {{if .Open}}<p class="hint">{{.Agent}} can start work on these servers without asking again.</p>{{end}}
+    <p class="hosts">{{range $i, $h := .Hosts}}{{if $i}}, {{end}}{{$h.Name}}{{end}}</p>
+    {{if .Command}}<pre class="command">{{.Command}}</pre><p class="hint">{{if .Repeat}}May run any number of times on each server.{{else}}At most once on each server.{{end}}</p>{{end}}
+    {{if .Parent}}<p class="hint">End the access you opened to end this too. Ended alone, {{.Agent}} could start it again.</p>{{end}}
+    <p class="status" role="status"></p>
+  </article>
+  {{end}}
+</section>
+{{end}}
+
+{{if .V.Rules}}
+<section>
+  <h2 class="section">Give access ahead of a request</h2>
+  {{range .V.Rules}}
+  <article class="card" data-card data-agent="{{.Agent}}" data-user="{{.User}}">
+    <details class="keyfold" data-fold><summary>
+    <header class="head">
+      <span class="ico grey">{{template "i" "server"}}</span>
+      <div class="grow">
+        <h2>{{.Agent}} as <b>{{.User}}</b></h2>
+        <p class="sub">A request that fits is answered at once. Anything else still asks you.</p>
+      </div>
+      <span class="chev">{{template "i" "chev"}}</span>
+    </header>
+    </summary>
+    <fieldset class="pick">
+      <legend>Servers ({{.Scope}})</legend>
+      {{range .Hosts}}<label><input type="checkbox" name="host" value="{{.}}" checked> {{.}}</label>{{end}}
+    </fieldset>
+    <p class="label">For how long</p>
+    <div class="chips" role="radiogroup" aria-label="Duration">{{range upto .MaxTTL}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
+    <input type="text" name="note" maxlength="200" placeholder="What is this for? (optional)" aria-label="Note">
+    <div class="actions">
+      <button class="primary" type="button" data-act="open">{{template "i" "passkey"}}Open<span class="vh"> with passkey</span></button>
+    </div>
+    <p class="status" role="status"></p>
+    </details>
+  </article>
+  {{end}}
+</section>
+{{end}}
+
+{{if and (not .V.Pending) (not .V.Keys) (not .V.Grants) (not .V.Rules)}}
+<div class="empty">
+  <p>Nothing here yet.</p>
+  <p class="hint">The policy file declares no key and no rule. Add a key to it, then reload the policy.</p>
+</div>
+{{end}}
+
+{{if .V.Keys}}
+{{/* What explains rather than tells: said once a page, behind one name. Nothing that changes a
+     decision is only here; the cards say that where the decision is made (rule 11). */}}
+<details class="how">
+  <summary>{{template "i" "info"}}How it works</summary>
+  <p><b>The password is in two halves.</b> The Mac keeps one. The other is kept by the broker, which releases it when you approve, or only with your passkeys: the broker then holds copies it cannot open. Neither half opens the key alone.</p>
+  <p><b>Kept only with your passkeys.</b> Every unlock then has to come from a device with one of those passkeys. Your browser handles that half for a moment at each unlock; a tampered page could copy it, and it is useless without the Mac's half. It cannot be undone: if those passkeys are all lost, the key has to be replaced.</p>
+  <p><b>What does locking do?</b> It asks the Mac to forget the password, which takes a few seconds. It works if that machine obeys. One that has been taken over with root can keep using the key there until the key is replaced.</p>
+  <p><b>A key used while locked.</b> Such an alert comes from the server's own log. The key cannot leave the Mac, so the login came from it, by something that kept the password.</p>
+</details>
+{{end}}
+{{end}}
+
+{{define "keycard"}}
+  {{/* A key is one row: what it is, one line about it, and its state on the right. A locked one
+       opens on a tap, since unlocking from here is the rare case; agents ask, and you approve. */}}
+  {{$locked := and (eq .Status "ready") (not .Unlocked) (not .Waiting)}}
+  <article class="card key{{if .Unlocked}} is-unlocked{{else if .Waiting}} is-waiting{{else if $locked}} is-locked{{end}}" data-card data-key="{{.Name}}">
+    {{if $locked}}<details class="keyfold" data-fold><summary>{{end}}
+    <header class="head">
+      <span class="ico{{if or .Unlocked .Waiting}} amber{{else if ne .Status "unconfirmed"}} grey{{end}}">{{if .Unlocked}}{{template "i" "unlock"}}{{else if .Waiting}}{{template "i" "clock"}}{{else if ne .Status "ready"}}{{template "i" "key"}}{{else if cloudKey .Users .Hosts}}{{template "i" "cloud"}}{{else if gitKey .Users}}{{template "i" "git"}}{{else}}{{template "i" "lock"}}{{end}}</span>
+      <div class="grow">
+        <h2><b>{{.Name}}</b>{{if .Many}} <span class="where">on {{.Agent}}</span>{{end}}{{if $locked}}<span class="vh"> Locked</span>{{end}}</h2>
+        {{if $locked}}<p class="sub brief">Opens {{opens .Hosts .Users}}{{if .LastUnlocked.IsZero}} · not unlocked yet{{else}} · last unlocked <time datetime="{{rfc .LastUnlocked}}" data-rel>{{utc .LastUnlocked}}</time>{{end}}</p>
+        {{else if eq .Status "missing"}}<p class="sub">Not created yet</p>
+        {{else if eq .Status "unconfirmed"}}<p class="sub">New key. {{.Agent}} made it <time datetime="{{rfc .Created}}" data-rel>{{utc .Created}}</time>.</p>
+        {{else if .Unlocked}}<p class="sub"><b class="left"><time datetime="{{rfc .Ends}}" data-countdown>{{utc .Ends}}</time> left</b> · {{if cloudKey .Users .Hosts}}AWS account {{if .Limited}}{{accounts .Limited}}{{else}}{{hostAccounts .Hosts}}{{end}}{{else if gitKey .Users}}{{if .Limited}}{{join .Limited ", "}}{{else}}{{hostNames .Hosts}}{{end}}{{else}}{{if .Limited}}{{len .Limited}} of its {{plural (len .Hosts) "server"}}{{else}}{{plural (len .Hosts) "server"}}{{end}}{{if not (mixed .Hosts)}} as {{join .Users ", "}}{{end}}{{end}}</p>
+        <p class="sub">{{if gt (len .Programs) 1}}{{len .Programs}} programs{{else if .Programs}}{{index .Programs 0}}{{end}}{{if .Programs}} · {{end}}{{if cloudKey .Users .Hosts}}credentials given {{plural .Logins "time"}}{{else}}{{plural .Logins "login"}} so far{{end}}</p>
+        {{else if .Waiting}}<p class="sub"><b class="left">Unlocking…</b> <time datetime="{{rfc .Ends}}" data-countdown>{{utc .Ends}}</time> left</p>{{end}}
+        {{/* With one Mac, the line at the top of the page says whether it answers. */}}
+        {{if and (not .Online) .Many}}<p class="sub where"><span class="dot" aria-hidden="true"></span>{{if .Seen.IsZero}}not heard from{{else}}last heard from <time datetime="{{rfc .Seen}}" data-rel>{{utc .Seen}}</time>{{end}}</p>{{end}}
+      </div>
+      {{if $locked}}<span class="chev">{{template "i" "chev"}}</span>
+      {{else if .Unlocked}}<button class="danger small" type="button" data-act="revoke" data-id="{{.Grant}}">{{template "i" "passkey"}}Lock now<span class="vh"> with passkey</span></button>
+      {{else if .Waiting}}<button class="danger small" type="button" data-act="revoke" data-id="{{.Grant}}">{{template "i" "passkey"}}Cancel<span class="vh"> with passkey</span></button>{{end}}
+    </header>
+    {{if $locked}}</summary>{{end}}
+
+    {{if eq .Status "missing"}}
+    <p class="hint">On {{.Agent}} run <code>secondkey key create {{.Name}}</code>. It then shows here for you to confirm.</p>
+    <details class="more"><summary>Remove this key</summary>
+      <p class="hint">It was never made, so there is nothing of it on {{.Agent}} or on a server. Removing it takes it out of the settings, with the servers only it uses.</p>
+      <div class="actions"><button class="danger" type="button" data-act="remove_key" data-id="{{.Name}}">{{template "i" "passkey"}}Remove<span class="vh"> with passkey</span></button></div>
+    </details>
+
+    {{else if eq .Status "unconfirmed"}}
+    <p class="means">It can do nothing until you confirm it.</p>
+    <p class="code">{{.Code}}</p>
+    <p class="hint">On {{.Agent}}, <code>secondkey status</code> shows the same code if this is the key it made.</p>
+    {{if .CanSeal}}
+    {{/* Who keeps the broker's half is chosen here, and signed with the confirmation. The
+         passkeys are chosen as the page opens; each choice shows its own warning. */}}
+    <fieldset class="keep">
+      <legend>Who keeps the other half of its password?</legend>
+      <p class="hint">The password is in two halves. The Mac keeps one.</p>
+      <div class="tiles">
+        <label class="tile">
+          <span class="tile-head">{{template "i" "passkey"}}Only my passkeys<input type="radio" name="keep" value="passkeys" checked></span>
+          <span class="tag c-installed">Recommended</span>
+          <span class="tile-text">Nothing on the Mac can open this half without your passkey.</span>
+        </label>
+        <label class="tile">
+          <span class="tile-head">{{template "i" "server"}}The broker<input type="radio" name="keep" value="broker"></span>
+          <span class="tile-text">A lost passkey is replaced at the Mac. Keys keep working.</span>
+        </label>
+      </div>
+      <div class="warn" data-warn="passkeys"><b>Lose your passkeys and you have to make all such keys again</b> and put them on their servers. This choice cannot be undone.{{if .LonePasskey}} You have one passkey: add a second on the Passkeys page, and let it hold a copy of this key, so one loss is not the end.{{end}}</div>
+      <div class="warn" data-warn="broker"><b>Less secure.</b> The broker can open its half, so anyone who takes over the Mac with admin rights can use the key without you. You can hand it to your passkeys later.</div>
+    </fieldset>
+    {{else if .Sealed}}
+    <p class="hint">Its password is kept only with your passkeys, as the key it replaces was.</p>
+    {{end}}
+    <div class="actions">
+      <button class="primary" type="button" data-act="confirm_key" data-id="{{.Name}}">{{template "i" "passkey"}}Confirm<span class="vh"> with passkey</span></button>
+    </div>
+
+    {{else if .Waiting}}
+    <p class="hint">You unlocked it{{if .Limited}} for {{join .Limited ", "}}{{end}}. {{if .Online}}{{.Agent}} picks it up within seconds.{{else}}{{.Agent}} is not answering; it picks this up when it is back.{{end}}</p>
+
+    {{else if $locked}}
+    {{if not .Online}}<p class="hint">{{.Agent}} is not answering. You can unlock now; it takes effect when that machine is back.</p>{{end}}
+    {{if .OpenOnly}}<p class="hint">The policy lets this key be unlocked only from here.</p>{{end}}
+    <p class="label">Unlock for</p>
+    <div class="chips" role="radiogroup" aria-label="Duration">{{range upto .MaxTTL .DefaultTTL}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
+    <input type="text" name="note" maxlength="200" placeholder="What is this for? (optional)" aria-label="Note">
+    {{if gt (len .Hosts) 1}}
+    <details class="more"><summary>Only some servers</summary>
+      <p class="hint">Untick the servers this unlock should not open.</p>
+      <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.Name}}" checked> {{.Name}}</label>{{end}}</fieldset>
+    </details>
+    {{end}}
+    <div class="actions">
+      <button class="primary" type="button" data-act="open">{{template "i" "passkey"}}Unlock<span class="vh"> with passkey</span></button>
+    </div>
+    {{end}}
+
+    <p class="status" role="status"></p>
+    {{if ne .Status "missing"}}
+    <details class="more"><summary>{{if cloudKey .Users .Hosts}}{{if .Unlocked}}Who can use it, its account and code{{else}}Its AWS account and the key's code{{end}}{{else if .Unlocked}}Who can use it, its servers and code{{else}}{{plural (len .Hosts) "server"}} and the key's code{{end}}</summary>
+      {{if .Unlocked}}
+      {{if cloudKey .Users .Hosts}}<p>{{.Agent}} hands programs AWS credentials for account {{if .Limited}}{{accounts .Limited}}{{else}}{{hostAccounts .Hosts}}{{end}}, made from the access key it keeps. They end by themselves when the unlock does, and never sooner than 15 minutes after they were made. Locking the key does not end a copy a program has taken already.</p>
+      {{else if gitKey .Users}}<p>{{.Agent}} can push to and pull from every repository your account can reach on {{if .Limited}}{{join .Limited ", "}}{{else}}{{hostNames .Hosts}}{{end}}.</p>
+      {{else if mixed .Hosts}}<p>{{.Agent}} can log in to {{if .Limited}}<b>{{len .Limited}} of its {{plural (len .Hosts) "server"}}</b>: {{join .Limited ", "}}{{else}}its {{plural (len .Hosts) "server"}}{{end}}, each as the user the key names for it: {{opens .Hosts .Users}}.</p>
+      {{else}}<p>{{.Agent}} can log in as {{join .Users ", "}} on {{if .Limited}}<b>{{len .Limited}} of its {{plural (len .Hosts) "server"}}</b>: {{join .Limited ", "}}{{else}}{{plural (len .Hosts) "server"}}{{end}}.</p>{{end}}
+      {{if gt (len .Programs) 1}}<p>Unlocked {{len .Programs}} times, each for one program: {{join .Programs "; "}}. Locking ends them all.</p>
+      {{else if .Programs}}{{if eq (index .Programs 0) "any program"}}<p>Any program on {{.Agent}} can use it.</p>{{else}}<p>Only {{index .Programs 0}} and what it starts can use it.</p>{{end}}{{end}}
+      <p class="hint">{{if .ByYou}}You unlocked it{{else}}{{.Agent}} asked and {{.By}} approved{{end}} <time datetime="{{rfc .Since}}" data-rel>{{utc .Since}}</time>{{if .Note}} · {{.Note}}{{end}}</p>
+      {{end}}
+      <p class="hosts">{{if cloudKey .Users .Hosts}}AWS account {{hostAccounts .Hosts}}{{else}}{{range $i, $h := .Hosts}}{{if $i}}, {{end}}{{$h.Name}}{{end}}{{end}}</p>
+      <p class="hint">Code <span class="fp">{{.Code}}</span> · <span class="fp">{{.Fingerprint}}</span></p>
+      {{if and .Sealed (not .Split)}}<p class="hint">Its password is kept only with your passkeys, the older way: whole. At its next unlock the Mac splits it in two halves and keeps one.</p>
+      {{else if .Sealed}}<p class="hint">The other half of its password is kept only with your passkeys.</p>{{end}}
+      {{if .Sealed}}
+      {{if .Hold}}<p class="hint">{{if .Split}}The passkey you signed in with has no copy yet, so it cannot approve unlocks of this key. Ask for one: it gets it at the key's next unlock, approved with a passkey that has one.{{else}}The passkey you signed in with holds this key's whole password, the older way. If an unlock approved with it did not split the password, ask here, then approve one more unlock with it.{{end}}</p>
+      <div class="actions"><button type="button" data-act="hold_key" data-id="{{.Name}}">{{template "i" "passkey"}}Let this passkey hold a copy</button></div>
+      {{else if .HoldSoon}}<p class="hint">The passkey you signed in with gets its copy at the key's next unlock.</p>{{end}}
+      {{else if and (eq .Status "ready") (not .Split)}}<p class="hint">The broker still holds this key's whole password, as older versions of SecondKey did. At its next unlock the Mac splits it in two halves and keeps one.</p>
+      {{else if eq .Status "ready"}}<p class="hint">The other half of its password is kept by the broker, which releases it when you approve.</p>
+      {{if .CanSeal}}
+      <p class="hint">You can hand the broker's half over to your passkeys. <b>It cannot be undone:</b> every unlock then needs a device with one of them, and if they are all lost the key has to be replaced.</p>
+      <div class="actions"><button type="button" data-act="seal_key" data-id="{{.Name}}">{{template "i" "passkey"}}Keep the password only with my passkeys</button></div>
+      {{end}}{{end}}
+    </details>
+    {{end}}
+    {{if $locked}}</details>{{end}}
+  </article>
+{{end}}

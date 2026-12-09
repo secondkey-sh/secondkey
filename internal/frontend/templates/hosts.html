@@ -1,0 +1,54 @@
+{{define "content"}}
+<h1>Servers</h1>
+{{if not .V.Hosts}}
+<div class="empty"><p>No servers yet.</p><p class="hint">Add them below, in the Mac app, or in the policy file.</p></div>
+{{else}}
+<p class="summary">{{plural (index .Summary "total") "server"}}{{if index .Summary "installed"}} · <span class="good">{{index .Summary "installed"}} have the key</span>{{end}}{{if index .Summary "refused"}} · <span class="bad">{{index .Summary "refused"}} do not</span>{{end}}{{if index .Summary "unreachable"}} · <span class="bad">{{index .Summary "unreachable"}} unreachable</span>{{end}}{{if index .Summary "unchecked"}} · {{index .Summary "unchecked"}} not checked{{end}}</p>
+<div class="toolbar">
+  <input type="search" id="host-search" placeholder="Search" aria-label="Search servers">
+  <button type="button" id="host-check"{{if .V.Checking}} disabled{{end}}>{{if .V.Checking}}Checking…{{else}}Check now{{end}}</button>
+</div>
+<p class="hint">A check asks each server whether it would accept the key. Nothing is unlocked for it. It shows in the server's log as one refused login.</p>
+<p class="status" id="host-status" role="status"></p>
+<div class="rows" id="host-rows">
+  {{range .V.Hosts}}{{$host := .Name}}{{$keys := .Keys}}
+  <div class="row" data-row data-card data-text="{{.Name}} {{.Address}} {{join .Keys " "}}">
+    <div class="row-main">
+      <b class="mono">{{.Name}}</b>
+      <span class="hint mono">{{.Address}}{{if ne .Port 22}}:{{.Port}}{{end}}</span>
+    </div>
+    <div class="row-side">
+      {{if not .Keys}}<span class="badge b-ended">no key</span>{{end}}
+      {{/* Every key that opens the server, as each user, with what the last check said. */}}
+      {{$checks := .Checks}}{{if cloudRow .Name .As}}{{range .As}}<span class="badge c-none">{{.Key}}: AWS account</span>{{end}}{{else}}{{range .As}}{{$state := checkOf $checks .Key .User}}<span class="badge c-{{if $state}}{{$state}}{{else}}none{{end}}">{{if eq $state "installed"}}✓ {{.Key}} as {{.User}}{{else if eq $state "refused"}}{{.Key}}: not installed for {{.User}}{{else if eq $state "unreachable"}}{{.Key}} as {{.User}}: unreachable{{else}}{{.Key}} as {{.User}}: not checked{{end}}</span>{{end}}{{end}}
+    </div>
+    <div class="row-foot hint">
+      {{if cloudRow .Name .As}}<span>an AWS account, not a server: nothing is checked or installed there. SecondKey does not read AWS's own log, so a use of the access key that no unlock accounts for is not noticed</span>{{end}}{{if gitRow .As}}<span>a git host: it keeps no log SecondKey can read, so a use of the key there that no unlock accounts for is not noticed</span>{{end}}{{if not .LastLogin.IsZero}}<span>{{if cloudRow .Name .As}}credentials last given{{else}}last login{{end}} <time datetime="{{rfc .LastLogin}}" data-rel>{{utc .LastLogin}}</time>{{if and .LastUser (not (cloudRow .Name .As))}} as {{.LastUser}}{{end}}</span>{{end}}{{if .OtherLogins}}<span>{{plural .OtherLogins "login"}} with other keys, last <time datetime="{{rfc .LastOther}}" data-rel>{{utc .LastOther}}</time></span>{{end}}{{if .LogUnreadable}}<span class="bad">its log of logins cannot be read by that user</span>{{else if not .LogRead.IsZero}}<span>log read <time datetime="{{rfc .LogRead}}" data-rel>{{utc .LogRead}}</time></span>{{end}}{{if .Added}}{{range .Keys}}<span><button class="link" type="button" data-act="remove_host" data-id="{{$host}}" data-key="{{.}}">remove{{if gt (len $keys) 1}} from {{.}}{{end}}</button></span>{{end}}{{end}}
+    </div>
+    <p class="status" role="status"></p>
+  </div>
+  {{end}}
+</div>
+<p class="hint" id="host-none" hidden>No server matches.</p>
+{{end}}
+
+{{if .V.Keys}}
+<section>
+  <article class="card" data-card>
+    <details class="more fold" data-fold><summary>Add servers</summary>
+    <p class="hint">One per line: a name and an address, with a port if it is not 22. For example <code>router 192.168.1.1</code> or <code>nas 192.168.1.20:2222</code>. Paste as many as you like.</p>
+    {{if gt (len .V.Keys) 1}}
+    <p class="label">For which key</p>
+    <select name="key" aria-label="Key">{{range .V.Keys}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select>
+    {{else}}{{range .V.Keys}}<input type="hidden" name="key" value="{{.Name}}">{{end}}{{end}}
+    <textarea name="hosts" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="name address" aria-label="Servers to add"></textarea>
+    <div class="actions">
+      <button class="primary" type="button" data-act="add_hosts">Add with passkey</button>
+    </div>
+    <p class="status" role="status"></p>
+    <p class="hint">Adding a server here tells SecondKey about it. The key's line still has to be put on the server, and on the Mac <code>secondkey status</code> makes <code>ssh</code> learn the new names.</p>
+    </details>
+  </article>
+</section>
+{{end}}
+{{end}}

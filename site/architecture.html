@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture · SecondKey</title>
+<link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
+<meta name="description" content="How SecondKey is built: the parts on the Mac and the iPhone, what each one holds, and what happens when an AI agent asks for SSH access.">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .figure { margin: 8px 0 24px; overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  .figure figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+  svg text { font-family: var(--sans); fill: var(--fg); }
+  svg .t  { font-size: 20px; font-weight: 700; }
+  svg .b  { font-size: 17px; font-weight: 600; }
+  svg .s  { font-size: 15px; fill: var(--muted); }
+  svg .m  { font-size: 14px; font-family: var(--mono); fill: var(--muted); }
+  svg .lane-t { font-size: 13px; font-weight: 600; letter-spacing: .06em; fill: var(--muted); }
+  svg .box  { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
+  svg .zone { fill: var(--code-bg); stroke: var(--border); stroke-width: 1.5; }
+  svg .lane { fill: none; stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  svg .chip { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+  svg .flow { fill: none; stroke: var(--accent); stroke-width: 2; }
+  svg .num circle { fill: var(--accent); }
+  svg .num text { fill: #fff; font-size: 14px; font-weight: 700; text-anchor: middle; }
+  svg .tag { fill: var(--inline-bg); }
+  svg .arrowhead { fill: var(--accent); }
+  ol.steps li { margin: 6px 0; }
+  ol.steps { padding-left: 0; list-style: none; counter-reset: s; }
+  ol.steps li { counter-increment: s; display: flex; gap: 10px; }
+  ol.steps li::before { content: counter(s); flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 12px/22px var(--sans); text-align: center; margin-top: 2px; }
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/">SecondKey</a><nav class="top" aria-label="Site"><a href="/">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html" aria-current="page">Architecture</a><a href="/agent.md">For AI agents</a></nav></div></header>
+<div class="layout">
+<nav class="toc" aria-label="On this page">
+  <p>On this page</p>
+  <ol>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#unlock">An unlock, step by step</a></li>
+    <li><a href="#parts">The parts</a></li>
+    <li><a href="#password">The password in two halves</a></li>
+    <li><a href="#network">What goes over the network</a></li>
+    <li><a href="#rules">Rules the design keeps</a></li>
+    <li><a href="#limits">What it does not cover</a></li>
+  </ol>
+</nav>
+<main>
+<h1>Architecture</h1>
+<p class="lead">What SecondKey is made of, what each part holds, and what happens when an AI agent asks for SSH access.</p>
+
+<h2 id="overview">Overview</h2>
+<p>Everything runs on your Mac, apart from the passkey on your iPhone. There is no SecondKey cloud service. Your servers see an ordinary SSH key.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 1000 600" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">SecondKey architecture</title>
+  <desc id="fig-desc">An AI agent on the Mac asks the local agent for an unlock. The request reaches the signer, a notification goes through ntfy.sh to the iPhone, you approve with a passkey over Tailscale, the signer releases its half of the password to the local agent, the Secure Enclave signs, and ssh logs in to the server.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <!-- ntfy.sh -->
+  <rect class="box" x="10" y="22" width="150" height="66" rx="10"/>
+  <text class="t" x="85" y="51" text-anchor="middle">ntfy.sh</text>
+  <text class="s" x="85" y="73" text-anchor="middle">notifications</text>
+
+  <!-- iPhone -->
+  <rect class="zone" x="10" y="150" width="150" height="262" rx="22"/>
+  <text class="t" x="85" y="184" text-anchor="middle">iPhone</text>
+  <rect class="box" x="22" y="202" width="126" height="58" rx="8"/>
+  <text class="b" x="85" y="227" text-anchor="middle">Passkey</text>
+  <text class="s" x="85" y="248" text-anchor="middle">Face ID</text>
+  <rect class="box" x="22" y="270" width="126" height="58" rx="8"/>
+  <text class="b" x="85" y="295" text-anchor="middle">Approval site</text>
+  <text class="s" x="85" y="316" text-anchor="middle">in Safari</text>
+  <rect class="box" x="22" y="338" width="126" height="58" rx="8"/>
+  <text class="b" x="85" y="363" text-anchor="middle">ntfy app</text>
+  <text class="s" x="85" y="384" text-anchor="middle">alerts</text>
+
+  <!-- Mac -->
+  <rect class="zone" x="205" y="10" width="600" height="580" rx="16"/>
+  <text class="t" x="225" y="42">Your Mac</text>
+
+  <rect class="lane" x="221" y="56" width="568" height="120" rx="10"/>
+  <text class="lane-t" x="237" y="80">YOUR ACCOUNT</text>
+  <rect class="box" x="237" y="92" width="250" height="66" rx="8"/>
+  <text class="b" x="362" y="120" text-anchor="middle">ssh · git · Ansible</text>
+  <text class="s" x="362" y="142" text-anchor="middle">as usual</text>
+  <rect class="box" x="523" y="92" width="250" height="66" rx="8"/>
+  <text class="b" x="648" y="120" text-anchor="middle">AI agent</text>
+  <text class="s" x="648" y="142" text-anchor="middle">Claude Code or Codex, via MCP</text>
+
+  <rect class="lane" x="221" y="192" width="568" height="250" rx="10"/>
+  <text class="lane-t" x="237" y="216">HIDDEN SERVICE ACCOUNTS</text>
+
+  <rect class="box" x="237" y="228" width="160" height="198" rx="8"/>
+  <text class="b" x="317" y="256" text-anchor="middle">Front end</text>
+  <text class="m" x="317" y="277" text-anchor="middle">_secondkey_web</text>
+  <text class="s" x="317" y="310" text-anchor="middle">Approval pages</text>
+  <text class="s" x="317" y="331" text-anchor="middle">Relays requests</text>
+  <text class="s" x="317" y="362" text-anchor="middle">Holds no secret</text>
+
+  <rect class="box" x="425" y="228" width="160" height="198" rx="8"/>
+  <text class="b" x="505" y="256" text-anchor="middle">Signer</text>
+  <text class="m" x="505" y="277" text-anchor="middle">_secondkey_signer</text>
+  <text class="s" x="505" y="310" text-anchor="middle">Rules, passkeys</text>
+  <text class="s" x="505" y="331" text-anchor="middle">Checks approvals</text>
+  <text class="s" x="505" y="362" text-anchor="middle">Half of each</text>
+  <text class="s" x="505" y="383" text-anchor="middle">password</text>
+  <text class="s" x="505" y="404" text-anchor="middle">Audit log</text>
+
+  <rect class="box" x="613" y="228" width="160" height="198" rx="8"/>
+  <text class="b" x="693" y="256" text-anchor="middle">Local agent</text>
+  <text class="m" x="693" y="277" text-anchor="middle">_secondkey</text>
+  <text class="s" x="693" y="310" text-anchor="middle">ssh-agent</text>
+  <text class="s" x="693" y="341" text-anchor="middle">Other half</text>
+  <text class="s" x="693" y="372" text-anchor="middle">Whole password</text>
+  <text class="s" x="693" y="393" text-anchor="middle">only while unlocked</text>
+
+  <rect class="chip" x="593" y="478" width="200" height="86" rx="10"/>
+  <text class="b" x="693" y="512" text-anchor="middle">Secure Enclave</text>
+  <text class="s" x="693" y="536" text-anchor="middle">SSH keys never leave</text>
+
+  <rect class="tag" x="150" y="430" width="96" height="28" rx="14"/>
+  <text class="s" x="198" y="449" text-anchor="middle">Tailscale</text>
+
+  <!-- servers -->
+  <rect class="zone" x="840" y="150" width="150" height="262" rx="16"/>
+  <text class="t" x="915" y="184" text-anchor="middle">Servers</text>
+  <rect class="box" x="855" y="202" width="120" height="42" rx="6"/><text class="m" x="915" y="228" text-anchor="middle" style="fill:var(--fg)">web1</text>
+  <rect class="box" x="855" y="254" width="120" height="42" rx="6"/><text class="m" x="915" y="280" text-anchor="middle" style="fill:var(--fg)">web2</text>
+  <rect class="box" x="855" y="306" width="120" height="42" rx="6"/><text class="m" x="915" y="332" text-anchor="middle" style="fill:var(--fg)">db1</text>
+  <text class="s" x="915" y="378" text-anchor="middle">one line in</text>
+  <text class="m" x="915" y="398" text-anchor="middle">authorized_keys</text>
+
+  <!-- flows -->
+  <path class="flow" d="M693,158 L693,226" marker-end="url(#ah)"/>
+  <path class="flow" d="M613,292 L587,292" marker-end="url(#ah)"/>
+  <path class="flow" d="M237,246 C183,246 183,55 162,55" marker-end="url(#ah)"/>
+  <path class="flow" d="M85,88 L85,148" marker-end="url(#ah)"/>
+  <path class="flow" d="M148,299 C195,299 192,395 235,395" marker-end="url(#ah)"/>
+  <path class="flow" d="M585,372 L611,372" marker-end="url(#ah)"/>
+  <path class="flow" d="M693,426 L693,476" marker-end="url(#ah)" marker-start="url(#ah)"/>
+  <path class="flow" d="M773,292 L838,292" marker-end="url(#ah)"/>
+
+  <g class="num"><circle cx="712" cy="192" r="12"/><text x="712" y="197">1</text></g>
+  <g class="num"><circle cx="599" cy="272" r="12"/><text x="599" y="277">2</text></g>
+  <g class="num"><circle cx="183" cy="150" r="12"/><text x="183" y="155">3</text></g>
+  <g class="num"><circle cx="104" cy="118" r="12"/><text x="104" y="123">3</text></g>
+  <g class="num"><circle cx="196" cy="346" r="12"/><text x="196" y="351">4</text></g>
+  <g class="num"><circle cx="599" cy="392" r="12"/><text x="599" y="397">5</text></g>
+  <g class="num"><circle cx="712" cy="451" r="12"/><text x="712" y="456">6</text></g>
+  <g class="num"><circle cx="806" cy="272" r="12"/><text x="806" y="277">7</text></g>
+</svg>
+<figcaption>The numbers follow one unlock, described below.</figcaption>
+</figure>
+
+<h2 id="unlock">An unlock, step by step</h2>
+<ol class="steps">
+  <li><span><strong>Ask.</strong> The AI agent asks for an unlock through its MCP tool, or you run <code>secondkey unlock</code>. The local agent makes a one-time encryption key for this request and keeps it in memory.</span></li>
+  <li><span><strong>Request.</strong> The local agent signs the request with its own key and sends it, through the front end, to the signer: which key, which servers, how long, and the reason.</span></li>
+  <li><span><strong>Notify.</strong> A notification goes through ntfy.sh to your iPhone. It carries a link and nothing else: not the reason, not the servers.</span></li>
+  <li><span><strong>Approve.</strong> You open the link over Tailscale, read the request, and approve with Face ID. The passkey signs that exact request, reason included. The signer checks the signature itself; the front end only carries it.</span></li>
+  <li><span><strong>Release.</strong> The signer writes the approval to the audit log, then sends its half of the password, encrypted to the request's one-time key, together with your passkey's signature. Only the local agent can open the half.</span></li>
+  <li><span><strong>Check and sign.</strong> The local agent checks the signature itself, against its own list of passkeys, and checks that it is for the request it made. Then it joins the two halves, and the Secure Enclave accepts the password. Right away it picks new halves, so the half that just travelled is worth nothing later. When <code>ssh</code> connects, the agent has the chip sign the login.</span></li>
+  <li><span><strong>Log in.</strong> The server sees an ordinary SSH key login. When the time is up, or you lock the key, the local agent forgets the password and the chip refuses again.</span></li>
+</ol>
+
+<h2 id="parts">The parts</h2>
+<p>The three services run under three hidden macOS accounts that cannot log in. They are separate so that a fault in one does not hand over what the others hold, and so that none of it can be read by your own programs.</p>
+<table>
+  <tr><th>Part</th><th>Holds</th><th>Can not</th></tr>
+  <tr><td><strong>Front end</strong><br><code>_secondkey_web</code></td><td>Nothing secret. Serves the approval pages and relays the agent's requests.</td><td>Approve, release a password, or change anything. Everything it relays is checked by the signer.</td></tr>
+  <tr><td><strong>Signer</strong><br><code>_secondkey_signer</code></td><td>The rules (which key opens which servers, for how long), your passkeys' public keys, one half of each key's password, and the audit log.</td><td>Talk to the network. It has no network code and listens only on a local socket. Unlock a key by saying you approved: the local agent wants your passkey's signature.</td></tr>
+  <tr><td><strong>Local agent</strong><br><code>_secondkey</code></td><td>The keys' handles, which only this Mac's chip can use, the other half of each password, its own list of the passkeys it accepts, and the host keys of the servers it has seen. While a key is unlocked, the whole password, in memory only.</td><td>Unlock a key without the signer's half and a passkey signature it has checked itself.</td></tr>
+  <tr><td><strong>Secure Enclave</strong></td><td>The SSH private keys.</td><td>Give a key out. It signs only when given the right password.</td></tr>
+  <tr><td><strong>The Mac app</strong><br>your account</td><td>Nothing secret. It shows the keys and servers, asks the local agent for unlocks and locks as the commands do, and runs changes that need an administrator through macOS's own dialog.</td><td>Approve anything, or unlock a key: it is a client of the local agent like any program of yours.</td></tr>
+  <tr><td><strong>Your iPhone</strong></td><td>The passkey that approves.</td><td>Be approved for by anyone else: every change needs a fresh signature from it.</td></tr>
+  <tr><td><strong>Your servers</strong></td><td>One line per key in <code>~/.ssh/authorized_keys</code>, ending with a mark that names the key and this Mac, so keys of the same name from different Macs keep their own lines.</td><td>Tell SecondKey from any other SSH key. Nothing is installed on them.</td></tr>
+</table>
+
+<h2 id="password">The password in two halves</h2>
+<p>Each key in the chip has a random 32-byte password. It is split into two halves, and either half alone is noise:</p>
+<ul>
+  <li>The <strong>local agent</strong> keeps one half, in its own account.</li>
+  <li>The <strong>signer</strong> keeps the other. Or, as you choose when you confirm the key, your passkeys do: the signer then keeps only copies it cannot open, and only your passkey can release that half.</li>
+</ul>
+<p>Only the local agent ever holds the whole password, in memory, while the key is unlocked. At every unlock it picks new halves. Whatever leaks from the signer, the front end or the network is half a password that will be out of date after the next unlock.</p>
+
+<h2 id="network">What goes over the network</h2>
+<table>
+  <tr><th>Between</th><th>What</th><th>How</th></tr>
+  <tr><td>iPhone and Mac</td><td>The approval pages and your passkey signatures</td><td>Over your tailnet only. The pages are not on the internet.</td></tr>
+  <tr><td>Mac and ntfy.sh</td><td>A notification: fixed text and a link</td><td>HTTPS. The topic name is its only secret.</td></tr>
+  <tr><td>Mac and Apple's push service</td><td>The same notification, for an iPhone with the approval site on its Home Screen, if you turned that on</td><td>HTTPS, encrypted to the phone. Apple sees that a notification was sent and the site's address, not what it says.</td></tr>
+  <tr><td>Mac and servers</td><td>SSH logins</td><td>Ordinary SSH, signed by the chip</td></tr>
+  <tr><td>Mac and this site</td><td>Updates: a manifest naming the version, file and checksum, and the package</td><td>HTTPS. The manifest is signed with the release key, which the installed Mac already has; nothing unsigned is installed.</td></tr>
+</table>
+<p>Inside the Mac, the services talk over local sockets. The front end listens on <code>127.0.0.1</code>; Tailscale publishes it to your tailnet.</p>
+
+<h2 id="rules">Rules the design keeps</h2>
+<ul>
+  <li>The signer has no network code.</li>
+  <li>The front end is not trusted: the signer checks every signature and every rule itself.</li>
+  <li>Every change needs a passkey signature over a challenge the signer issued for that exact change. There is no approving from the command line.</li>
+  <li>An approval is written to the audit log before any password leaves the signer.</li>
+  <li>A key never unlocks by itself. Every unlock needs an approval.</li>
+  <li>The local agent takes nobody's word. It unlocks only on a passkey signature it has checked against its own list, which only a person at the Mac can change, and it takes the time, servers and users from what was signed. Names, addresses and ids from the signer are checked before use.</li>
+  <li>An unlock for some servers only is checked against each server's own signature on the session, not against what <code>ssh</code> says, and against host keys the local agent has seen and written down itself.</li>
+  <li>A notification never carries the request's reason or command.</li>
+</ul>
+
+<h2 id="limits">What it does not cover</h2>
+<p>Malware with root on the Mac can keep the password from one real unlock and use the key afterwards, on this Mac. SecondKey reads each server's own login log at the next unlock and raises an alert for a login no unlock accounts for, but that is detection, not prevention. See <a href="/guide.html#protects">What it protects against</a> in the user guide.</p>
+<p>A signer that was taken over can refuse to unlock, hold back a lock you asked for on the phone until the unlock's own time is up, and show wrong information on the pages. It cannot unlock a key you did not approve.</p>
+<p>SecondKey is a prototype and has not had a security review.</p>
+</main>
+</div>
+<script src="/site.js"></script>
+</body>
+</html>

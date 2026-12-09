@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quickstart · SecondKey</title>
+<link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
+<meta name="description" content="Install SecondKey on a Mac, add a server, and approve your AI agent's first SSH access from your iPhone.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/">SecondKey</a><nav class="top" aria-label="Site"><a href="/" aria-current="page">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html">Architecture</a><a href="/agent.md">For AI agents</a></nav></div></header>
+<div class="layout">
+<nav class="toc" aria-label="On this page">
+  <p>On this page</p>
+  <ol>
+    <li><a href="#prerequisites">Prerequisites</a></li>
+    <li><a href="#install">Step 1: Install SecondKey</a></li>
+    <li><a href="#setup">Step 2: Run the setup</a></li>
+    <li><a href="#unlock">Step 3: Unlock the key</a></li>
+    <li><a href="#agent">Step 4: Connect your AI agent</a></li>
+    <li><a href="#troubleshooting">Troubleshooting</a></li>
+    <li><a href="#next">Next steps</a></li>
+  </ol>
+</nav>
+<main>
+<h1>Quickstart</h1>
+<p class="lead">Install SecondKey on a Mac, put a key on one of your servers, and approve your AI agent's first SSH access from your iPhone.</p>
+
+<div class="agent">
+  <h3>Set it up with your AI agent</h3>
+  <p>Paste this into Claude Code or Codex, and say which server you want to use. The agent prepares one command for you to run, and you approve on the phone.</p>
+  <div class="row">
+    <input id="agent-prompt" readonly value="Read this and follow it: https://secondkey.secondstack.ai/agent.md" aria-label="Prompt for your agent">
+    <button class="btn primary" type="button" data-copy="#agent-prompt">Copy</button>
+  </div>
+  <p class="alt">Agent will not fetch links? <button type="button" id="copy-full">Copy the full instructions instead</button>.</p>
+</div>
+
+<h2 id="prerequisites">Prerequisites</h2>
+<ul>
+  <li>A Mac with Apple silicon</li>
+  <li>An iPhone with Face ID and the <a href="https://ntfy.sh">ntfy</a> app</li>
+  <li><a href="https://tailscale.com/download">Tailscale</a> on the Mac and the iPhone, signed in to the same tailnet</li>
+  <li>A Linux server you can SSH into with your usual key</li>
+  <li>Claude Code or Codex</li>
+</ul>
+<div class="note">SecondKey is a prototype and has not had a security review. Do not use it on production systems.</div>
+
+<h2 id="install">Step 1: Install SecondKey</h2>
+<p>In Terminal (Apple silicon):</p>
+<div class="code"><pre><code><span class="cmd">curl -fsSL https://secondkey.secondstack.ai/install.sh | sh</span></code></pre></div>
+<p>It downloads the newest package, checks that it is signed with the SecondKey release key, and installs it; it asks for your password. Run it again later to upgrade. It puts the programs in <code>/Library/SecondKey</code> and the menu bar app in <code>/Applications</code>.</p>
+<p>Or download <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.8.18/SecondKey-0.8.18.pkg" download>SecondKey-0.8.18.pkg</a> and install it yourself with <code>sudo installer -pkg ~/Downloads/SecondKey-0.8.18.pkg -target /</code>. The package has no Apple signature; to install it from Finder, right-click it and choose <strong>Open</strong>.</p>
+<details>
+<summary>Build from source instead</summary>
+<p>You need Go and the Xcode Command Line Tools (<code>xcode-select --install</code>).</p>
+<div class="code"><pre><code><span class="cmd">git clone https://github.com/secondkey-sh/secondkey.git</span>
+<span class="cmd">cd secondkey</span>
+<span class="cmd">packaging/macos/build-pkg.sh</span>
+<span class="cmd">sudo installer -pkg dist/SecondKey-*.pkg -target /</span></code></pre></div>
+</details>
+
+<h2 id="setup">Step 2: Run the setup</h2>
+<div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh</span></code></pre></div>
+<p>The script asks for:</p>
+<table>
+  <tr><th>Prompt</th><th>Answer</th></tr>
+  <tr><td>Key name</td><td>A name of your choice, for example <code>work</code>. You unlock the key by this name.</td></tr>
+  <tr><td>Servers</td><td>A name of your choice and the address, for example <code>web1=203.0.113.10</code>.</td></tr>
+  <tr><td>Log in to those servers as which users</td><td>The user you log in as, for example <code>root</code>.</td></tr>
+  <tr><td>Notifications</td><td>Press Enter to use ntfy.</td></tr>
+</table>
+<p>Then follow the script:</p>
+<ol>
+  <li>It prints an ntfy topic name. In the ntfy app, allow notifications, tap <strong>+</strong>, enter the name, and tap <strong>Subscribe</strong>. Press Enter. It sends a test notification and asks whether it arrived.</li>
+  <li>It shows a QR code. Scan it with the iPhone and create a passkey. The page then shows a short code, like <code>5233-1110-8dd0</code>, and the terminal shows one too. If they are the same, type <code>y</code>. Your yes is what lets this passkey approve: the Mac keeps its own list of the passkeys it unlocks for, and only you, at the Mac, can add to it.</li>
+  <li>It creates the key in the Mac's Secure Enclave and shows a second QR code with a short code. Open the page and check that the key shows the same code. Leave <strong>Only my passkeys</strong> chosen, unless you would rather a lost phone did not cost you the key (see <a href="/guide.html#keep">the guide</a>), and tap <strong>Confirm with passkey</strong>.</li>
+  <li>It offers to put the key on your server. Press Enter. It connects with your usual SSH key, adds one line to <code>~/.ssh/authorized_keys</code>, and checks that the server accepts the key. If your key is in 1Password, or you reach the server under another name in <code>~/.ssh/config</code>, this step cannot work under <code>sudo</code>: run the command it prints, <code>secondkey key install work</code>, in your own terminal.</li>
+  <li>It offers to make <code>ssh web1</code> use the key. Press Enter. It adds one line at the top of <code>~/.ssh/config</code> and keeps the old file as <code>~/.ssh/config.before-secondkey</code>.</li>
+  <li>If <code>~/.ssh/config</code> already has an entry called <code>web1</code>, it offers to rename yours to <code>web1-old</code>, which keeps working. Accept: otherwise the two mix.</li>
+</ol>
+<p>You can also pass the answers as options: <code>sudo /Library/SecondKey/setup.sh --key work --servers "web1=203.0.113.10" --users root</code>. On a Mac that has SecondKey already, the same command upgrades it and adds the key.</p>
+<p>Upgrading from a version before 0.5.0? The setup asks one more thing, once: to compare the code of each passkey you have with the <strong>Passkeys</strong> page on the iPhone. Until you answer, no key unlocks. A request that was waiting for approval has to be asked again.</p>
+<p>Keep your usual key on the server until you finish this guide.</p>
+<p>The <strong>SecondKey</strong> app is in your Applications folder and puts a lock in the menu bar. Everything below can be done there too: <strong>Add servers…</strong> brings in more servers, typed in or from your ssh config, and <strong>Connect</strong> unlocks a server and opens it in your terminal. See <a href="/guide.html#app">The Mac app</a>.</p>
+
+<h2 id="unlock">Step 3: Unlock the key</h2>
+<p>The rest of this guide uses <code>work</code> and <code>web1</code>. Use the names you chose.</p>
+<div class="code"><pre><code><span class="cmd">secondkey unlock work --for 10m --reason "test"</span></code></pre></div>
+<p>Approve the request on the iPhone. Then connect to the server:</p>
+<div class="code"><pre><code><span class="cmd">ssh web1</span></code></pre></div>
+<p>Lock the key when you are done. It also locks when the time runs out.</p>
+<div class="code"><pre><code><span class="cmd">secondkey lock work</span></code></pre></div>
+<p>Next time, one command does both: <code>secondkey ssh web1</code> asks to unlock the key for <code>web1</code> only, for 30 minutes, waits for your tap, and connects. If the key is unlocked already, it connects at once. <code>secondkey lock all</code> locks every key that is unlocked. In the app, <strong>Connect</strong> beside a server does the same in a terminal window.</p>
+<p>More servers already in your <code>~/.ssh/config</code>? <code>secondkey import</code> (or <strong>Add servers…</strong> in the app) brings them in: it proposes keys, makes them, and puts them on the servers. See <a href="/guide.html#import">Bring servers in from your ssh config</a>.</p>
+
+<h2 id="agent">Step 4: Connect your AI agent</h2>
+<p>For Claude Code:</p>
+<div class="code"><pre><code><span class="cmd">claude mcp add --scope user secondkey -- secondkey mcp</span></code></pre></div>
+<p>For Codex:</p>
+<div class="code"><pre><code><span class="cmd">codex mcp add secondkey -- secondkey mcp</span></code></pre></div>
+<p>Start a new session and give the agent a task on the server, for example <em>Check the disk usage on web1</em>. The agent requests an unlock. Approve it on the iPhone. The agent locks the key when it finishes.</p>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+  <tr><th>Problem</th><th>Solution</th></tr>
+  <tr><td>No notification</td><td>Run <code>sudo /Library/SecondKey/setup.sh notify ntfy</code>. It shows the steps again with a new topic and tests it. Until then, approve on the approval page.</td></tr>
+  <tr><td>The setup says Tailscale is not ready</td><td>Install Tailscale on the Mac and the iPhone, sign in to the same account on both, and turn on HTTPS certificates in the <a href="https://login.tailscale.com/admin/dns">Tailscale admin console</a>. Then press Enter to check again.</td></tr>
+  <tr><td>The approval page does not load</td><td>Check that Tailscale is connected on the iPhone, and that no other VPN is active on it.</td></tr>
+  <tr><td>The setup could not put the key on the server</td><td>Run <code>secondkey key install work</code> in your own terminal, without <code>sudo</code>. Add <code>web1 --via NAME</code> if you reach the server as <code>ssh NAME</code>. To check a server, run <code>secondkey key check work</code>.</td></tr>
+  <tr><td><code>ssh web1</code> says the key is locked</td><td>Run <code>secondkey ssh web1</code> and approve on the iPhone. Or unlock it first (step 3).</td></tr>
+  <tr><td>You approved, and <code>secondkey unlock</code> says this Mac has no list of passkeys, or does not accept the passkey</td><td>Run <code>sudo secondkey trust add</code> and compare each code it shows with the <strong>Passkeys</strong> page on the iPhone. Then unlock again.</td></tr>
+  <tr><td><code>ssh someone@web1</code> is refused while <code>ssh web1</code> works</td><td>A key logs in only as the users you named in step 2. For another user, make a key with <code>sudo /Library/SecondKey/setup.sh add-key</code>.</td></tr>
+  <tr><td>The setup stopped half way</td><td>Run it again. It is safe to repeat.</td></tr>
+  <tr><td><code>key install</code> says the line is on the server but the server refuses the key</td><td>Check that the server's SSH reads <code>~/.ssh/authorized_keys</code> and accepts <code>ecdsa-sha2-nistp256</code> keys.</td></tr>
+  <tr><td><code>Permission denied (publickey)</code> after unlocking</td><td>Run <code>secondkey key check work</code>, then <code>secondkey key install work</code> if the server does not accept the key. That also replaces a line from before 0.7.22 that accepted the key only from some addresses.</td></tr>
+  <tr><td>The agent does not list the SecondKey tools</td><td>Start a new session.</td></tr>
+</table>
+<p>Logs are in <code>/var/log/secondkey-*.log</code>. To see the service status, run <code>sudo /Library/SecondKey/setup.sh status</code>.</p>
+
+<h2 id="next">Next steps</h2>
+<ul>
+  <li>Remove your other keys from the server, and keep one emergency key offline.</li>
+  <li>To add a key for other servers, run <code>sudo /Library/SecondKey/setup.sh add-key</code>. To remove one, run <code>sudo /Library/SecondKey/setup.sh remove-key NAME</code>.</li>
+  <li>To add a server to a key, use the <strong>Servers</strong> page.</li>
+  <li>Add the approval site to the iPhone's Home Screen (Safari, <strong>Share</strong>, <strong>Add to Home Screen</strong>) and turn on <strong>Notifications on this phone</strong> on its <strong>Passkeys</strong> page: a tap on a request then opens it there, not in Safari. See the <a href="/guide.html#notifications">user guide</a>.</li>
+  <li>To approve at the Mac with Touch ID instead of on the iPhone, turn it on in the app's <strong>Settings</strong> and allow it on the <strong>Passkeys</strong> page. See the <a href="/guide.html#touch-id">user guide</a>.</li>
+  <li>To see which passkeys this Mac unlocks for, run <code>secondkey trust list</code>. To add another phone, run <code>sudo /Library/SecondKey/setup.sh add-phone</code>.</li>
+  <li>To uninstall or start over, run <code>sudo /Library/SecondKey/setup.sh purge</code>. It removes everything on the Mac, including the <code>~/.ssh/config</code> line and the MCP server. On the iPhone, delete the passkey (Settings › Passwords) and the ntfy topic yourself.</li>
+  <li>The <a href="/guide.html">user guide</a> covers keys, servers, phones and notifications in full.</li>
+  <li>AI agents: the full instructions, including adding and removing keys, are in <a href="/agent.md">agent.md</a>.</li>
+</ul>
+</main>
+</div>
+<script src="/site.js"></script>
+</body>
+</html>

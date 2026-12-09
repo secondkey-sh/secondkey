@@ -1,0 +1,244 @@
+{
+ "agent": "mac",
+ "broker": "http://127.0.0.1:8443",
+ "site": "https://mac.example.ts.net",
+ "touch_id": {
+  "state": "allowed",
+  "code": "a1b2-c3d4-e5f6"
+ },
+ "accepts": [
+  {
+   "approver": "owner",
+   "code": "4F2A-91C7"
+  },
+  {
+   "approver": "second-phone",
+   "code": "B03D-77E1"
+  }
+ ],
+ "keys": [
+  {
+   "name": "home",
+   "open_only": true,
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEhome",
+   "fingerprint": "SHA256:hOmEfIxTuRe0000000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "nas",
+     "address": "192.168.1.20",
+     "port": 2222
+    },
+    {
+     "name": "router",
+     "address": "192.168.1.1"
+    }
+   ],
+   "users": [
+    "admin"
+   ],
+   "status": "ready",
+   "max_ttl": "1h",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready"
+  },
+  {
+   "name": "prod",
+   "added": [
+    "db-1"
+   ],
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEprod",
+   "fingerprint": "SHA256:pRoDfIxTuRe0000000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "web-1",
+     "address": "10.0.0.11"
+    },
+    {
+     "name": "web-2",
+     "address": "10.0.0.12"
+    },
+    {
+     "name": "db-1",
+     "address": "10.0.0.21"
+    },
+    {
+     "name": "a-server-with-quite-a-long-name-eu-central",
+     "address": "10.0.0.31"
+    }
+   ],
+   "users": [
+    "ubuntu",
+    "deploy"
+   ],
+   "status": "ready",
+   "max_ttl": "30m",
+   "unlocked": true,
+   "left": 1540,
+   "grant": "g-7c1e22a9",
+   "only": [
+    "web-1"
+   ],
+   "for": "claude (process 46376) in T3 Code (Beta)",
+   "unlocks": [
+    {
+     "grant": "g-7c1e22a9",
+     "left": 1540,
+     "only": [
+      "web-1"
+     ],
+     "for": "claude (process 46376) in T3 Code (Beta)"
+    },
+    {
+     "grant": "g-19b3f0d4",
+     "left": 320,
+     "for": "ssh (process 812) in iTerm2"
+    }
+   ],
+   "pending": "cfd4901239a6",
+   "waiting": [
+    {
+     "id": "cfd4901239a6",
+     "for": "Terminal"
+    }
+   ],
+   "half": true,
+   "kept": "passkeys",
+   "split": true,
+   "touch_id": "next"
+  },
+  {
+   "name": "staging",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEstaging",
+   "fingerprint": "SHA256:sTaGiNgFiXtUrE000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "staging-1",
+     "address": "10.1.0.11"
+    }
+   ],
+   "users": [
+    "ubuntu"
+   ],
+   "status": "unconfirmed",
+   "max_ttl": "1h",
+   "default_ttl": "15m",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer"
+  },
+  {
+   "name": "netbird",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEhome",
+   "fingerprint": "SHA256:hOmEfIxTuRe0000000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "Hetzner-Netbird",
+     "address": "10.200.131.174",
+     "port": 22,
+     "users": [
+      "root"
+     ]
+    },
+    {
+     "name": "Hetzner-NetbirdProxy",
+     "address": "10.100.100.93",
+     "port": 22,
+     "users": [
+      "ubuntu"
+     ]
+    },
+    {
+     "name": "Hetzner-PublicReverseProxy",
+     "address": "2.28.109.113",
+     "port": 22,
+     "users": [
+      "root"
+     ]
+    }
+   ],
+   "users": [
+    "root",
+    "ubuntu"
+   ],
+   "status": "ready",
+   "max_ttl": "1h",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready"
+  },
+  {
+   "name": "github",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEgit",
+   "fingerprint": "SHA256:gItHuBfIxTuRe000000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "github.com",
+     "address": "github.com"
+    }
+   ],
+   "users": [
+    "git"
+   ],
+   "status": "ready",
+   "max_ttl": "8h",
+   "default_ttl": "1h",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "accounts": {
+    "github.com": "octocat"
+   }
+  },
+  {
+   "name": "aws-prod",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEaws",
+   "fingerprint": "SHA256:aWsFiXtUrE0000000000000000000000000000000",
+   "hosts": [
+    {
+     "name": "aws-111122223333",
+     "address": "sts.amazonaws.com",
+     "port": 443
+    }
+   ],
+   "users": [
+    "aws"
+   ],
+   "status": "ready",
+   "max_ttl": "1h",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready",
+   "cloud": {
+    "cloud": "aws",
+    "account": "111122223333",
+    "stored": true,
+    "identity": "arn:aws:iam::111122223333:user/deploy",
+    "key_id": "AKIAEXAMPLEEXAMPLE00",
+    "region": "eu-central-1"
+   }
+  }
+ ],
+ "notify": {
+  "ntfy": false,
+  "telegram": false,
+  "ntfy_kept": true,
+  "phones": [
+   {
+    "id": "a1",
+    "service": "Apple",
+    "added": 1793982038,
+    "tried": 1795709438,
+    "shown": 1795537238,
+    "missed": 3
+   }
+  ]
+ }
+}

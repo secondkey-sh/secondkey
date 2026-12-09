@@ -11,7 +11,7 @@
 #    passphrase for each) and checks the signatures against
 #    packaging/macos/release-signers, the public half that install.sh and the app carry.
 # 3. Copies the manifest to latest.json (with its .sig) and puts the new version in the
-#    quickstart and the agent page (site/index.html, site/agent.md), which you then commit and
+#    quickstart and the agent page (site/quickstart.html, site/agent.md), which you then commit and
 #    push; the push publishes the site on GitHub Pages (.github/workflows/pages.yml).
 # 4. Publishes with one git push, over ssh, so this Mac needs no GitHub token: the tag vVERSION
 #    on the commit you are on (which must be pushed already), and a branch
@@ -42,7 +42,7 @@ KEY=${SECONDKEY_RELEASE_KEY:-$HOME/.ssh/secondkey-release}
 SIGNERS=packaging/macos/release-signers
 REPO=secondkey-sh/secondkey
 TAG=v$VERSION
-PAGES="site/index.html site/agent.md"
+PAGES="site/quickstart.html site/agent.md"
 
 [ -f "$SIGNERS" ] || { echo "no $SIGNERS: make the release key first (see the top of this script)" >&2; exit 1; }
 [ -f "$KEY" ] || { echo "no release key at $KEY (set SECONDKEY_RELEASE_KEY to use another)" >&2; exit 1; }

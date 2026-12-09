@@ -12,7 +12,7 @@ tag=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
 tagged=${tag#v}
 onsite=$(curl -fsSL --max-time 15 "$RELEASES/latest/download/latest.json" 2>/dev/null | plutil -extract version raw -o - - 2>/dev/null || true)
 here=$(cat /Library/SecondKey/VERSION 2>/dev/null || true)
-pages=$(grep -ohE 'SecondKey-[0-9]+\.[0-9]+\.[0-9]+\.pkg' site/index.html site/agent.md | sort -u | tr '\n' ' ')
+pages=$(grep -ohE 'SecondKey-[0-9]+\.[0-9]+\.[0-9]+\.pkg' site/quickstart.html site/agent.md | sort -u | tr '\n' ' ')
 
 echo "last tag:        ${tag:-none}  ($(git log -1 --format='%h %s' "$tag" 2>/dev/null | cut -c1-70))"
 echo "latest release:  ${onsite:-could not read $RELEASES/latest/download/latest.json}"

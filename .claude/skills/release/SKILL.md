@@ -71,7 +71,7 @@ If all pass, finish the release. These belong to the release the owner asked for
 without asking again:
 
 ```
-git add site/index.html site/agent.md
+git add site/quickstart.html site/agent.md
 git commit -m "site for X.Y.Z"
 git push origin main          # publishes the pages
 ```

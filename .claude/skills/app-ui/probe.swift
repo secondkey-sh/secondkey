@@ -36,7 +36,19 @@ private func shot(_ view: some View, size: CGSize?, wait: Double, to path: Strin
     win.setFrameOrigin(NSPoint(x: -20000, y: -20000))
     win.orderFrontRegardless()
     try? await Task.sleep(for: .seconds(wait))
-    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fail("could not draw \(path)") }
+    // SK_UI_SCALE=2 draws at Retina sharpness, for pictures shown on the site.
+    let scale = Double(ProcessInfo.processInfo.environment["SK_UI_SCALE"] ?? "") ?? 1
+    let made: NSBitmapImageRep?
+    if scale > 1 {
+        made = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale), pixelsHigh: Int(host.bounds.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)
+        made?.size = host.bounds.size
+    } else {
+        made = host.bitmapImageRepForCachingDisplay(in: host.bounds)
+    }
+    guard let rep = made else { fail("could not draw \(path)") }
     host.cacheDisplay(in: host.bounds, to: rep)
     guard let png = rep.representation(using: .png, properties: [:]) else { fail("could not encode \(path)") }
     do { try png.write(to: URL(fileURLWithPath: path)) } catch { fail("\(path): \(error.localizedDescription)") }

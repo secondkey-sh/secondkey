@@ -57,7 +57,7 @@ else
   tr '\r' '\n' < "$TMP/dry.out" 2>/dev/null | grep -v '%$' | tail -8 | sed 's/^/          /'
 fi
 
-other=$(grep -ohE 'SecondKey-[0-9]+\.[0-9]+\.[0-9]+\.pkg' site/index.html site/agent.md | sort -u | grep -v "SecondKey-$VERSION.pkg" || true)
+other=$(grep -ohE 'SecondKey-[0-9]+\.[0-9]+\.[0-9]+\.pkg' site/quickstart.html site/agent.md | sort -u | grep -v "SecondKey-$VERSION.pkg" || true)
 if [ -z "$other" ]; then ok "the pages in site name $VERSION"; else bad "the pages in site still name $(echo $other)"; fi
 
 echo

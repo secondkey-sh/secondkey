@@ -34,7 +34,7 @@ jobs:
         run: |
           set -eu
           mkdir _site
-          cp site/* _site/
+          cp -R site/. _site/
           line=$(cat packaging/macos/release-signers)
           case "$line" in "secondkey-release "*) ;; *) echo "release-signers is not a release key" >&2; exit 1 ;; esac
           sed "s|@SIGNERS@|$line|" packaging/macos/install.sh > _site/install.sh

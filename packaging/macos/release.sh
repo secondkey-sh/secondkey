@@ -2,8 +2,8 @@
 # Makes a SecondKey release on this Mac and publishes it as a GitHub release:
 #
 #   packaging/macos/release.sh 0.9.0               build, sign, publish
-#   packaging/macos/release.sh 0.9.0 --no-deploy   everything but the upload, into dist/release
-#   packaging/macos/release.sh 0.9.0 --deploy-only publish what an earlier run left in dist/release
+#   packaging/macos/release.sh 0.9.0 --no-deploy   everything but the push, into dist/release
+#   packaging/macos/release.sh 0.9.0 --deploy-only push what an earlier run left in dist/release
 #
 # 1. Builds dist/SecondKey-VERSION.pkg (the programs, the set-up script and the menu bar app).
 # 2. Signs it, and a manifest naming its version, file name and SHA-256, with the release key
@@ -13,9 +13,13 @@
 # 3. Copies the manifest to latest.json (with its .sig) and puts the new version in the
 #    quickstart and the agent page (site/index.html, site/agent.md), which you then commit and
 #    push; the push publishes the site on GitHub Pages (.github/workflows/pages.yml).
-# 4. Creates the GitHub release vVERSION on the commit you are on, which must be pushed, with
-#    the package, the manifests and their signatures. install.sh and the app read
-#    releases/latest/download/latest.json, so the newest release is the one they offer.
+# 4. Publishes with one git push, over ssh, so this Mac needs no GitHub token: the tag vVERSION
+#    on the commit you are on (which must be pushed already), and a branch
+#    release-files/vVERSION holding the package, the manifests, their signatures and the notes.
+#    .github/workflows/release.yml checks every signature against release-signers, creates the
+#    GitHub release from them and deletes the branch; this script waits until the release
+#    answers. install.sh and the app read releases/latest/download/latest.json, so the newest
+#    release is the one they offer.
 #
 # The key is made once, by a person, never by this script:
 #   ssh-keygen -t ed25519 -f ~/.ssh/secondkey-release -C "secondkey release"
@@ -52,12 +56,16 @@ SHA=$(git rev-parse HEAD)
 if [ "$DEPLOY" = yes ]; then
   dirty=$(git status --porcelain --untracked-files=no | grep -v ' site/' || true)
   [ -z "$dirty" ] || { printf 'commit and push these first; the release is tagged on the commit you are on:\n%s\n' "$dirty" >&2; exit 1; }
-  command -v gh >/dev/null || { echo "the GitHub command gh is not installed: brew install gh, then gh auth login" >&2; exit 1; }
-  gh api "repos/$REPO/commits/$SHA" --silent 2>/dev/null ||
-    { echo "commit ${SHA:0:7} is not on github.com/$REPO yet: git push first" >&2; exit 1; }
-  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    echo "github.com/$REPO already has a release $TAG; a version is released once" >&2; exit 1
+  [ "$(git remote get-url origin 2>/dev/null)" = "git@github.com:$REPO.git" ] ||
+    { echo "origin is not git@github.com:$REPO.git; releases are pushed there" >&2; exit 1; }
+  echo "Asking GitHub what it has (git over ssh: SecondKey may ask you to unlock your github key)..."
+  remote=$(git ls-remote origin refs/heads/main "refs/tags/$TAG") ||
+    { echo "could not reach github.com/$REPO over ssh" >&2; exit 1; }
+  if echo "$remote" | grep -q "refs/tags/$TAG\$"; then
+    echo "github.com/$REPO already has the tag $TAG; a version is released once" >&2; exit 1
   fi
+  git fetch -q origin main && git merge-base --is-ancestor "$SHA" origin/main ||
+    { echo "commit ${SHA:0:7} is not on github.com/$REPO main yet: git push first" >&2; exit 1; }
 fi
 
 OUT=dist/release
@@ -115,10 +123,35 @@ PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA^" 2>/dev/null || t
   echo "Check by hand: \`ssh-keygen -Y verify -f release-signers -I secondkey-release -n secondkey-release -s SecondKey-$VERSION.pkg.sig < SecondKey-$VERSION.pkg\`"
 } > "$NOTES"
 
+# The signed files go in a commit of their own, with no parent and outside the working tree, so
+# they never enter main's history; the workflow deletes their branch once the release is made.
 D=$OUT/download
-gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "SecondKey $VERSION" --notes-file "$NOTES" \
-  "$D/SecondKey-$VERSION.pkg" "$D/SecondKey-$VERSION.pkg.sig" \
-  "$D/SecondKey-$VERSION.json" "$D/SecondKey-$VERSION.json.sig" \
-  "$D/latest.json" "$D/latest.json.sig"
-echo "Published https://github.com/$REPO/releases/tag/$TAG"
-echo "Then commit and push the pages ($PAGES) as \"site for $VERSION\"; the push publishes the site."
+IDX=$(mktemp "${TMPDIR:-/tmp}/secondkey-release-index.XXXXXX")
+trap 'rm -f "$IDX"' EXIT
+rm -f "$IDX"
+for f in "SecondKey-$VERSION.pkg" "SecondKey-$VERSION.pkg.sig" "SecondKey-$VERSION.json" \
+         "SecondKey-$VERSION.json.sig" latest.json latest.json.sig; do
+  GIT_INDEX_FILE=$IDX git update-index --add --cacheinfo "100644,$(git hash-object -w "$D/$f"),$f"
+done
+GIT_INDEX_FILE=$IDX git update-index --add --cacheinfo "100644,$(git hash-object -w "$NOTES"),notes.md"
+GIT_INDEX_FILE=$IDX git update-index --add --cacheinfo "100644,$(git hash-object -w "$OUT/commit"),commit"
+FILES=$(git commit-tree "$(GIT_INDEX_FILE=$IDX git write-tree)" -m "SecondKey $VERSION, signed files for the release workflow")
+
+echo "Pushing $TAG and the signed files (about $(( $(stat -f %z "$D/SecondKey-$VERSION.pkg") / 1048576 )) MB; SecondKey may ask you to approve)..."
+git push --atomic origin "$SHA:refs/tags/$TAG" "$FILES:refs/heads/release-files/$TAG"
+git fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
+
+# The workflow takes a minute or so. Wait for the release itself to answer, as install.sh will.
+URL=https://github.com/$REPO/releases/download/$TAG/SecondKey-$VERSION.json
+echo "Waiting for the release workflow (https://github.com/$REPO/actions)..."
+for _ in $(seq 60); do
+  if curl -fsSL --max-time 10 "$URL" 2>/dev/null | cmp -s - "$D/SecondKey-$VERSION.json"; then
+    echo "Published https://github.com/$REPO/releases/tag/$TAG"
+    echo "Then commit and push the pages ($PAGES) as \"site for $VERSION\"; the push publishes the site."
+    exit 0
+  fi
+  sleep 5
+done
+echo "No release after five minutes. See https://github.com/$REPO/actions: if the workflow failed," >&2
+echo "fix it, then  git push origin :refs/tags/$TAG  and run  $0 $VERSION --deploy-only" >&2
+exit 1

@@ -1,0 +1,63 @@
+# Publishes a GitHub release from files the owner's Mac signed and pushed, so the Mac needs no
+# GitHub token: packaging/macos/release.sh pushes the tag vVERSION on the released commit and,
+# in the same push, the branch release-files/vVERSION holding the package, the manifests, their
+# signatures and the notes. This checks every signature against packaging/macos/release-signers
+# as of the tagged commit, and the package against the signed manifest, before anything is
+# published; then it removes the branch. A push of files the release key did not sign publishes
+# nothing.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the signed files
+        run: |
+          set -eu
+          git fetch --no-tags --depth=1 origin "refs/heads/release-files/$GITHUB_REF_NAME:refs/remotes/origin/release-files"
+          mkdir "$RUNNER_TEMP/files"
+          git archive origin/release-files | tar -x -C "$RUNNER_TEMP/files"
+          ls -l "$RUNNER_TEMP/files"
+      - name: Check every signature and the package
+        working-directory: ${{ runner.temp }}/files
+        run: |
+          set -eu
+          V=${GITHUB_REF_NAME#v}
+          S=$GITHUB_WORKSPACE/packaging/macos/release-signers
+          check() { ssh-keygen -Y verify -f "$S" -I secondkey-release -n secondkey-release -s "$1.sig" < "$1" >/dev/null; }
+          for f in "SecondKey-$V.pkg" "SecondKey-$V.json" latest.json; do
+            check "$f" || { echo "::error::$f is not signed with the SecondKey release key"; exit 1; }
+          done
+          cmp -s latest.json "SecondKey-$V.json" || { echo "::error::latest.json is not the manifest of $V"; exit 1; }
+          [ "$(jq -r .version latest.json)" = "$V" ] || { echo "::error::the manifest is not for $V"; exit 1; }
+          [ "$(jq -r .pkg latest.json)" = "SecondKey-$V.pkg" ] || { echo "::error::the manifest names another package"; exit 1; }
+          [ "$(sha256sum "SecondKey-$V.pkg" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)" ] ||
+            { echo "::error::the package is not the one the manifest names"; exit 1; }
+          [ "$(cat commit)" = "$GITHUB_SHA" ] || { echo "::error::the files were built from $(cat commit), the tag is on $GITHUB_SHA"; exit 1; }
+          echo "All signatures are the release key's; the package matches the manifest."
+      - name: Create the release
+        working-directory: ${{ runner.temp }}/files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          V=${GITHUB_REF_NAME#v}
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SecondKey $V" --notes-file notes.md \
+            "SecondKey-$V.pkg" "SecondKey-$V.pkg.sig" "SecondKey-$V.json" "SecondKey-$V.json.sig" \
+            latest.json latest.json.sig
+      - name: Remove the branch of signed files
+        if: always()
+        run: git push origin --delete "release-files/$GITHUB_REF_NAME" || true

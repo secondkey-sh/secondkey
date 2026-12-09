@@ -1235,8 +1235,15 @@ newer version. (`SecondKey-VERSION.pkg.sig`, a signature of the package alone, i
 0.6.0 app.) `packaging/macos/release.sh
 VERSION` builds the package, signs it with the release key (`ssh-keygen -Y sign`, a key in a
 file with a passphrase, `~/.ssh/secondkey-release` by default), writes `latest.json`, fills the
-moves the pages to the new version, and creates the GitHub release on the commit it is on,
-which must be committed and pushed; every version stays downloadable. `--deploy-only` uploads
+moves the pages to the new version, and publishes with one `git push` over ssh, so the release
+Mac holds no GitHub token: the tag `vVERSION` on the commit it is on (which must be committed
+and pushed), and a branch of the signed files. A workflow on GitHub
+(`.github/workflows/release.yml`) checks every signature against `release-signers` as of that
+commit, and the package against the manifest, before it makes the release and deletes the
+branch; files the release key did not sign publish nothing. Every version stays downloadable.
+What this does not protect: anyone who can push to the repository can change the workflow or
+`release-signers` itself, though a release made that way is still refused by Macs that have the
+app, which check against the key they were installed with. `--deploy-only` pushes
 what an earlier run left in `dist/release`, without building or signing again. Versions 0.8.18
 and older ask an earlier release site, which gets no new releases: upgrade those once with the
 `curl` command below, and from then on the app finds new releases by itself. The documentation site,

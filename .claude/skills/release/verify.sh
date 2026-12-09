@@ -30,7 +30,9 @@ fi
 
 onsite=$(curl -fsSL --max-time 20 "$RELEASES/latest/download/latest.json" 2>/dev/null | plutil -extract version raw -o - - 2>/dev/null || true)
 if [ "$onsite" = "$VERSION" ]; then ok "the latest GitHub release is $VERSION"; else bad "the latest GitHub release is '${onsite:-nothing readable}', not $VERSION"; fi
-assets=$(gh release view "v$VERSION" --repo secondkey-sh/secondkey --json assets --jq '.assets[].name' 2>/dev/null | sort | tr '\n' ' ')
+# GitHub's public API, with no token: the release's files by name.
+assets=$(curl -fsSL --max-time 20 "https://api.github.com/repos/secondkey-sh/secondkey/releases/tags/v$VERSION" 2>/dev/null |
+  python3 -I -c 'import json,sys; print(" ".join(sorted(a["name"] for a in json.load(sys.stdin)["assets"])), end=" ")' 2>/dev/null)
 need="SecondKey-$VERSION.json SecondKey-$VERSION.json.sig SecondKey-$VERSION.pkg SecondKey-$VERSION.pkg.sig latest.json latest.json.sig "
 if [ "$assets" = "$need" ]; then ok "release v$VERSION has the package, the manifests and their signatures"; else bad "release v$VERSION has '${assets:-nothing}', not $need"; fi
 

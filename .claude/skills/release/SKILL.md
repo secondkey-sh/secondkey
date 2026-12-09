@@ -31,13 +31,19 @@ Before giving them:
 - The `check` skill ended with `all checks passed` on this tree.
 - The docs changed with the behaviour, in the same commit (see Conventions in `AGENTS.md`).
 - Everything that goes in the package is committed and pushed. `release.sh` refuses
-  otherwise: it tags the release on GitHub on the commit it is on.
+  otherwise: it pushes the tag on the commit it is on.
+
+`release.sh` needs no `gh` and no GitHub token: it publishes with one `git push` over ssh
+(the tag, and a branch `release-files/vX.Y.Z` with the signed files), which SecondKey's `github`
+key may ask the owner to approve. `.github/workflows/release.yml` checks the signatures, makes
+the release and deletes the branch; `release.sh` waits until the release answers.
+No comments in the command block: the owner's zsh does not take `#` as a comment when pasted.
 
 Then end the reply with one block the owner can paste, and say which commit it releases:
 
 ```
 cd ~/work/GIT/secondkey
-git add <paths> && git commit -m "<message>" && git push     # only if not committed yet
+git add <paths> && git commit -s -m "<message>" && git push
 packaging/macos/release.sh X.Y.Z 2>&1 | tee ~/secondkey-release.log
 curl -fsSL https://secondkey.secondstack.ai/install.sh | sh
 ```
@@ -57,7 +63,7 @@ block.
 
 It checks the release log, the latest GitHub release and its files, the manifest's signature
 against `packaging/macos/release-signers`, and the installer from the site as a dry run, and
-fetches the tag `release.sh` made on GitHub.
+fetches the tag `release.sh` pushed.
 
 If a check fails, show the failing lines and say what to run again.
 
@@ -78,9 +84,13 @@ git push origin main          # publishes the pages
 - **`release.sh` says the commit is not on GitHub, or there are uncommitted changes.** Commit
   and `git push`, then run it again.
 - **Stuck at a prompt.** It is waiting for the passphrase, twice. Nothing is wrong.
-- **Built, but the upload failed** (network, `gh` not signed in). `release.sh X.Y.Z
-  --deploy-only` uploads what `dist/release` holds, if you are still on the commit it was built
+- **Built, but the push failed** (network, the unlock denied). `release.sh X.Y.Z
+  --deploy-only` pushes what `dist/release` holds, if you are still on the commit it was built
   from.
+- **Pushed, but no release after five minutes.** Read the Release workflow's run on GitHub. A
+  signature it refused means the files are not the release key's: stop and tell the owner.
+  Otherwise fix the cause, then `git push origin :refs/tags/vX.Y.Z` and
+  `release.sh X.Y.Z --deploy-only`.
 - **The pages are stale.** Edit `site/`, commit and push; the Pages workflow publishes them.
 - **The release key is lost.** See the top of `packaging/macos/release.sh`. Only the owner
   makes a new one.

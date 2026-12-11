@@ -90,7 +90,12 @@ git push origin main          # publishes the pages
 - **Pushed, but no release after five minutes.** Read the Release workflow's run on GitHub. A
   signature it refused means the files are not the release key's: stop and tell the owner.
   Otherwise fix the cause, then `git push origin :refs/tags/vX.Y.Z` and
-  `release.sh X.Y.Z --deploy-only`.
+  `release.sh X.Y.Z --deploy-only`. If the cause is in the workflow file itself, that is not
+  enough: a tag runs the workflow of the commit it is on. Commit and push the fix, take the tag
+  away there and here (`git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z`), and run
+  `release.sh X.Y.Z` whole again, which builds from the new commit. Replay the workflow's steps
+  locally under `bash` first, with the files in `dist/release`: each failed run costs the owner
+  the passphrase twice.
 - **The pages are stale.** Edit `site/`, commit and push; the Pages workflow publishes them.
 - **The release key is lost.** See the top of `packaging/macos/release.sh`. Only the owner
   makes a new one.

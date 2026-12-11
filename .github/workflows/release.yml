@@ -26,9 +26,13 @@ jobs:
       - name: Fetch the signed files
         run: |
           set -eu
-          git fetch --no-tags --depth=1 origin "refs/heads/release-files/$GITHUB_REF_NAME:refs/remotes/origin/release-files"
+          # Read from FETCH_HEAD, under no name of its own: the fetch also keeps the branch as
+          # origin/release-files/vVERSION, and a ref called origin/release-files cannot exist
+          # beside that one.
+          git fetch --no-tags --depth=1 origin "refs/heads/release-files/$GITHUB_REF_NAME"
           mkdir "$RUNNER_TEMP/files"
-          git archive origin/release-files | tar -x -C "$RUNNER_TEMP/files"
+          git archive --output="$RUNNER_TEMP/files.tar" FETCH_HEAD
+          tar -x -f "$RUNNER_TEMP/files.tar" -C "$RUNNER_TEMP/files"
           ls -l "$RUNNER_TEMP/files"
       - name: Check every signature and the package
         working-directory: ${{ runner.temp }}/files

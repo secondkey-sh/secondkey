@@ -154,4 +154,5 @@ for _ in $(seq 60); do
 done
 echo "No release after five minutes. See https://github.com/$REPO/actions: if the workflow failed," >&2
 echo "fix it, then  git push origin :refs/tags/$TAG  and run  $0 $VERSION --deploy-only" >&2
+echo "(if the fix is to the workflow file: commit and push it, remove the tag there and here, and run $0 $VERSION whole)" >&2
 exit 1

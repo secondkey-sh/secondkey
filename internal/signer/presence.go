@@ -11,7 +11,8 @@ import (
 // the local agent, whether the person is at that Mac: the screen unlocked and in use, or set so
 // by hand. While they are, a new request that Touch ID there can approve opens its window on the
 // Mac, and the phone is notified only if it still waits after notifyHold. Away, the phone is
-// notified at once.
+// notified at once. Another Mac whose Touch ID may approve the request counts the same way: the
+// person at it gets its window, so the phone waits for that Mac too.
 //
 // None of this approves or refuses anything. A wrong word only delays a notification by
 // notifyHold, or sends one that was not needed; a broker taken over could hold notifications
@@ -40,17 +41,33 @@ func (c *Core) presenceSet(agent string, body []byte) (int, any) {
 }
 
 // holdNotifyLocked says whether the phone's notification of a new request waits for Touch ID:
-// the person is at the Mac, and Touch ID there can approve this key now.
+// the person is at the Mac that asked, or at another Mac, and Touch ID there can approve this
+// request now.
 func (c *Core) holdNotifyLocked(r *Req) bool {
-	if r.Mode != policy.ModeKey || r.Status != StatusPending || !c.now().Before(c.presence[r.Agent]) {
+	if r.Mode != policy.ModeKey || r.Status != StatusPending {
 		return false
 	}
 	ek := c.st.Keys[r.Key]
-	if ek == nil || !ek.Confirmed || c.allowedTouchIDLocked(r.Agent) == nil {
+	if ek == nil || !ek.Confirmed {
 		return false
 	}
-	_, ok := c.touchIDCopyLocked(ek)
-	return ok
+	now := c.now()
+	if now.Before(c.presence[r.Agent]) && c.allowedTouchIDLocked(r.Agent) != nil {
+		if _, ok := c.touchIDCopyLocked(ek); ok {
+			return true
+		}
+	}
+	// The same test as for the approval itself, so the phone never waits for a Mac that would
+	// be refused.
+	for mac, until := range c.presence {
+		if mac == r.Agent || !now.Before(until) {
+			continue
+		}
+		if _, _, _, err := c.macRequestLocked(mac, r.ID); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // RequestOutcome is how a request stands, for the front end to tidy a notification it sent:

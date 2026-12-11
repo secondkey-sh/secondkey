@@ -47,6 +47,47 @@ func TestThePhoneWaitsForTouchIDOnlyWhileThePersonIsAtTheMacAndTouchIDCanApprove
 	}
 }
 
+func TestThePhoneAlsoWaitsWhileThePersonIsAtAnotherMacWhoseTouchIDCanApproveTheRequest(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	// The Mac that asks says nothing: the person is at the Mac "other".
+	here := func(on bool) {
+		if status := f.asOther("POST", "/v1/presence", wire.Presence{Here: on}, nil); status != 200 {
+			t.Fatalf("presence: %d", status)
+		}
+	}
+	holds := func() int {
+		_, v, _ := f.unlock("fleet")
+		f.call("DELETE", "/v1/requests/"+v.ID, nil, nil)
+		return v.NotifyAfter
+	}
+
+	here(true)
+	if n := holds(); n != 0 {
+		t.Errorf("held %ds for a Mac whose Touch ID no passkey allowed", n)
+	}
+	f.allowMac(newTouchIDKey(t))
+	if n := holds(); n != int(notifyHold/time.Second) {
+		t.Errorf("held %ds with the person at a Mac that can approve, want %s", n, notifyHold)
+	}
+	here(false)
+	if n := holds(); n != 0 {
+		t.Errorf("held %ds with the person away from it", n)
+	}
+	here(true)
+	f.clock = f.clock.Add(presenceFor + time.Second)
+	if n := holds(); n != 0 {
+		t.Errorf("held %ds after that Mac stopped saying the person is there", n)
+	}
+	// A key kept only with passkeys, of which that Mac has no copy: its touch would be
+	// refused, so the phone does not wait for it.
+	here(true)
+	f.core.st.Keys["fleet"].Secret = nil
+	if n := holds(); n != 0 {
+		t.Errorf("held %ds for a key that Mac cannot approve", n)
+	}
+}
+
 func TestTheFrontEndLearnsHowARequestEndedOnlyAsFarAsToTidyItsNotification(t *testing.T) {
 	f := setup(t)
 	f.readyKey("fleet")

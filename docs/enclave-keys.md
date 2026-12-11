@@ -210,7 +210,8 @@ you are at the Mac: the screen unlocked and the keyboard or mouse used in the la
 **Approve first on** in the menu and in Settings sets it by hand: Automatic, This Mac or Phone.
 While you are at the Mac, a new request that Touch ID can approve opens its window there, and
 the phone is notified only if the request still waits after 30 seconds. Away, the phone is
-notified at once and no window opens by itself. The broker forgets it two minutes after the app
+notified at once and no window opens by itself. Being at another Mac of yours that can approve
+the request counts the same (see "Approving from another Mac with Touch ID"). The broker forgets it two minutes after the app
 last said so, so a Mac that sleeps or an app that quit counts as away. Only the installed app
 can say it, and it approves nothing either way: the worst a wrong word does is delay a
 notification by 30 seconds.
@@ -268,8 +269,13 @@ the same shorter times as for this Mac's own requests, the same way: a new text 
 for the time picked, which the approving Mac's agent checks against the request the broker
 showed, and which the Mac that asked refuses if it is for longer than it asked. Fewer servers
 is for the phone here too. **Leave for
-\<that Mac\> or your phone** leaves the request waiting; only the Mac that asked can withdraw it. The phone is notified as usual:
-the approving Mac does not hold a notification back.
+\<that Mac\> or your phone** leaves the request waiting; only the Mac that asked can withdraw it.
+
+**The phone waits for this Mac too.** While its app says you are at the approving Mac (see
+"Where you are"), the phone is notified of a request this Mac can approve only if it still waits
+after 30 seconds, as when you are at the Mac that asked. The approving Mac's local agent tells
+the other Mac's broker so, every half minute, once a passkey there has allowed its Touch ID.
+For a key this Mac cannot approve yet, the phone is notified at once.
 
 **What the approving Mac shows.** Its app has a page for each Mac it approves for, under
 **Other Macs**: whether a passkey there has allowed it, the requests that wait, with a Touch ID
@@ -329,6 +335,10 @@ with its own half.
   approval does not rest on it: Touch ID signs the request's own facts.
 - **The approving Mac approves only while its app runs**, it is awake and it can reach the
   broker. Nothing wakes it.
+- **The other Mac's broker is told whether you are at the approving Mac**: screen unlocked and
+  in use, or as you set **Approve first on** there. It uses that only to hold the phone's
+  notification for 30 seconds. A Mac that says you are there when you are not delays the phone
+  by that much, for requests it could approve itself.
 
 ## The pages
 
@@ -816,7 +826,7 @@ Asking is open to every program of yours on purpose: an unlock still needs your 
 | The AI agent is misled while the key is locked | It can send a request, which the approver sees |
 | Touch ID is on, and a program running as you asks for an unlock | The window shows the request as the local agent made it, and Touch ID signs exactly that. The program chooses the reason, so a misleading one is shown as written, as on the phone. **Not prevented**: anyone at the Mac with an enrolled finger can approve any key, including one kept only with your passkeys once it has its Touch ID copy, so with Touch ID on, the phone is no longer the only way. The broker still cannot open such a key on its own. The program cannot get the Touch ID keys, cannot show its own Touch ID prompt for it, and cannot turn Touch ID on |
 | Another Mac of yours approves with its Touch ID | The Mac that asks unlocks only if that Mac's keys are on its own list, put there as root after you compared the code, and only while a passkey on the list allowed them. **Not prevented**: anyone with a finger enrolled on that Mac can approve any key here; malware with root there can spend a touch of yours on a waiting request; and a broker that was taken over can learn its half of one key from one touch there, which opens nothing by itself |
-| You walk away from the Mac with Touch ID on and **Approve first on** set to Automatic | **Not prevented, for up to five minutes and 30 seconds:** the app counts you as there until the keyboard and mouse have been idle five minutes or the screen locks, so for a request in that time the phone is notified 30 seconds late. Set **Approve first on** to Phone when you leave without locking the screen. A wrong word approves nothing; a broker taken over could hold notifications back anyway |
+| You walk away from the Mac with Touch ID on and **Approve first on** set to Automatic | **Not prevented, for up to five minutes and 30 seconds:** the app counts you as there until the keyboard and mouse have been idle five minutes or the screen locks, so for a request in that time the phone is notified 30 seconds late. The same holds for another Mac of yours that approves for this one: walking away from either delays the phone. Set **Approve first on** to Phone, on the Mac you leave, when you leave without locking the screen. A wrong word approves nothing; a broker taken over could hold notifications back anyway |
 | Malware runs as your account and wants lasting access | It cannot read the password, a half or the key, and could not use them outside the service |
 | Malware runs as your account, or the AI agent is misled, **while the key is unlocked** | The misled agent can use the key until the grant ends or is revoked, on the servers that unlock covers and no others. Other programs can use it only if they run inside the program it was unlocked for (see "Which programs may use an unlocked key"), or if it was unlocked for any program. Not prevented inside that program; limited by unlocking for few servers and a short time |
 | Malware has root on the Mac, or runs as the local agent's account | It can read the agent's half, and the whole password at the next unlock, and use the key with it. **Accepted risk**, not prevented. A login it makes while the key is locked is in the server's log, and is reported at the next unlock unless it has also tampered with the local agent |

@@ -187,7 +187,7 @@ time picked in the window. A key kept only
 with your passkeys needs the phone once more, at its next unlock, which gives Touch ID a copy of
 its half that only the Mac's chip opens; approving fewer servers always needs the phone.
 While you use the Mac, the phone hears of a request only if Touch ID has not answered it within
-30 seconds, and a notification it did get is replaced once the request ends on the Mac. Anyone at the Mac with an enrolled finger can approve, so it is
+30 seconds, and a notification it did get is replaced once the request ends on the Mac. Being at another Mac of yours that can approve the request holds the phone back the same way. Anyone at the Mac with an enrolled finger can approve, so it is
 off by default (see docs/enclave-keys.md, "Approving on the Mac with Touch ID").
 
 The local agent checks each approval itself. The broker hands it your passkey's signature, and

@@ -465,13 +465,14 @@ final class Store: ObservableObject {
     }
 
     // Tells the broker, through the agent, whether you are here, so that it holds the phone's
-    // notification for a request Touch ID can approve. It approves nothing either way.
+    // notification for a request Touch ID can approve. It approves nothing either way. A Mac
+    // that approves only for other Macs says so too: their requests open a window here.
     private func sendPresence() async {
 #if PROBE
         if probing { return }
 #endif
         presenceSent = Date()
-        guard touchID?.allowed == true else { return }
+        guard touchID?.forOthers == true else { return }
         let here = personHere
         let c = client
         _ = await Task.detached { try? c.call(AgentRequest(op: "presence", here: here)) }.value

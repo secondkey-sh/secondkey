@@ -391,6 +391,22 @@ func touchIDTests() async {
         expectEqual(agent.requests("touchid.prompt").count, 0)
     }
 
+    await Tests.run("a Mac that approves only for other Macs also says whether you are at it, and one no passkey allowed says nothing") {
+        @MainActor func said(_ touchID: [String: Any]) async throws -> [Bool?] {
+            let agent = try FakeAgent(["status": ["touch_id": touchID]])
+            defer { agent.stop() }
+            let s = store(agent)
+            await s.refresh()
+            s.setApproveOn(.mac)
+            // The word goes apart from the caller; a Mac that says nothing is given as long.
+            for _ in 0..<25 where agent.requests("presence").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            return agent.requests("presence").map { $0["here"] as? Bool }
+        }
+        let link: [String: Any] = ["name": "mac-mini", "site": "https://mac-mini.example.ts.net", "agent": "air", "allowed": true]
+        expectEqual(try await said(["state": "offered", "code": "a1b2", "links": [link]]), [true], "allowed at the other Mac's broker only")
+        expectEqual(try await said(["state": "offered", "code": "a1b2"]), [], "allowed nowhere")
+    }
+
     await Tests.run("Deny withdraws this Mac's request, and leaves another Mac's waiting") {
         let agent = try FakeAgent(["lock": ["status": "locked"]])
         defer { agent.stop() }

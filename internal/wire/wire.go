@@ -98,7 +98,8 @@ type RequestView struct {
 
 // Presence is the body of POST /v1/presence: whether the person is at the agent's Mac, as the
 // menu bar app sees it (screen unlocked and in use, or set by hand). It decides only whether a
-// phone notification waits a little for Touch ID; it approves nothing.
+// phone notification waits a little for Touch ID, there or for a request of another Mac that
+// Mac can approve; it approves nothing.
 type Presence struct {
 	Here bool `json:"here"`
 }

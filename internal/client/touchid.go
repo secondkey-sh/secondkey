@@ -489,13 +489,25 @@ func (a *KeyAgent) keyTouchID(key string) string {
 
 // presence passes on whether the person is at this Mac, for the broker to hold the phone's
 // notification of a request Touch ID can approve. It approves nothing (see the signer's
-// presence.go), so the app's word goes as it is; the call runs apart, the app does not wait.
+// presence.go), so the app's word goes as it is; the calls run apart, the app does not wait.
+//
+// A broker this Mac only approves at is told too, once a passkey there allowed this Mac's Touch
+// ID: a request of another Mac opens its window here, and the phone should wait for that as it
+// does at the Mac that asked. Before that it could approve nothing there, so it says nothing.
 func (a *KeyAgent) presence(here bool) AgentReply {
-	go func() {
-		if _, err := a.c.call("POST", "/v1/presence", wire.Presence{Here: here}, nil); err != nil {
-			a.logf("could not tell the broker whether the person is at this Mac: %v", err)
+	for _, l := range a.allLinks() {
+		a.mu.Lock()
+		tell := !l.remote || l.allowed
+		a.mu.Unlock()
+		if !tell {
+			continue
 		}
-	}()
+		go func() {
+			if _, err := l.c.call("POST", "/v1/presence", wire.Presence{Here: here}, nil); err != nil {
+				a.logf("could not tell the broker of %s whether the person is at this Mac: %v", l.name, err)
+			}
+		}()
+	}
 	return AgentReply{Status: "ok"}
 }
 

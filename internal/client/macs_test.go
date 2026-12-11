@@ -308,10 +308,21 @@ func TestAMacWithItsOwnBrokerApprovesAtAnotherThroughALinkUnderItsNameThere(t *t
 	if st := a.touchIDStatus(); st == nil || len(st.Links) != 1 || st.Links[0].Allowed || st.Links[0].Name != "mac-mini" || st.Links[0].Agent != "air" {
 		t.Fatalf("before a passkey allowed it: %+v", st)
 	}
+	// Whether the person is here is said to the other broker only once it could matter there.
+	a.control(&AgentRequest{Op: "presence", Here: true}, fromThisProcess(t, a))
+	own.waitFor(t, "POST /v1/presence")
+	if far.asked("POST /v1/presence") {
+		t.Error("the other broker was told the person is here before a passkey there allowed this Mac")
+	}
 	far.answers["GET /v1/touchid"] = wire.TouchIDView{PublicKey: k.pub, BoxKey: k.boxPub(), Allowed: true}
 	a.syncLinks()
 	if st := a.touchIDStatus(); !st.Links[0].Allowed {
 		t.Fatalf("after a passkey allowed it: %+v", st)
+	}
+	a.control(&AgentRequest{Op: "presence", Here: true}, fromThisProcess(t, a))
+	var told wire.Presence
+	if err := json.Unmarshal(far.waitFor(t, "POST /v1/presence"), &told); err != nil || !told.Here {
+		t.Fatalf("the other broker was told %+v (%v)", told, err)
 	}
 
 	// A request of the other broker's Mac, which is called "mac" there as this one is here.

@@ -665,7 +665,7 @@ struct AddServersSheet: View {
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
             try enc.encode(plan).write(to: URL(fileURLWithPath: s.planPath), options: .atomic)
-            try store.runAsAdmin(["admin", "key", "import", s.planPath], prompt: prompt)
+            try store.runAsAdmin(store.forThisAgent(["admin", "key", "import", s.planPath]), prompt: prompt)
         } catch {
             s.error = error.localizedDescription
             return

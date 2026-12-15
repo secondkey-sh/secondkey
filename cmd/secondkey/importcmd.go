@@ -258,7 +258,7 @@ func planFor(can []client.SSHCandidate, picked []int, keys []client.AgentKey) *w
 
 // importAll runs every step: the policy with sudo, the keys, the confirmations, the servers.
 func importAll(f *client.Front, plan *wire.ImportPlan, path string) error {
-	if err := importPolicy(path); err != nil {
+	if err := importPolicy(f, path); err != nil {
 		return err
 	}
 	if err := importKeys(f, plan); err != nil {
@@ -271,8 +271,14 @@ func importAll(f *client.Front, plan *wire.ImportPlan, path string) error {
 }
 
 // importPolicy has root add the plan to the policy, through sudo at this terminal.
-func importPolicy(path string) error {
-	return asRoot([]string{"admin", "key", "import", path}, "Adding the keys to the policy")
+func importPolicy(f *client.Front, path string) error {
+	args := []string{"admin", "key", "import", path}
+	// The keys are for this Mac's agent. A policy with one agent needs no name; one with
+	// several refuses a key that names none, so the local agent says what it is called there.
+	if info, err := f.Call(&client.AgentRequest{Op: "info"}, false); err == nil && info.Error == "" && wire.ValidName(info.Agent) {
+		args = append(args, "--agent", info.Agent)
+	}
+	return asRoot(args, "Adding the keys to the policy")
 }
 
 // asRoot runs the installed program as root, through sudo at this terminal: the installed one,

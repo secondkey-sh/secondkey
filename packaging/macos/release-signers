@@ -1,1 +1,2 @@
 secondkey-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINyMMJ5n2kCcCuGNSUpRO7qGUegBqAmZqxTqx8PlCoMQ
+secondkey-release namespaces="secondkey-release" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNeG3uK66e/E0vVZwO1B24+vQquT20zu6lGN3wkg2tNcAAuZCVSRQLHMxiXKHxxzYsfKXT06qMqhpRirqinYcTs=

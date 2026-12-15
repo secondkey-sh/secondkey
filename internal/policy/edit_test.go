@@ -704,3 +704,32 @@ func TestMovingAServerRefusesWhatWouldLeaveAKeyEmptyOrTakeItTwice(t *testing.T) 
 		}
 	}
 }
+
+// A policy gains a second agent when another Mac asks through this broker. A key added after
+// that must say whose it is: the commands and the app name this Mac's agent.
+func TestWithSeveralAgentsAKeyGoesToTheOneNamedAndToNoneUnnamed(t *testing.T) {
+	two := editBase + "\n[[agent]]\nname   = \"laptop\"\npubkey = \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK4eJLH2SHVNqgHB91IoiLIvo+iViDjCQOoCS/JKxNdr test\"\n"
+	k := NewKey{Name: "work", Servers: []NewServer{{Name: "ibvm"}}, Users: []string{"root"}}
+	path := writePolicy(t, two)
+	if err := AddKey(path, k); err == nil || !strings.Contains(err.Error(), "more than one agent") {
+		t.Fatalf("a key for no agent, with two in the policy: %v", err)
+	}
+	if read(t, path) != two {
+		t.Fatal("the file changed although the edit was refused")
+	}
+	k.Agent = "laptop"
+	if err := AddKey(path, k); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Key("work"); got == nil || got.Agent != "laptop" {
+		t.Fatalf("the key is not the named agent's: %+v", got)
+	}
+	k = NewKey{Name: "other", Agent: "nobody", Servers: []NewServer{{Name: "ibvm"}}, Users: []string{"root"}}
+	if err := AddKey(path, k); err == nil {
+		t.Fatal("a key for an agent the policy does not have was accepted")
+	}
+}

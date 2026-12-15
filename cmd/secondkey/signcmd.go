@@ -187,7 +187,7 @@ func signAdd(f *client.Front, name, namespace string) error {
 			return err
 		}
 		fmt.Printf("Key %s, to sign files as %s, unlocked for at most %s at a time.\n\n", name, namespace, shortDuration(signMaxTTL))
-		if err := importPolicy(path); err != nil {
+		if err := importPolicy(f, path); err != nil {
 			return err
 		}
 	}

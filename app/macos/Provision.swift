@@ -199,6 +199,13 @@ extension Store {
     // value has passed its own check before this, so none holds a quote or a backslash; the
     // character check and the quoting here are a second guard, not the first.
     @discardableResult
+    // A key added to the policy is for this Mac's agent. A policy with one agent needs no
+    // name; one with several refuses a key that names none.
+    func forThisAgent(_ args: [String]) -> [String] {
+        guard let a = agentName, Check.name(a) else { return args }
+        return args + ["--agent", a]
+    }
+
     func runAsAdmin(_ args: [String], prompt: String, program: String = Program.installed) throws -> String {
         try asRoot(program, Program.adminScript(args, prompt: prompt, program: program))
     }

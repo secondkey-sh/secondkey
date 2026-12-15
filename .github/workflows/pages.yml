@@ -49,9 +49,9 @@ jobs:
           PY
           if grep -q '@SIGNERS@' _site/install.sh; then echo "install.sh did not get the key" >&2; exit 1; fi
           sh -n _site/install.sh
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

@@ -495,6 +495,20 @@ func rootTests() async {
         expectContains(c.script, "with prompt \"SecondKey wants to add a key that signs files as notes to its policy, called notes-key.\" with administrator privileges")
     }
 
+    await Tests.run("a key added where the policy has several agents is named for this Mac's agent, and a bad agent name is left out") {
+        for (agentName, want) in [("mac", "'--sign' 'notes' '--agent' 'mac' 2>&1"), ("ma;c", "'--sign' 'notes' 2>&1")] {
+            let agent = try FakeAgent(["status": ["keys": [agentKey("prod")]], "info": ["agent": agentName]])
+            defer { agent.stop() }
+            let s = store(agent)
+            await s.refresh()
+            for _ in 0..<50 where s.agentName == nil { try await Task.sleep(for: .milliseconds(20)) }
+            let calls = recording(s)
+            try s.addSignToPolicy(name: "notes-key", namespace: "notes")
+            expectContains(calls().first?.script, want)
+            expectEqual(s.forThisAgent(["admin", "key", "import", "/p/plan.json"]).count, agentName == "mac" ? 6 : 4)
+        }
+    }
+
     await Tests.run("a cancelled administrator dialog changes nothing and says nothing") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }

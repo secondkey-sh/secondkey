@@ -244,7 +244,7 @@ func awsAdd(f *client.Front, name, region, role string) error {
 			return err
 		}
 		fmt.Printf("Key %s, for AWS account %s, unlocked for at most 1 hour at a time.\n\n", name, account)
-		if err := importPolicy(path); err != nil {
+		if err := importPolicy(f, path); err != nil {
 			return err
 		}
 	}

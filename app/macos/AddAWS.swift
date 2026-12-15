@@ -294,7 +294,7 @@ struct AddAWSSheet: View {
                 try enc.encode(plan).write(to: URL(fileURLWithPath: s.planPath), options: .atomic)
                 if key == nil {
                     // Into the policy, as an administrator: the one step that changes what can be asked for.
-                    try store.runAsAdmin(["admin", "key", "import", s.planPath],
+                    try store.runAsAdmin(store.forThisAgent(["admin", "key", "import", s.planPath]),
                                          prompt: "SecondKey wants to add a key for AWS account \(c.account) to its policy, called \(s.name).")
                     await store.refresh()
                 }

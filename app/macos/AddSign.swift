@@ -41,7 +41,7 @@ extension Store {
     func addSignToPolicy(name: String, namespace: String) throws {
         guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
         guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not something a key can sign as.") }
-        try runAsAdmin(["admin", "key", "add", name, "--sign", namespace],
+        try runAsAdmin(forThisAgent(["admin", "key", "add", name, "--sign", namespace]),
                        prompt: "SecondKey wants to add a key that signs files as \(namespace) to its policy, called \(name).")
     }
 

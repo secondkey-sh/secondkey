@@ -9,9 +9,10 @@ import SwiftUI
 // each of these; a new view added below belongs in this list too.
 let probePaneNames = [
     "menu", "keys", "servers", "git", "map", "passkeys", "agent", "settings", "settings:offered", "settings:approver",
-    "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers",
-    "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws",
+    "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign",
+    "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add",
+    "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups",
     "backup", "backup:start", "backup:found", "backup:several",
     "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
     "server", "server:web-1", "servers:search",
@@ -46,6 +47,14 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         var picked: TouchIDPrompt?
         if name == "touchid:shorter" { picked = prompt; picked?.duration = "30m0s" }
         await draw(AnyView(TouchIDPromptView(prompt: prompt, picked: picked).environmentObject(store)), nil, wait)
+    } else if name == "touchid:sign" {
+        // The window for a key that signs files: what it may sign as, and that nobody sees which files.
+        let prompt = TouchIDPrompt(
+            id: "0123456789b0", key: "release", for: "secondkey (process 5120) in Terminal",
+            program: "secondkey", reason: "sign SecondKey-0.10.0.pkg, SHA256SUMS, from the SecondKey app", duration: "5m0s",
+            servers: ["sign-secondkey-release"], users: "sign",
+            intent: "", nonce: Data(), blob: Data(), times: nil)
+        await draw(AnyView(TouchIDPromptView(prompt: prompt).environmentObject(store)), nil, wait)
     } else if ["touchid:many", "touchid:all", "touchid:aws"].contains(name) {
         // touchid:many, a request for forty named servers; touchid:all, for all of a key's;
         // touchid:aws, for an AWS account.
@@ -106,6 +115,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
                             by: "Touch ID on air", byHere: true, programs: ["T3 Code"]),
                 AgentMacKey(name: "prod-fleet", servers: fleet, users: ["root"], ready: true, online: true),
                 AgentMacKey(name: "gitlab", servers: ["git.example.com"], users: ["git"], ready: false, online: true),
+                AgentMacKey(name: "release", servers: ["sign-secondkey-release"], users: ["sign"], ready: true, online: true),
                 AgentMacKey(name: "netbird-with-a-rather-long-name", servers: ["nb-1", "nb-2"], users: ["root", "ubuntu"], ready: true, online: true,
                             unlocked: true, left: 5400, by: "ivan", limited: ["nb-1"], programs: ["Terminal", "Claude Code"]),
             ], display: name == "mac:wait" ? nil : "Studio Mac"),
@@ -219,9 +229,20 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
         store.outputs[k.name] = nil
     } else if name.hasPrefix("mac:add") {
-        // The sheet that adds a key on another Mac over ssh: mac:add (AWS), mac:add:servers.
+        // The sheet that adds a key on another Mac over ssh: mac:add (AWS), mac:add:servers,
+        // mac:add:sign (a key that signs files, with its name and what it signs as).
         let mac = AgentMac(name: "mini", site: "https://mac-mini.example.ts.net:9443", agent: "air", allowed: true, reached: true)
-        await draw(AnyView(AddElsewhereSheet(mac: mac, kind: name == "mac:add:servers" ? .servers : .aws)), CGSize(width: 520, height: 390), wait)
+        let kind: AddElsewhere = name == "mac:add:servers" ? .servers : name == "mac:add:sign" ? .sign : .aws
+        await draw(AnyView(AddElsewhereSheet(mac: mac, kind: kind)), CGSize(width: 520, height: kind == .sign ? 500 : 390), wait)
+    } else if name == "add:sign" {
+        // The sheet for a key that signs files.
+        await draw(AnyView(AddSignSheet().environmentObject(store)), CGSize(width: 640, height: 500), wait)
+    } else if name == "add:sign:confirm" || name == "add:sign:done" {
+        // After the key is made: the phone confirms it, then the line for those who check.
+        let st = AddSignState()
+        (st.name, st.namespace) = ("release", "secondkey-release")
+        st.phase = name == "add:sign:done" ? .done : .confirm
+        await draw(AnyView(AddSignSheet(state: st).environmentObject(store)), CGSize(width: 640, height: 500), wait)
     } else if name == "add:aws" || name == "add:aws:key" {
         // The sheet for an AWS account; add:aws:key, to replace the access key of aws-prod.
         store.addAWSKey = name == "add:aws:key" ? "aws-prod" : nil
@@ -260,7 +281,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:result add:many passkey:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done mac:add:sign add:result add:many passkey:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

@@ -38,6 +38,8 @@ Git hosts: a key whose user is git (scopes shows it) is for GitHub, GitLab or an
 
 AWS: a key whose user is aws (scopes shows it) is for an AWS account, not for servers. Unlock it with request_access, then run the aws command with --profile set to the key's name; ssh_run is not for it. The credentials aws gets end with the unlock. If you run aws without unlocking first, it asks the human by itself and waits up to two minutes, with no reason of yours shown. It covers everything the access key may do in that account, so say in the reason what you will do there.
 
+Signing files: a key whose user is sign (scopes shows it, with hosts named sign-NAMESPACE) logs in nowhere: it signs files, as ssh-keygen -Y sign does. Unlock it with request_access, then run: secondkey sign file KEY FILE... which writes FILE.sig beside each file; ssh_run is not for it. While it is unlocked you could sign any file as that namespace, and a signature cannot be taken back: sign only the files you named in the reason, and call give_back_access as soon as they are signed.
+
 A denied request is an answer, not an error to retry: tell the user and stop.`
 
 // server has two ways to the broker. c is this account's own enrolment, used for certificates;
@@ -264,6 +266,15 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, rep.ID)
 		}
 	}
+	for _, k := range s.keys() {
+		if ns := k.Signs(); k.Grant == rep.ID && ns != nil {
+			if len(k.Only) > 0 {
+				ns = wire.SignNamespaces(k.Only)
+			}
+			return text("Granted (%s): key %q is unlocked for the next %s, to sign files as %s.\nSign with: secondkey sign file %s FILE... It writes FILE.sig beside each file, in ssh-keygen's format. Sign only what you said you would.\nCall give_back_access with id %q as soon as the files are signed; that locks the key again.",
+				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, strings.Join(ns, ", "), k.Name, rep.ID)
+		}
+	}
 	if git {
 		return text("Granted (%s): key %q is unlocked for the next %s, for git on: %s.%s\nUse git as usual (git push, git pull, git fetch) with ssh remotes such as git@%s:OWNER/REPO.git. If git does not use the key, run it with GIT_SSH_COMMAND='ssh -F %s'.\nCall give_back_access with id %q when the work is finished; that locks the key again.",
 			rep.ID, key, time.Duration(rep.Left)*time.Second, hosts, only, strings.SplitN(hosts, ", ", 2)[0], filepath.Join(s.f.Home, "ssh_config"), rep.ID)
@@ -417,6 +428,9 @@ func (s *server) keyFor(host, grant string) *client.AgentKey {
 func keyRun(k *client.AgentKey, in runIn, sshConfig string) (args []string, l *client.Local, refusal string) {
 	if k.Cloud != nil {
 		return nil, nil, fmt.Sprintf("%s is an AWS account, not a server: nothing runs there over ssh. Unlock key %q with request_access and use the aws command with --profile %s.", in.Host, k.Name, k.Name)
+	}
+	if k.Signs() != nil {
+		return nil, nil, fmt.Sprintf("%s is what key %q signs files as, not a server: nothing runs there over ssh. Unlock the key with request_access and run: secondkey sign file %s FILE", in.Host, k.Name, k.Name)
 	}
 	if !k.Unlocked {
 		return nil, nil, fmt.Sprintf("Key %q, which reaches %s, is locked. Call request_access with key=%q first.", k.Name, in.Host, k.Name)

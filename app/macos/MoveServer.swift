@@ -19,7 +19,7 @@ enum MoveServer {
     // the approval pages is taken out there. A key's only server goes only to a key that
     // exists, and the old key is then deleted: a new key for it alone is what Rotate gives.
     static func offered(_ key: AgentKey, _ server: String, keys: [AgentKey]) -> Bool {
-        guard !key.isGit && !key.isCloud && key.byLabel != true && key.added?.contains(server) != true,
+        guard !key.isGit && !key.noServers && key.byLabel != true && key.added?.contains(server) != true,
               key.hostNames.contains(server) else { return false }
         return !alone(key) || !targets(keys, from: key, server: server).isEmpty
     }
@@ -30,7 +30,7 @@ enum MoveServer {
     // The keys that may take the server: for servers, named in the policy, without it.
     static func targets(_ keys: [AgentKey], from key: AgentKey, server: String) -> [String] {
         keys.filter { k in
-            k.name != key.name && !k.isGit && !k.isCloud && k.byLabel != true && k.status != "mismatch"
+            k.name != key.name && !k.isGit && !k.noServers && k.byLabel != true && k.status != "mismatch"
                 && !(k.hosts ?? []).contains { $0.name == server }
         }.map(\.name)
     }

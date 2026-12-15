@@ -246,6 +246,28 @@ marked only by what an approval already signs: the one user `aws`, and servers n
 - **E-C7.** The pages, the app and the docs must say that handed-out credentials can be copied
   and that a copy outlasts a lock.
 
+### 5.8 A key that signs files
+
+A key may sign files instead of logging in to servers. Such a key is marked only by what an
+approval already signs: the one user `sign`, and servers named `sign-<namespace>`.
+
+- **E-S1.** Under an unlock of such a key the local agent must sign only what OpenSSH has a
+  key sign for a file (the `SSHSIG` form), and only for a namespace the approval's signed text
+  names. It must sign no SSH login.
+- **E-S2.** Under an unlock for servers or for a cloud account the local agent must sign no
+  file.
+- **E-S3.** The key must not be offered to `ssh`, written into `ssh_config`, installed or
+  checked on a server.
+- **E-S4.** Only the programs that may use the unlocked key, by the process tree, may have a
+  file signed.
+- **E-S5.** Each signature must be reported to the broker for the audit log, with the
+  namespace.
+- **E-S6.** What is written must be a signature `ssh-keygen -Y verify` accepts, so that
+  checking needs no SecondKey.
+- **E-S7.** The pages, the app, the command and the docs must say that an unlock is for a time
+  and not for a file, that the approver is not shown the files, that a signature cannot be
+  taken back, and that the key cannot be backed up.
+
 ## 6. Threat model: what changes
 
 | Scenario | Outcome with enclave keys |

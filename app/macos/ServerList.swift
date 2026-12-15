@@ -84,6 +84,8 @@ struct KeyRow: View {
         } else if key.isPending {
             Button { Task { await store.lock(key: key.name) } } label: { Text("Withdraw").frame(maxWidth: .infinity) }
                 .disabled(store.busy.contains(key.name))
+        } else if key.status == "ready" && key.isSign {
+            SignFilesButton(key: key, fill: true)
         } else if key.status == "ready" {
             ConnectButton(key: key, fill: true)
         }
@@ -104,6 +106,7 @@ struct KeyRow: View {
 
     private var serversText: String {
         if key.isCloud { return key.cloudWords }
+        if key.isSign { return "Signs files" }
         let names = key.hostNames
         if names.count <= 2 { return names.joined(separator: ", ") }
         return "\(names[0]), \(names[1]) and \(names.count - 2) more"
@@ -111,6 +114,7 @@ struct KeyRow: View {
 
     private var usersText: String {
         if key.isCloud { return key.cloud?.isStored == true ? "for the aws command" : "no access key stored yet" }
+        if key.isSign { return "as " + key.signNamespaces.joined(separator: ", ") }
         if key.usersDiffer { return "each as its own user" }
         let u = key.users ?? []
         return u.isEmpty ? "" : "as " + u.joined(separator: ", ")
@@ -322,16 +326,17 @@ struct ServersPane: View {
         }
     }
 
-    // Git hosts are on the Git page: nobody logs in to them.
+    // Git hosts are on the Git page: nobody logs in to them. What a key signs files as is no
+    // server at all, and is on that key's page.
     private var servers: [ServerRecord] {
-        let git = Set(store.gitKeys.map(\.name))
-        return s.servers.filter { srv in srv.keys.isEmpty || !srv.keys.allSatisfy(git.contains) }
+        let none = Set(store.keys.filter { $0.isGit || $0.isSign }.map(\.name))
+        return s.servers.filter { srv in srv.keys.isEmpty || !srv.keys.allSatisfy(none.contains) }
     }
 
     // With an older secondkey: the servers from the keys, without where they are written.
     private var fallback: some View {
         RowList {
-            ForEach(store.serverKeys) { k in
+            ForEach(store.serverKeys.filter { !$0.isSign }) { k in
                 ForEach(k.hosts ?? [], id: \.self) { h in
                     ServerLine(name: h.name, address: serverAddress(h.address, h.port)) {
                         Text("key \(k.name)").font(.caption).foregroundStyle(.secondary)
@@ -404,7 +409,7 @@ struct ServerPane: View {
 
     // Git hosts have no page: nobody logs in to them.
     private var keys: [AgentKey] {
-        store.keys.filter { k in !k.isGit && k.hostNames.contains(server) }
+        store.keys.filter { k in !k.isGit && !k.isSign && k.hostNames.contains(server) }
     }
     private var record: ServerRecord? { s.servers.first { $0.name == server } }
     private var address: String {
@@ -520,7 +525,7 @@ struct RotateKeyButton: View {
     @StateObject private var ask = Shown()
 
     static func offered(_ key: AgentKey) -> Bool {
-        !key.isGit && !key.isCloud && key.status != "missing" && key.status != "unconfirmed"
+        !key.isGit && !key.noServers && key.status != "missing" && key.status != "unconfirmed"
     }
 
     var body: some View {

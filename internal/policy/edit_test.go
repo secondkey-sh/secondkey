@@ -538,10 +538,13 @@ func TestAKeysUsersChangeAndAServerWithItsOwnUserKeepsIt(t *testing.T) {
 func TestAKeysUsersRefuseWhatWouldBeWrong(t *testing.T) {
 	git := editBase + "\n[[host]]\nname = \"github\"\naddress = \"github.com\"\n\n[[key]]\nname = \"gh\"\nagent = \"mac\"\nhosts = \"github\"\nusers = [\"git\"]\nmax_ttl = \"1h\"\n"
 	aws := editBase + "\n[[host]]\nname = \"aws-123456789012\"\naddress = \"sts.amazonaws.com\"\nport = 443\n\n[[key]]\nname = \"prod\"\nagent = \"mac\"\nhosts = \"aws-123456789012\"\nusers = [\"aws\"]\nmax_ttl = \"1h\"\n"
+	signs := editBase + "\n[[host]]\nname = \"sign-secondkey-release\"\naddress = \"ssh-keygen\"\n\n[[key]]\nname = \"release\"\nagent = \"mac\"\nhosts = \"sign-secondkey-release\"\nusers = [\"sign\"]\nmax_ttl = \"1h\"\n"
 	cases := map[string]struct {
 		base, key string
 		users     []string
 	}{
+		"a key that signs files":          {signs, "release", []string{"root"}},
+		"a server key given sign alone":   {fleetBase, "fleet", []string{"sign"}},
 		"an unknown key":                  {fleetBase, "web", []string{"root"}},
 		"no users":                        {fleetBase, "fleet", nil},
 		"a user with a space":             {fleetBase, "fleet", []string{"ro ot"}},

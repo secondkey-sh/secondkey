@@ -5,7 +5,8 @@ description: Take a finished SecondKey change to the installed Mac. Works out th
 
 # Release
 
-The owner runs the release: the release key's passphrase is theirs. Never run
+The owner runs the release: the release key is theirs to unlock (an approval with Touch ID or
+a passkey for the key in the chip, a passphrase for the key in a file). Never run
 `packaging/macos/release.sh` yourself, and never ask for the passphrase or the `sudo`
 password. Your part is everything before and after.
 
@@ -48,7 +49,10 @@ packaging/macos/release.sh X.Y.Z 2>&1 | tee ~/secondkey-release.log
 curl -fsSL https://secondkey.secondstack.ai/install.sh | sh
 ```
 
-Tell them what to expect: the passphrase is asked twice (the package, then the manifest), the
+Tell them what to expect: with the release key in the chip (`secondkey sign signers release`
+prints a line that is in `packaging/macos/release-signers`), one request to unlock key
+`release`, approved with Touch ID or on the phone, covers the package and the manifest; with
+the key in a file, the passphrase is asked twice. The
 last line installs and asks for their Mac password, and the upgrade restarts the services,
 which locks every unlocked key. A second Mac upgrades with the last line alone.
 
@@ -83,7 +87,8 @@ git push origin main          # publishes the pages
 
 - **`release.sh` says the commit is not on GitHub, or there are uncommitted changes.** Commit
   and `git push`, then run it again.
-- **Stuck at a prompt.** It is waiting for the passphrase, twice. Nothing is wrong.
+- **Stuck at a prompt.** It is waiting for the approval of key `release`, or for the
+  passphrase, twice. Nothing is wrong.
 - **Built, but the push failed** (network, the unlock denied). `release.sh X.Y.Z
   --deploy-only` pushes what `dist/release` holds, if you are still on the commit it was built
   from.

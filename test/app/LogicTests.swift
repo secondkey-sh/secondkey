@@ -281,4 +281,109 @@ func logicTests() async {
         expect(!MoveServer.offered(keys[3], "github", keys: keys), "a git host")
         expect(!MoveServer.offered(keys[0], "nosuch", keys: keys), "a server the key lacks")
     }
+
+    await Tests.run("only a key whose one user is sign and whose servers are all sign- and a namespace signs files") {
+        func keys(_ list: [[String: Any]]) throws -> [AgentKey] {
+            try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": list])).keys, "keys")
+        }
+        let k = try keys([
+            agentKey("release", hosts: ["sign-secondkey-release"], users: ["sign"]),
+            agentKey("two", hosts: ["sign-backups", "sign-notes"], users: ["sign"]),
+            agentKey("mixed", hosts: ["sign-notes", "web1"], users: ["sign"]),
+            agentKey("root", hosts: ["sign-in"], users: ["root"]),
+            agentKey("both", hosts: ["sign-notes"], users: ["sign", "root"]),
+            agentKey("none", hosts: [], users: ["sign"]),
+            agentKey("odd", hosts: ["sign-", "sign-a b"], users: ["sign"]),
+            ["name": "own", "users": ["sign"], "hosts": [["name": "sign-notes", "address": "ssh-keygen", "port": 22, "users": ["root"]]]],
+        ])
+        expect(k[0].isSign && k[0].noServers && !k[0].isGit && !k[0].isCloud, "one namespace")
+        expectEqual(k[0].signNamespaces, ["secondkey-release"])
+        expectEqual(k[0].signWords, "signs files as secondkey-release")
+        expectEqual(k[1].signNamespaces, ["backups", "notes"])
+        expectEqual(k[1].signWords(["sign-notes"]), "signs files as notes", "an unlock for one of them")
+        expectEqual(k[1].signWords(nil), "signs files as backups, notes")
+        expect(!k[2].isSign, "a key with the user sign and a real server is a key for servers")
+        expect(!k[3].isSign, "a server called sign-in under root is a server")
+        expect(!k[4].isSign, "a second user makes it a key for servers")
+        expect(!k[5].isSign, "no namespace, nothing to sign as")
+        expect(!k[6].isSign, "sign- and nothing, or a space, is no namespace")
+        expect(!k[7].isSign, "a server with users of its own is one to log in to")
+        for k in k.dropFirst(2) { expectEqual(k.signNamespaces, [], k.name) }
+        expectEqual(Sign.namespace("sign-in"), "in", "a name alone decides nothing: the key is asked")
+        for ok in ["file", "git", "secondkey-release", "a.b_c-1", String(repeating: "a", count: 59)] { expect(Sign.validNamespace(ok), ok) }
+        for bad in ["", "-x", ".x", "a b", "a/b", "a,b", "a\"b", "ключ", String(repeating: "a", count: 60), "a\n"] {
+            expect(!Sign.validNamespace(bad), String(reflecting: bad))
+        }
+        // Another Mac's key, as its broker says.
+        expect(AgentMacKey(name: "r", servers: ["sign-notes"], users: ["sign"]).isSign, "another Mac's key that signs")
+        expect(!AgentMacKey(name: "r", servers: ["sign-in"], users: ["root"]).isSign, "another Mac's server called sign-in")
+        expect(!AgentMacKey(name: "r", servers: [], users: ["sign"]).isSign, "another Mac's key with no namespace")
+    }
+
+    await Tests.run("the line for a signers file is the first namespace, all of them, and the key without its comment") {
+        let k = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [
+            agentKey("two", hosts: ["sign-backups", "sign-notes"], users: ["sign"], ["public_key": "ecdsa-sha2-nistp256 AAAAkey made on this Mac\n"]),
+            agentKey("prod"),
+            agentKey("unmade", hosts: ["sign-notes"], users: ["sign"], ["public_key": ""]),
+        ]])).keys, "keys")
+        expectEqual(k[0].signersLine, "backups namespaces=\"backups,notes\" ecdsa-sha2-nistp256 AAAAkey")
+        expectEqual(k[1].signersLine, nil, "a key for servers has none")
+        expectEqual(k[2].signersLine, nil, "a key not made yet has none")
+        expectEqual(Sign.verifyCommand("backups"), "ssh-keygen -Y verify -f SIGNERS -I backups -n backups -s FILE.sig < FILE")
+    }
+
+    await Tests.run("Sign files runs secondkey sign file for that one command, with each path one word whatever is in it") {
+        let files = ["/Users/me/My Releases/SecondKey 0.10.pkg", "/tmp/it's here/$(id) `id`;x"]
+        let s = try Program.signFilesScript(key: "release", namespace: "secondkey-release", files: files)
+        expectEqual(s, "#!/bin/sh\nrm -f \"$0\"\n'\(Program.installed)' 'sign' 'file' 'release' '--as' 'secondkey-release' '--scope' 'process' "
+            + "'--reason' 'sign 2 files, from the SecondKey app' '--' "
+            + "'/Users/me/My Releases/SecondKey 0.10.pkg' '/tmp/it'\\''s here/$(id) `id`;x'"
+            + " || { s=$?; echo; echo \"It ended with status $s. Press Return to close this window.\"; read _; exit $s; }"
+            + "\necho\necho 'Done. You can close this window.'\n")
+        // The shell reads them back as the two paths: checked with sh itself, which runs nothing here.
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "printf '%s\\n' " + files.map(Program.shellQuote).joined(separator: " ")]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        expectEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), files.joined(separator: "\n") + "\n")
+        // Plain names are the reason the approver reads.
+        expectContains(try Program.signFilesScript(key: "release", namespace: "notes", files: ["/a/SecondKey-0.10.0.pkg", "/a/SHA256SUMS"]),
+                       "'--reason' 'sign SecondKey-0.10.0.pkg, SHA256SUMS, from the SecondKey app' '--' '/a/SecondKey-0.10.0.pkg' '/a/SHA256SUMS'")
+        for bad in [["relative.txt"], ["/a/b\nc"], ["/a/\u{7f}"], [String]()] {
+            expect((try? Program.signFilesScript(key: "release", namespace: "notes", files: bad)) == nil, "takes \(String(reflecting: bad))")
+        }
+        expect((try? Program.signFilesScript(key: "re lease", namespace: "notes", files: ["/a"])) == nil, "takes a key name with a space")
+        for bad in ["", "a b", "$(id)", "a'b", "-x"] {
+            expect((try? Program.signFilesScript(key: "release", namespace: bad, files: ["/a"])) == nil, "takes the namespace \(String(reflecting: bad))")
+        }
+        try Program.signFiles(key: "release", namespace: "notes", files: ["/a/b.txt"])
+        expectContains(TestRecord.terminalScripts.last, "'sign' 'file' 'release' '--as' 'notes'")
+        expectEqual(TestRecord.terminalScripts.count, 1, "one window, and the refused ones opened none")
+    }
+
+    await Tests.run("a key that signs files on another Mac is added there with sign add, its name and namespace checked") {
+        expectEqual(AddElsewhere.signArgs(name: "release", namespace: "secondkey-release"), ["sign", "add", "release", "--as", "secondkey-release"])
+        expectEqual(AddElsewhere.signArgs(name: "re;lease", namespace: "x"), nil)
+        expectEqual(AddElsewhere.signArgs(name: "release", namespace: "$(id)"), nil)
+        expectEqual(AddElsewhere.signArgs(name: "", namespace: ""), nil)
+        try Program.openOnOtherMac("mini", try require(AddElsewhere.signArgs(name: "release", namespace: "notes"), "args"))
+        expectContains(TestRecord.terminalScripts.last, "'/usr/bin/ssh' '-t' '--' 'mini' '\(Program.installed)' 'sign' 'add' 'release' '--as' 'notes'")
+    }
+
+    await Tests.run("a key that signs files takes no servers, gives none away, and keeps its one user") {
+        let keys = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [
+            agentKey("fleet", hosts: ["voffice", "web1"]),
+            agentKey("two", hosts: ["sign-backups", "sign-notes"], users: ["sign"]),
+        ]])).keys, "keys")
+        expectEqual(MoveServer.targets(keys, from: keys[0], server: "voffice"), [], "it is no key to move a server to")
+        expect(!MoveServer.offered(keys[1], "sign-notes", keys: keys), "what it signs as does not move")
+        expect(!RemoveServerButton.offered(keys[1]), "nor is it taken out as a server is")
+        expect(!RotateKeyButton.offered(keys[1]), "and it has no server's page to rotate from")
+        expectEqual(stateWords(try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [
+            agentKey("two", hosts: ["sign-backups", "sign-notes"], users: ["sign"], ["unlocked": true, "grant": "g", "left": 90, "only": ["sign-notes"], "for": "Terminal"]),
+        ]])).keys?.first, "a key"), left: 90), "Unlocked · 1:30 left · signs files as notes · Terminal")
+    }
 }

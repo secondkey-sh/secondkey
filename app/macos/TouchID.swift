@@ -207,6 +207,20 @@ struct TouchIDPromptView: View {
         return servers.map { String($0.dropFirst(4)) }
     }
 
+    // What a key that signs files is asked to sign as: from the signed users and servers, as
+    // the approval pages read them. A request that names no servers is for all of the key's:
+    // this Mac knows them for its own keys, and for another Mac's it says "all" and no more.
+    private var signNamespaces: [String]? {
+        guard prompt.users == Sign.user else { return nil }
+        if !servers.isEmpty { return Sign.places(servers) ? servers.map(Sign.namespace) : nil }
+        if other {
+            let theirs = store.macs.first { $0.name == prompt.mac || $0.shown == prompt.mac }?.keys?.first { $0.name == prompt.key }
+            return theirs?.isSign == true ? ["everything the key signs as"] : nil
+        }
+        guard let k = store.keys.first(where: { $0.name == prompt.key }), k.isSign else { return nil }
+        return k.signNamespaces
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             hero
@@ -321,6 +335,16 @@ struct TouchIDPromptView: View {
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Label("A program can keep a copy of the credentials. The copy works until the time is up, and at least 15 minutes, even if you lock sooner.",
                   systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
+        } else if let namespaces = signNamespaces {
+            // A key that signs files: what the signed users and servers mean, in words.
+            Flow {
+                time
+                ForEach(namespaces, id: \.self) { Chip(icon: "signature", text: "sign files as \($0)", bold: true) }
+            }
+            Label(Sign.allows(namespaces), systemImage: "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.orange)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))

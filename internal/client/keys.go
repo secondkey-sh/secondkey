@@ -63,6 +63,23 @@ func (m *KeyMeta) UsersOnName(server string) []string {
 // to servers (see wire/cloud.go).
 func (m *KeyMeta) Cloud() string { return wire.CloudOfKey(m.Users, m.Hosts) }
 
+// Signs is the namespaces the key signs files for, as the broker describes it; nil for a key
+// that does anything else (see wire/signing.go).
+func (m *KeyMeta) Signs() []string {
+	if !wire.SignOfKey(m.Users, m.Hosts) {
+		return nil
+	}
+	names := make([]string, len(m.Hosts))
+	for i, h := range m.Hosts {
+		names[i] = h.Name
+	}
+	return wire.SignNamespaces(names)
+}
+
+// NoServers says the key logs in nowhere: it is for a cloud account, or it signs files. Such a
+// key has no place in ssh's files, and its "servers" are not asked or learned as servers are.
+func (m *KeyMeta) NoServers() bool { return m.Cloud() != "" || m.Signs() != nil }
+
 // keyPath is one of a key's files. A name that is not a key name gets a path in a folder that
 // is never made, so nothing can be read, written or removed through it: the files of a key are
 // always directly inside keys/, whoever names the key.

@@ -109,6 +109,20 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     // A key for git hosts (GitHub, GitLab): its one user is git. ssh there is for git, not a
     // login, so there is nothing to connect to.
     var isGit: Bool { users == ["git"] && !usersDiffer }
+    // A key that signs files and logs in nowhere: its one user is sign, and each of its servers
+    // is named sign- and what it signs as (internal/wire/signing.go). Read from what the broker
+    // says of the key, as isGit is; nothing else marks it.
+    var isSign: Bool { users == ["sign"] && !usersDiffer && Sign.places(hostNames) }
+    // What it signs as: OpenSSH's namespaces, as in ssh-keygen -Y sign -n.
+    var signNamespaces: [String] { isSign ? hostNames.map(Sign.namespace) : [] }
+    var signWords: String { "signs files as " + signNamespaces.joined(separator: ", ") }
+    // The line for an allowed-signers file, as `secondkey sign signers NAME` prints it.
+    var signersLine: String? {
+        guard isSign, let p = publicKey?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty else { return nil }
+        return Sign.signersLine(namespaces: signNamespaces, publicKey: p)
+    }
+    // A key that is on no server: for a cloud account, or one that signs files.
+    var noServers: Bool { isCloud || isSign }
     var isUnlocked: Bool { unlocked ?? false }
     var isPending: Bool { !(pending ?? "").isEmpty }
     var allUnlocks: [AgentUnlock] {
@@ -281,6 +295,10 @@ struct AgentMacKey: Decodable, Hashable, Identifiable {
     var id: String { name }
     var isUnlocked: Bool { unlocked == true }
     var isGit: Bool { users == ["git"] }
+    // As AgentKey.isSign, from what that Mac's broker says.
+    var isSign: Bool { users == ["sign"] && Sign.places(servers) }
+    var signNamespaces: [String] { isSign ? servers.map(Sign.namespace) : [] }
+    var signWords: String { "signs files as " + signNamespaces.joined(separator: ", ") }
 }
 
 // An approval this Mac's Touch ID gave another Mac since its agent started. Mirrors
@@ -565,3 +583,38 @@ func isAWSAccount(_ server: String) -> Bool {
     server.hasPrefix("aws-") && server.count == 16 && server.dropFirst(4).allSatisfy(\.isNumber)
 }
 func placeIcon(_ server: String) -> String { isAWSAccount(server) ? "cloud" : "server.rack" }
+
+// What a key that signs files signs as, among a key's servers: sign- and an ssh-keygen
+// namespace. The rules of internal/wire/signing.go. A name alone decides nothing: a server
+// called sign-in under the user root is a server, so ask the key (isSign) where there is one.
+enum Sign {
+    static let user = "sign"
+    static func validNamespace(_ s: String) -> Bool {
+        s.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,58}$", options: .regularExpression) != nil
+    }
+    static func server(_ namespace: String) -> String { "sign-" + namespace }
+    // The namespace a server's name stands for; "" for any other name.
+    static func namespace(_ server: String) -> String {
+        guard server.hasPrefix("sign-") else { return "" }
+        let ns = String(server.dropFirst(5))
+        return validNamespace(ns) ? ns : ""
+    }
+    // Whether every name is a namespace's, and there is one.
+    static func places(_ servers: [String]) -> Bool {
+        !servers.isEmpty && servers.allSatisfy { !namespace($0).isEmpty }
+    }
+    // The first namespace is the name the signer has in the file (ssh-keygen's -I).
+    static func signersLine(namespaces: [String], publicKey: String) -> String {
+// The key's type and the key, without whatever follows them.
+        let key = publicKey.split(whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
+        return "\(namespaces.first ?? "") namespaces=\"\(namespaces.joined(separator: ","))\" \(key)"
+    }
+    static func verifyCommand(_ namespace: String) -> String {
+        "ssh-keygen -Y verify -f SIGNERS -I \(namespace) -n \(namespace) -s FILE.sig < FILE"
+    }
+    // What an unlock allows, in the words of the approval pages.
+    static func allows(_ namespaces: [String]) -> String {
+        "Sign files as \(namespaces.joined(separator: ", ")): any file, and as many as it likes, until the time is up. "
+            + "You are not shown the files. A signature cannot be taken back, also if you lock the key afterwards."
+    }
+}

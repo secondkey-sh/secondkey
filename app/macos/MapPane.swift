@@ -482,9 +482,9 @@ struct ServerNode: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: placeIcon(server.name)).foregroundStyle(open ? .orange : .secondary)
+            Image(systemName: signs ? "signature" : placeIcon(server.name)).foregroundStyle(open ? .orange : .secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(server.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(signs ? Sign.namespace(server.name) : server.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Text(address).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -492,14 +492,19 @@ struct ServerNode: View {
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(.background, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
-        .help("\(server.name) \(address), opened by " + keys.map(\.name).joined(separator: ", "))
+        .help(signs ? "Files are signed as \(Sign.namespace(server.name)) with " + keys.map(\.name).joined(separator: ", ")
+              : "\(server.name) \(address), opened by " + keys.map(\.name).joined(separator: ", "))
     }
+
+    // What a key signs files as, not a server: every key that has it is one that signs.
+    private var signs: Bool { !keys.isEmpty && keys.allSatisfy(\.isSign) }
 
     // Some key opens this server right now.
     private var open: Bool { keys.contains { Edge.State.of($0, server: server.name) == .open } }
 
     var address: String {
         if isAWSAccount(server.name) { return "AWS account" }
+        if signs { return "signs files" }
         guard let a = server.address, !a.isEmpty else { return "" }
         if let p = server.port, p != 0, p != 22 { return "\(a):\(p)" }
         return a
@@ -649,14 +654,14 @@ struct ServerPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: placeIcon(server.name)).font(.title3).foregroundStyle(.secondary)
+                Image(systemName: signs ? "signature" : placeIcon(server.name)).font(.title3).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(server.name).font(.headline)
-                    Text(serverAddress(server.address, server.port)).font(.system(.caption, design: .monospaced))
+                    Text(signs ? "Files signed as " + Sign.namespace(server.name) : server.name).font(.headline)
+                    Text(signs ? "not a server: nothing logs in" : serverAddress(server.address, server.port)).font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(keyNames.count == 1 ? "Opened by one key:" : "Opened by these keys:").font(.caption).foregroundStyle(.secondary)
+            Text(signs ? "Signed with:" : keyNames.count == 1 ? "Opened by one key:" : "Opened by these keys:").font(.caption).foregroundStyle(.secondary)
             ForEach(keyNames, id: \.self) { name in
                 if let k = store.keys.first(where: { $0.name == name }) {
                     HStack {
@@ -666,17 +671,25 @@ struct ServerPopover: View {
                             Text(stateText(k, store)).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         Spacer()
-                        if usable(k) { ConnectButton(key: k, servers: [server.name]) }
+                        if usable(k) && k.isSign { SignFilesButton(key: k) } else if usable(k) { ConnectButton(key: k, servers: [server.name]) }
                         Button { store.selection = k.name; close() } label: { Image(systemName: "chevron.right") }
                             .buttonStyle(.borderless).help("Open \(k.name)")
                     }
                 }
             }
-            Text("Connect opens \(TerminalApp.chosen.title). The window asks your phone for an unlock of this server that only it can use.")
+            Text(signs ? "Sign files opens \(TerminalApp.chosen.title). The window asks for an unlock only its command can use. "
+                 + "While a key is unlocked, the program it is unlocked for can sign any file as this, and a signature cannot be taken back."
+                 : "Connect opens \(TerminalApp.chosen.title). The window asks your phone for an unlock of this server that only it can use.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(width: 380)
+    }
+
+    // What a key signs files as: every key here is one that signs.
+    private var signs: Bool {
+        let keys = store.keys.filter { keyNames.contains($0.name) }
+        return !keys.isEmpty && keys.allSatisfy(\.isSign)
     }
 
     // Connect works for a confirmed key: the window asks for its own unlock.

@@ -33,7 +33,7 @@ struct KeySettingsLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !key.isCloud {
+            if !key.noServers {
                 HStack(spacing: 6) {
                     Label(usersText, systemImage: "person").help("Users it logs in as")
                     if canChangeUsers {
@@ -68,8 +68,8 @@ struct KeySettingsLines: View {
         key.usersDiffer ? "users differ by server" : (key.users ?? []).joined(separator: ", ")
     }
 
-    // A key for git hosts or AWS has the one user that says what it is for.
-    private var canChangeUsers: Bool { !key.isGit && !key.isCloud }
+    // A key for git hosts or AWS, or one that signs files, has the one user that says what it is for.
+    private var canChangeUsers: Bool { !key.isGit && !key.noServers }
 
     private func change(_ action: @escaping () -> Void) -> some View {
         Button("Change…", action: action)
@@ -89,7 +89,7 @@ struct RemoveServerButton: View {
 
     // A key keeps one server, and one whose servers are named by label is changed in the policy.
     static func offered(_ key: AgentKey) -> Bool {
-        (key.hosts ?? []).count > 1 && key.byLabel != true && !key.isCloud
+        (key.hosts ?? []).count > 1 && key.byLabel != true && !key.noServers
     }
 
     var body: some View {
@@ -204,7 +204,7 @@ struct RemoveServerSheet: View {
     let server: String
 
     private var onPages: Bool { key.added?.contains(server) == true }
-    private var onServer: Bool { key.status == "ready" && !key.isCloud }
+    private var onServer: Bool { key.status == "ready" && !key.noServers }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -295,7 +295,7 @@ extension Store {
             note(name, "\(server) is not a server name.", .problem)
             return
         }
-        if key.status == "ready" && !key.isCloud && !force {
+        if key.status == "ready" && !key.noServers && !force {
             var args = ["key", "uninstall", name, server]
             if let h = key.hosts?.first(where: { $0.name == server }), let a = h.address,
                let via = SSHConfig.alias(address: a, port: h.port ?? 22, not: server) {

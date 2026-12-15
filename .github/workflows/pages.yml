@@ -35,9 +35,18 @@ jobs:
           set -eu
           mkdir _site
           cp -R site/. _site/
-          line=$(cat packaging/macos/release-signers)
-          case "$line" in "secondkey-release "*) ;; *) echo "release-signers is not a release key" >&2; exit 1 ;; esac
-          sed "s|@SIGNERS@|$line|" packaging/macos/install.sh > _site/install.sh
+          # release-signers may hold more than one key, one to a line: all go in, as they are.
+          python3 - <<'PY'
+          import sys
+          keys = open('packaging/macos/release-signers').read().strip('\n')
+          lines = keys.split('\n')
+          if not keys or any(not l.startswith('secondkey-release ') or "'" in l or '\\' in l for l in lines):
+              sys.exit('release-signers is not a list of release keys')
+          script = open('packaging/macos/install.sh').read()
+          if script.count("'@SIGNERS@'") != 1:
+              sys.exit('install.sh has no one place for the keys')
+          open('_site/install.sh', 'w').write(script.replace("'@SIGNERS@'", "'" + keys + "'"))
+          PY
           if grep -q '@SIGNERS@' _site/install.sh; then echo "install.sh did not get the key" >&2; exit 1; fi
           sh -n _site/install.sh
       - uses: actions/configure-pages@v5

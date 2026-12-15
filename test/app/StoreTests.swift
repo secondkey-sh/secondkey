@@ -461,6 +461,40 @@ func rootTests() async {
         expectEqual(s.notes["prod"]?.text, "Unlocks for up to 24 h.")
     }
 
+    await Tests.run("a key that signs files goes into the policy with admin key add --sign, and a bad name or namespace never gets there") {
+        let agent = try FakeAgent(["status": ["keys": [
+            agentKey("release", hosts: ["sign-secondkey-release"], users: ["sign"]),
+            agentKey("prod"),
+        ]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        let calls = recording(s)
+        for (name, ns) in [("no;pe", "notes"), ("notes", "$(id)"), ("notes", "a b"), ("", "notes"), ("notes", ""), ("notes", "a'b")] {
+            do { try s.addSignToPolicy(name: name, namespace: ns); expect(false, "took \(name) and \(ns)") } catch {}
+            expect(s.signProblem(name: name, namespace: ns) != nil, "the sheet takes \(name) and \(ns)")
+        }
+        expectEqual(calls().count, 0, "no administrator dialog")
+        // What the sheet refuses before it asks: a name or a namespace that is taken.
+        expectContains(s.signProblem(name: "prod", namespace: "notes"), "There is a key called prod already")
+        expectContains(s.signProblem(name: "release", namespace: "notes"), "does not sign as notes")
+        expectContains(s.signProblem(name: "other", namespace: "secondkey-release"), "Key release signs as secondkey-release already")
+        expectEqual(s.signProblem(name: "release", namespace: "secondkey-release"), nil, "the same key again, to finish it")
+        expectEqual(s.signProblem(name: "notes-key", namespace: "notes"), nil)
+        // Sign files is only for what the key signs as.
+        let release = try require(s.keys.first { $0.name == "release" }, "the key")
+        s.signFiles(release, as: "notes", ["/a/b.txt"])
+        expectContains(s.notes["release"]?.text, "does not sign as notes")
+        expectEqual(TestRecord.terminalScripts.count, 0, "no window")
+        s.signFiles(release, as: "secondkey-release", ["/a/b.txt"])
+        expectContains(TestRecord.terminalScripts.last, "'sign' 'file' 'release' '--as' 'secondkey-release' '--scope' 'process'")
+        try s.addSignToPolicy(name: "notes-key", namespace: "notes")
+        let c = try require(calls().first, "one command as root")
+        expectEqual(c.program, Program.installed)
+        expectContains(c.script, "'admin' 'key' 'add' 'notes-key' '--sign' 'notes' 2>&1")
+        expectContains(c.script, "with prompt \"SecondKey wants to add a key that signs files as notes to its policy, called notes-key.\" with administrator privileges")
+    }
+
     await Tests.run("a cancelled administrator dialog changes nothing and says nothing") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }

@@ -484,6 +484,10 @@ struct KeyActions: View {
                 Text(key.isCloud
                      ? "Nothing of this key is on a server. Deleting or rotating it removes the access key it keeps from this Mac. "
                        + "The access key still works at AWS until you delete it in the IAM console."
+                     : key.isSign
+                     ? "Nothing of this key is on a server. Deleting or rotating it ends the key: nothing new can be signed with it. "
+                       + "What it signed still checks wherever its line is kept, until that line is taken out. After Rotate, "
+                       + "whoever checks the signatures needs the new key's line."
                      : key.isGit
                      ? "SecondKey cannot take the key off your account at the git host: it says where to do it yourself. "
                        + "Until you do, the site still accepts the key, though only this Mac's chip can use it."
@@ -499,7 +503,7 @@ struct KeyActions: View {
                             }
                         }
                         .help("Says where to take the key off your account, and whether the site still accepts it")
-                    } else if key.status == "ready" && !key.isCloud {
+                    } else if key.status == "ready" && !key.noServers {
                         Button("Take it off the servers") {
                             Task {
                                 await store.removeAction(key.name, ["key", "uninstall", key.name],
@@ -553,6 +557,12 @@ struct KeyActions: View {
 
     private var message: String {
         switch ask.what {
+        case .delete where key.isSign:
+            return "The key is deleted from the chip and the broker; it cannot be undone. What it signed still checks wherever its line is kept. "
+                + "Removing it from the policy as well asks for an administrator."
+        case .rotate where key.isSign:
+            return "The old key stops working at once, and nothing new can be signed with it. You confirm the new one on your phone, "
+                + "then give its line to whoever checks the signatures."
         case .delete:
             return "Its line comes off \(servers) first, with your own ssh. Then the key is deleted from the chip and the broker; it cannot be undone. "
                 + "Removing it from the policy as well asks for an administrator."

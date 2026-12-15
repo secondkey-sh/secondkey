@@ -944,6 +944,50 @@ says    "key list says whose AWS said it is"               "keeps the access key
 works   "it is deleted again"                              "$SK" key delete awsapp
 works   "and taken out of the policy"                      "$SK" admin key remove awsapp
 
+section "A key that signs files"
+works   "a key that signs files goes in the policy"        "$SK" admin key add relkey --sign e2e-release
+refused "a namespace with a space in it is not taken"      "$SK" admin key add relkey2 --sign "two words"
+says    "the user of a key that signs does not change"     "signs files" "$SK" key users relkey root
+says    "by root neither"                                  "signs files" "$SK" admin key users relkey root
+"$SK" sign add relkey --as e2e-release >"$W/sign-add.out" 2>&1 & ADD=$!
+until_ok 10 sh -c "'$SK' key list | grep -q '^key relkey  waiting'"
+works   "the approver confirms the key"                    tk confirm relkey
+if wait "$ADD"; then ok "the local agent made the key"; else bad "the key was not made"; sed 's/^/          /' "$W/sign-add.out"; fi
+says    "the person is given the line for a signers file"  'e2e-release namespaces="e2e-release" ecdsa-sha2-nistp256 ' cat "$W/sign-add.out"
+says    "and told what it does not do"                     "cannot be taken back" cat "$W/sign-add.out"
+says    "it is listed as a key that signs"                 "signs files as e2e-release" "$SK" key list
+refused "the key is not offered to ssh"                    sh -c "SSH_AUTH_SOCK='$SECONDKEY_AGENT_SOCK' ssh-add -l | grep -q relkey"
+refused "ssh's configuration does not name it"             grep -q 'sign-e2e-release' "$W/home/ssh_config"
+says    "nothing is installed on a server for it"          "is on no server" "$SK" key install relkey
+says    "the first page says what it signs as"             "Signs files as e2e-release" page /
+says    "a key for servers signs no file"                  "does not sign files" "$SK" sign file fleet "$W/sign-add.out"
+printf 'a release\n' >"$W/rel.txt"; printf 'its notes\n' >"$W/rel2.txt"
+says    "locked, a script must say why it signs"           "needs a reason" "$SK" sign file relkey "$W/rel.txt"
+prints  "and nothing is asked without one"                 "" pending_id
+"$SK" sign file relkey --for 5m --reason "sign the test release" "$W/rel.txt" >"$W/sign1.out" 2>&1 </dev/null & S1=$!
+ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+says    "the request on the phone is to sign files, any file" "<b>Sign files</b> as <b>e2e-release</b>: any file" page /
+works   "the approver approves with the passkey"           tk approve "$ID"
+if wait "$S1"; then ok "the file is signed once the key is unlocked"; else bad "the file was not signed"; sed 's/^/          /' "$W/sign1.out"; fi
+"$SK" sign signers relkey --principal releases >"$W/signers" 2>"$W/err"
+works   "OpenSSH takes the signature, with the key's line" sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n e2e-release -s '$W/rel.txt.sig' <'$W/rel.txt'"
+refused "it does not take it for a changed file"           sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n e2e-release -s '$W/rel.txt.sig' <'$W/rel2.txt'"
+refused "nor as another namespace"                         sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n git -s '$W/rel.txt.sig' <'$W/rel.txt'"
+works   "while it is unlocked a second file is signed"     "$SK" sign file relkey "$W/rel2.txt"
+prints  "with nobody asked again"                          "" pending_id
+works   "and that signature checks too"                    sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n e2e-release -s '$W/rel2.txt.sig' <'$W/rel2.txt'"
+until_ok 5 grep -q '"host":"sign-e2e-release"' "$W/state/audit.log"
+says    "the audit log says a file was signed, and as what" '"host":"sign-e2e-release"' cat "$W/state/audit.log"
+signed2() { page / | grep -qF "2 files signed so far"; }
+until_ok 5 signed2
+says    "the key's card counts the files signed"           "2 files signed so far" page /
+says    "the activity page says files were signed, not logins" "Signed files" page /activity
+works   "the key is locked"                                "$SK" lock relkey
+says    "locked, nothing more is signed without asking"    "needs a reason" "$SK" sign file relkey "$W/rel2.txt"
+works   "what was signed still checks: a signature is not taken back" sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n e2e-release -s '$W/rel.txt.sig' <'$W/rel.txt'"
+works   "the key is deleted with no server to visit"       "$SK" key delete relkey
+works   "and taken out of the policy"                      "$SK" admin key remove relkey
+
 section "How the person hears of a request"
 # No test is sent while ntfy is on here: the topic would be on the real ntfy.sh.
 says    "with no phone and no backup, notify says nobody is told" "nobody is told" "$SK" notify

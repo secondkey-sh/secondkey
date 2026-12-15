@@ -391,6 +391,63 @@ func TestAnAWSKeySaysCredentialsForTheAccountAndThatACopyOutlastsALock(t *testin
 	}
 }
 
+// A key that signs files is described as that: any file, nobody shown which, and no taking
+// back. The words come from what the passkey signs: the user sign, and servers that are named
+// as namespaces.
+func TestAKeyThatSignsFilesSaysAnyFileAsItsNamespaceAndThatASignatureCannotBeTakenBack(t *testing.T) {
+	u := newUI("", &settings{})
+	now := time.Now()
+	fp := "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA"
+	as := []wire.HostAddr{{Name: "sign-secondkey-release", Address: wire.SignAddress, Port: wire.SignPort}}
+	key := func(name string) wire.UIKey {
+		return wire.UIKey{KeyView: wire.KeyView{Name: name, Agent: "mac", Status: "ready", Fingerprint: fp, Hosts: as, Users: []string{"sign"}, MaxTTL: "30m0s", Created: now}}
+	}
+	open := key("release")
+	open.Unlocked, open.Grant, open.Ends, open.Since, open.By, open.Online, open.Logins = true, "g1", now.Add(5*time.Minute), now, "admin", true, 4
+	open.Programs = []string{"zsh (process 4121) in Terminal"}
+	home := wire.UIHome{Approver: "admin", Keys: []wire.UIKey{open, key("release-locked")}, Pending: []wire.RequestView{
+		{ID: "r1", Status: "pending", Agent: "mac", Hosts: []string{"sign-secondkey-release"}, User: "sign", Mode: "key", Key: "release", Fingerprint: fp, Duration: "5m0s", Created: now, Scope: "session", Program: "claude (process 4121) in T3 Code"},
+		{ID: "r2", Status: "pending", Agent: "mac", Hosts: []string{"sign-notes", "sign-git"}, User: "sign", Mode: "key", Key: "two", Fingerprint: fp, Duration: "5m0s", Created: now, Scope: "session", Program: "claude (process 4121) in T3 Code"},
+	}}
+	var b bytes.Buffer
+	if err := u.pages["home"].Execute(&b, map[string]any{"V": home, "State": "x", "Title": "home", "SignedIn": true, "Page": "home", "Approver": "admin", "Pending": 2}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	dump(t, "home-sign", b.Bytes())
+	for _, want := range []string{
+		"<b>Sign files</b> as <b>secondkey-release</b>: any file", "You are not shown the files.", "A signature cannot be taken back, also if you lock the key afterwards.",
+		`value="sign-notes" checked> as notes<`, "Untick what it should not sign as.",
+		"Signs files as secondkey-release ·", "left</b> · signs files as secondkey-release", "4 files signed so far",
+		"It does not take back one that was made.", "It is on no server and logs in nowhere.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("home: %q is missing", want)
+		}
+	}
+	if strings.Contains(out, "as <b>sign</b>") || strings.Contains(out, "<b>Any command</b>") || strings.Contains(out, "1 server") || strings.Contains(out, "Untick servers") {
+		t.Error("home: a key that signs files is described as a login to a server")
+	}
+	var s bytes.Buffer
+	rows := []wire.UIHost{
+		{Name: "sign-secondkey-release", Address: wire.SignAddress, Port: wire.SignPort, Keys: []string{"release"}, As: []wire.UIHostAs{{Key: "release", User: "sign"}}, LastLogin: now, LastUser: "sign"},
+		{Name: "sign-in", Address: "10.0.0.1", Port: 22, Keys: []string{"fleet"}, As: []wire.UIHostAs{{Key: "fleet", User: "root"}}},
+	}
+	servers := wire.UIHosts{Approver: "admin", Keys: []wire.KeyView{{Name: "release"}, {Name: "fleet"}}, Hosts: rows}
+	if err := u.pages["hosts"].Execute(&s, map[string]any{"V": servers, "Summary": hostSummary(rows), "Title": "hosts", "SignedIn": true, "Page": "hosts", "Approver": "admin", "Pending": 1}); err != nil {
+		t.Fatal(err)
+	}
+	dump(t, "hosts-sign", s.Bytes())
+	page := s.String()
+	if !strings.Contains(page, "what a key signs files as, not a server") || !strings.Contains(page, "release: signs files") || !strings.Contains(page, "last signed") || strings.Contains(page, `mono">ssh-keygen`) {
+		t.Error("servers: what a key signs as does not say what it is")
+	}
+	// A server whose name happens to start with sign- is still a server.
+	if !strings.Contains(page, "fleet as root: not checked") || !strings.Contains(page, ">1 server") {
+		t.Error("servers: a server called sign-in is not shown as a server, or the namespace is counted as one")
+	}
+}
+
 // dump keeps a page a test rendered, when SK_UI_DUMP names a directory, to look at in a browser.
 func dump(t *testing.T, name string, page []byte) {
 	t.Helper()

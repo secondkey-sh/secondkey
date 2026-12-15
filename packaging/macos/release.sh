@@ -6,10 +6,17 @@
 #   packaging/macos/release.sh 0.9.0 --deploy-only push what an earlier run left in dist/release
 #
 # 1. Builds dist/SecondKey-VERSION.pkg (the programs, the set-up script and the menu bar app).
-# 2. Signs it, and a manifest naming its version, file name and SHA-256, with the release key
-#    (SECONDKEY_RELEASE_KEY, default ~/.ssh/secondkey-release; ssh-keygen asks for its
-#    passphrase for each) and checks the signatures against
-#    packaging/macos/release-signers, the public half that install.sh and the app carry.
+# 2. Signs it, and a manifest naming its version, file name and SHA-256, with the release key,
+#    and checks the signatures against packaging/macos/release-signers, the public halves that
+#    install.sh and the app carry. The release key is one of two:
+#    - a SecondKey key that signs files, in this Mac's chip (SECONDKEY_RELEASE_SIGNER, default
+#      "release"), when its line is in release-signers: you approve one unlock, with Touch ID
+#      or on your phone, and both files are signed under it; then it is locked again;
+#      only once the app installed on this Mac carries that line too, which means a release
+#      has gone out with it;
+#    - a key in a file with a passphrase (SECONDKEY_RELEASE_KEY, default
+#      ~/.ssh/secondkey-release), which ssh-keygen asks for twice. Naming it in
+#      SECONDKEY_RELEASE_KEY uses it even when the chip's key is there.
 # 3. Copies the manifest to latest.json (with its .sig) and puts the new version in the
 #    quickstart and the agent page (site/quickstart.html, site/agent.md), which you then commit and
 #    push; the push publishes the site on GitHub Pages (.github/workflows/pages.yml).
@@ -21,11 +28,17 @@
 #    answers. install.sh and the app read releases/latest/download/latest.json, so the newest
 #    release is the one they offer.
 #
-# The key is made once, by a person, never by this script:
+# A key is made once, by a person, never by this script. The one in the chip:
+#   secondkey sign add release --as secondkey-release
+#   secondkey sign signers release --principal secondkey-release >> packaging/macos/release-signers
+# The one in a file:
 #   ssh-keygen -t ed25519 -f ~/.ssh/secondkey-release -C "secondkey release"
-#   printf 'secondkey-release %s\n' "$(cut -d' ' -f1,2 ~/.ssh/secondkey-release.pub)" > packaging/macos/release-signers
-# and release-signers is committed. Losing the key means a new one, and a package carrying the
-# new public half installed by hand on every Mac, since the old app will not take it.
+#   printf 'secondkey-release %s\n' "$(cut -d' ' -f1,2 ~/.ssh/secondkey-release.pub)" >> packaging/macos/release-signers
+# and release-signers is committed. A Mac takes a release only from a key its installed app
+# carries, so a new line must first go out in a release signed with a key that is there
+# already; only releases after that one may be signed with the new key. The chip's key cannot
+# be copied: keep the file's key, somewhere off this Mac, for the day the Mac is lost. Losing
+# every key means a new one, and a package carrying it installed by hand on every Mac.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -39,17 +52,49 @@ case "${2:-}" in
 esac
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 VERSION [--no-deploy]   (VERSION like 0.9.0)" >&2; exit 2; }
 KEY=${SECONDKEY_RELEASE_KEY:-$HOME/.ssh/secondkey-release}
+SIGNER=${SECONDKEY_RELEASE_SIGNER:-release}
+SK=${SECONDKEY_BIN:-/Library/SecondKey/bin/secondkey}
+INSTALLED_SIGNERS=${SECONDKEY_INSTALLED_SIGNERS:-/Applications/SecondKey.app/Contents/Resources/release-signers}
 SIGNERS=packaging/macos/release-signers
 REPO=secondkey-sh/secondkey
 TAG=v$VERSION
 PAGES="site/quickstart.html site/agent.md"
 
 [ -f "$SIGNERS" ] || { echo "no $SIGNERS: make the release key first (see the top of this script)" >&2; exit 1; }
-[ -f "$KEY" ] || { echo "no release key at $KEY (set SECONDKEY_RELEASE_KEY to use another)" >&2; exit 1; }
-# The key must be the one install.sh and the app will check against.
-want=$(awk '{print $2, $3}' "$SIGNERS")
-have=$(cut -d' ' -f1,2 "$KEY.pub" 2>/dev/null || true)
-[ "$want" = "$have" ] || { echo "$KEY.pub is not the key in $SIGNERS" >&2; exit 1; }
+# Which key signs. It must be one install.sh and the app will check against: a line of
+# release-signers ends with the key's type and the key itself.
+listed() { [ -n "$1" ] && grep -qF -- " $1" "$SIGNERS"; }
+CHIP=
+if [ -z "${SECONDKEY_RELEASE_KEY:-}" ] && [ -x "$SK" ]; then
+  line=$("$SK" sign signers "$SIGNER" 2>/dev/null || true)
+  chipkey=$(echo "$line" | awk 'NF > 2 {print $(NF-1), $NF}')
+  if [ -n "$line" ] && listed "$chipkey"; then
+    # A Mac takes a release only from a key its installed app carries. The app installed here
+    # says whether a release has gone out with the chip's key in it yet.
+    if grep -qF -- " $chipkey" "$INSTALLED_SIGNERS" 2>/dev/null; then
+      CHIP=$SIGNER
+    else
+      echo "SecondKey's key $SIGNER is in $SIGNERS, but not in the app installed on this Mac ($INSTALLED_SIGNERS):"
+      echo "no release has carried it yet, so Macs would refuse a release it signed. This release is signed"
+      echo "with the key in $KEY, and carries the new key; upgrade this Mac to it, and the next is signed with $SIGNER."
+    fi
+  fi
+fi
+if [ -z "$CHIP" ] && [ "$BUILD" = yes ]; then
+  [ -f "$KEY" ] || { echo "no release key: SecondKey has no key \"$SIGNER\" whose line is in $SIGNERS, and there is no key file at $KEY (set SECONDKEY_RELEASE_KEY to use another)" >&2; exit 1; }
+  listed "$(cut -d' ' -f1,2 "$KEY.pub" 2>/dev/null || true)" || { echo "$KEY.pub is not a key in $SIGNERS" >&2; exit 1; }
+fi
+# sign FILE: writes FILE.sig, in ssh-keygen's format, with the release key.
+sign() {
+  rm -f "$1.sig"
+  if [ -n "$CHIP" ]; then
+    # Asks for an unlock if the key is locked, and waits for the approval. The second file is
+    # signed under the same unlock, which is for this terminal tab.
+    "$SK" sign file "$CHIP" --as secondkey-release --for 10m --reason "sign release $VERSION of SecondKey" "$1"
+  else
+    ssh-keygen -Y sign -f "$KEY" -n secondkey-release "$1"
+  fi
+}
 
 # The tag names the commit the package was built from, so that commit must hold everything in it.
 SHA=$(git rev-parse HEAD)
@@ -76,8 +121,9 @@ if [ "$BUILD" = yes ]; then
   rm -rf "$OUT"
   mkdir -p "$OUT/download"
   cp "$PKG" "$OUT/download/"
-  echo "Signing $PKG (the key's passphrase is asked for)..."
-  ssh-keygen -Y sign -f "$KEY" -n secondkey-release "$OUT/download/SecondKey-$VERSION.pkg"
+  if [ -n "$CHIP" ]; then echo "Signing $PKG with SecondKey's key $CHIP (approve the unlock with Touch ID or on your phone)..."
+  else echo "Signing $PKG (the key's passphrase is asked for)..."; fi
+  sign "$OUT/download/SecondKey-$VERSION.pkg"
   ssh-keygen -Y verify -f "$SIGNERS" -I secondkey-release -n secondkey-release \
     -s "$OUT/download/SecondKey-$VERSION.pkg.sig" < "$OUT/download/SecondKey-$VERSION.pkg" >/dev/null
   DIGEST=$(shasum -a 256 "$OUT/download/SecondKey-$VERSION.pkg" | cut -d' ' -f1)
@@ -85,8 +131,11 @@ if [ "$BUILD" = yes ]; then
   # signed older package cannot be offered under a newer name. latest.json is the newest one.
   MANIFEST=$OUT/download/SecondKey-$VERSION.json
   printf '{"version": "%s", "pkg": "SecondKey-%s.pkg", "sha256": "%s"}\n' "$VERSION" "$VERSION" "$DIGEST" > "$MANIFEST"
-  echo "Signing the release manifest (the passphrase again)..."
-  ssh-keygen -Y sign -f "$KEY" -n secondkey-release "$MANIFEST"
+  if [ -n "$CHIP" ]; then echo "Signing the release manifest (under the same unlock)..."
+  else echo "Signing the release manifest (the passphrase again)..."; fi
+  sign "$MANIFEST"
+  # Nothing more is signed: the key need not stay unlocked for the rest of its ten minutes.
+  if [ -n "$CHIP" ]; then "$SK" lock "$CHIP" >/dev/null 2>&1 || echo "could not lock key $CHIP; lock it yourself: secondkey lock $CHIP" >&2; fi
   ssh-keygen -Y verify -f "$SIGNERS" -I secondkey-release -n secondkey-release -s "$MANIFEST.sig" < "$MANIFEST" >/dev/null
   cp "$MANIFEST" "$OUT/download/latest.json"
   cp "$MANIFEST.sig" "$OUT/download/latest.json.sig"

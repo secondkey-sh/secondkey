@@ -9,7 +9,7 @@ import AppKit
 import SwiftUI
 
 enum AddElsewhere: String, CaseIterable, Identifiable {
-    case aws, github, gitlab, servers
+    case aws, github, gitlab, sign, servers
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum AddElsewhere: String, CaseIterable, Identifiable {
         case .aws: return "AWS account…"
         case .github: return "GitHub…"
         case .gitlab: return "GitLab…"
+        case .sign: return "Key that signs files…"
         case .servers: return "Servers from its ssh config…"
         }
     }
@@ -27,23 +28,36 @@ enum AddElsewhere: String, CaseIterable, Identifiable {
         case .aws: return "Add an AWS account on \(mac)"
         case .github: return "Add a GitHub key on \(mac)"
         case .gitlab: return "Add a GitLab key on \(mac)"
+        case .sign: return "Add a key that signs files on \(mac)"
         case .servers: return "Add servers on \(mac)"
         }
     }
 
-    // What runs there, after the installed program's path.
+    // What runs there, after the installed program's path. A key that signs files is given
+    // its name and what it signs as (signArgs).
     var args: [String] {
         switch self {
         case .aws: return ["aws", "add"]
         case .github: return ["git", "add", "github"]
         case .gitlab: return ["git", "add", "gitlab"]
+        case .sign: return ["sign", "add"]
         case .servers: return ["import"]
         }
     }
 
+    // `sign add NAME --as NAMESPACE`, each checked; nil if one is not what the policy takes.
+    static func signArgs(name: String, namespace: String) -> [String]? {
+        guard Check.name(name), Sign.validNamespace(namespace) else { return nil }
+        return ["sign", "add", name, "--as", namespace]
+    }
+
     func steps(_ mac: String) -> [String] {
-        var s = ["The window logs in to \(mac) with your ssh and runs `secondkey \(args.joined(separator: " "))` there."]
+        let command = self == .sign ? "sign add NAME --as WHAT" : args.joined(separator: " ")
+        var s = ["The window logs in to \(mac) with your ssh and runs `secondkey \(command)` there."]
         switch self {
+        case .sign:
+            s.append("The key signs files there and logs in nowhere. While it is unlocked, the program it is unlocked for can sign any file as that, and a signature cannot be taken back.")
+            s.append("At the end the window shows the line that whoever checks the signatures needs.")
         case .aws:
             s.append("Type the access key in that window. It goes inside ssh to the command on \(mac), and no broker sees it. The secret is not shown as you type.")
         case .github, .gitlab:
@@ -96,6 +110,9 @@ enum SSHTarget {
 final class AddElsewhereState: ObservableObject {
     @Published var target = ""
     @Published var problem: String?
+    // For a key that signs files: its name, and what it signs as.
+    @Published var name = ""
+    @Published var namespace = ""
 }
 
 @MainActor
@@ -120,6 +137,19 @@ struct AddElsewhereSheet: View {
                     }
                 }
             }
+            if kind == .sign {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        Text("Key").foregroundStyle(.secondary)
+                        TextField("release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 200).autocorrectionDisabled()
+                    }
+                    GridRow {
+                        Text("Signs as").foregroundStyle(.secondary)
+                        TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 260)
+                            .font(.body.monospaced()).autocorrectionDisabled()
+                    }
+                }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Log in to \(mac.name) as").font(.headline)
                 TextField("you@\(mac.name).local", text: $s.target)
@@ -141,7 +171,7 @@ struct AddElsewhereSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520, height: 390)
+        .frame(width: 520, height: kind == .sign ? 500 : 390)
         .onAppear { if s.target.isEmpty { s.target = SSHTarget.saved(for: mac) } }
     }
 
@@ -151,8 +181,17 @@ struct AddElsewhereSheet: View {
             s.problem = "Write it as user@address, or as a name from your ssh config, with no spaces."
             return
         }
+        var args = kind.args
+        if kind == .sign {
+            guard let a = AddElsewhere.signArgs(name: s.name.trimmingCharacters(in: .whitespaces),
+                                                namespace: s.namespace.trimmingCharacters(in: .whitespaces)) else {
+                s.problem = "Give the key a name, and what it signs as: letters, digits, dot, dash and underscore."
+                return
+            }
+            args = a
+        }
         do {
-            try Program.openOnOtherMac(t, kind.args)
+            try Program.openOnOtherMac(t, args)
             SSHTarget.save(t, for: mac)
             dismiss()
         } catch {

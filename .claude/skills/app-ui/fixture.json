@@ -224,6 +224,72 @@
     "key_id": "AKIAEXAMPLEEXAMPLE00",
     "region": "eu-central-1"
    }
+  },
+  {
+   "name": "release",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLErelease",
+   "fingerprint": "SHA256:rElEaSeFiXtUrE00000000000000000000000000",
+   "hosts": [
+    {
+     "name": "sign-secondkey-release",
+     "address": "ssh-keygen",
+     "port": 22
+    }
+   ],
+   "users": [
+    "sign"
+   ],
+   "status": "ready",
+   "max_ttl": "30m0s",
+   "default_ttl": "5m0s",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready"
+  },
+  {
+   "name": "backups",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEbackups",
+   "fingerprint": "SHA256:bAcKuPsFiXtUrE00000000000000000000000000",
+   "hosts": [
+    {
+     "name": "sign-backups",
+     "address": "ssh-keygen",
+     "port": 22
+    },
+    {
+     "name": "sign-notes",
+     "address": "ssh-keygen",
+     "port": 22
+    }
+   ],
+   "users": [
+    "sign"
+   ],
+   "status": "ready",
+   "max_ttl": "30m0s",
+   "unlocked": true,
+   "left": 240,
+   "grant": "g-51gn0001",
+   "only": [
+    "sign-backups"
+   ],
+   "for": "secondkey (process 5120) in Terminal",
+   "unlocks": [
+    {
+     "grant": "g-51gn0001",
+     "left": 240,
+     "only": [
+      "sign-backups"
+     ],
+     "for": "secondkey (process 5120) in Terminal"
+    }
+   ],
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready"
   }
  ],
  "notify": {

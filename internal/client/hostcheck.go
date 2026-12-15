@@ -98,8 +98,8 @@ func (a *KeyAgent) checkHosts(at int64) {
 	_, _ = a.c.BrokerKeys() // hosts added on the pages since the last look
 	sem := make(chan struct{}, 8)
 	for _, m := range a.c.LocalKeys() {
-		if m.Cloud() != "" {
-			continue // an account at a cloud is not asked the way a server is
+		if m.NoServers() {
+			continue // an account at a cloud, or a namespace, is not asked the way a server is
 		}
 		pubLine, err := os.ReadFile(a.c.keyPath(m.Name, "pub"))
 		if err != nil {

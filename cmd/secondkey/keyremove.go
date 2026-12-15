@@ -200,13 +200,18 @@ func findKey(f *client.Front, name string) (*client.AgentKey, error) {
 
 // onServers says whether a key's line may be on its servers: it was made here and confirmed.
 func onServers(k *client.AgentKey) bool {
-	// A key for a cloud account is on no server: nothing was installed, nothing is to take off.
-	return k != nil && k.Cloud == nil && k.PublicKey != "" && k.Status != "unconfirmed" && k.Status != "missing" && len(k.Hosts) > 0 && len(k.Users) > 0
+	// A key for a cloud account, or one that signs files, is on no server: nothing was installed,
+	// nothing is to take off.
+	return k != nil && !k.NoServers() && k.PublicKey != "" && k.Status != "unconfirmed" && k.Status != "missing" && len(k.Hosts) > 0 && len(k.Users) > 0
 }
 
 // notOnServers is the answer to a command that puts a key on servers or takes it off, for a key
-// that is for a cloud account.
+// that is for a cloud account or signs files.
 func notOnServers(k *client.AgentKey) error {
+	if ns := k.Signs(); ns != nil {
+		return fmt.Errorf("key %s signs files as %s, and is on no server: there is nothing to install or to take off. To sign: secondkey sign file %s FILE",
+			k.Name, strings.Join(ns, ", "), k.Name)
+	}
 	return fmt.Errorf("key %s is for AWS account %s, not for servers: there is nothing to install or to take off. Its access key: secondkey aws add %s, secondkey aws remove %s",
 		k.Name, k.Cloud.Account, k.Name, k.Name)
 }
@@ -237,7 +242,7 @@ func keyUninstallCmd(f *client.Front, args []string) error {
 	if k == nil || k.PublicKey == "" {
 		return fmt.Errorf("this Mac has no key %q; see secondkey key list", name)
 	}
-	if k.Cloud != nil {
+	if k.NoServers() {
 		return notOnServers(k)
 	}
 	// Taking the line off is safe only over your own access: locked, so it cannot be this key.

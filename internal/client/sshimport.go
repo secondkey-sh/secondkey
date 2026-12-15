@@ -558,6 +558,9 @@ func ServerRecords(home, config string, keys []AgentKey) (servers []ServerRecord
 	}
 	at := map[string]int{}
 	for _, k := range keys {
+		if k.Signs() != nil {
+			continue // what a key signs files as is no server, and is written in no ssh config
+		}
 		for _, h := range k.Hosts {
 			i, ok := at[h.Name]
 			if !ok {

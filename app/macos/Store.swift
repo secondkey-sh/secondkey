@@ -70,6 +70,11 @@ final class Store: ObservableObject {
         showAddAWS = true
     }
 
+    // The sheet for a key that signs files (AddSign.swift).
+    @Published var showAddSign = false
+
+    func addSign() { showAddSign = true }
+
     // Forgets the access key a key keeps, as `secondkey aws remove`. The key itself stays.
     // Names this Mac for your other Macs and this app, at its broker. Empty takes the name away.
     // A label only: the agent's name in the policy, which approvals name, stays.

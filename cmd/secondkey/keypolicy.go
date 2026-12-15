@@ -178,6 +178,8 @@ func fixedUsersErr(k *client.AgentKey) error {
 	switch {
 	case k.Cloud != nil:
 		return fmt.Errorf("key %s is for AWS account %s: its one user is %s, and that does not change", k.Name, k.Cloud.Account, wire.AWSUser)
+	case k.Signs() != nil:
+		return fmt.Errorf("key %s signs files: its one user is %s, and that does not change", k.Name, wire.SignUser)
 	case wire.GitUsers(k.Users):
 		return fmt.Errorf("key %s is for git hosts: its one user is %s, and that does not change", k.Name, wire.GitUser)
 	}
@@ -510,6 +512,8 @@ func moveRefusal(fk, tk *client.AgentKey, from, server, to string, toGiven bool)
 		return fmt.Errorf("the policy declares no key %q for this Mac; see secondkey key list", from)
 	case !hasServer(fk, server):
 		return fmt.Errorf("key %s is not for a server called %q", from, server)
+	case fk.Signs() != nil:
+		return fmt.Errorf("key %s signs files, and %s is what it signs as, not a server. A new key for it: secondkey sign add NAME --as NAMESPACE", from, server)
 	case fk.Cloud != nil || wire.GitUsers(fk.Users):
 		return fmt.Errorf("key %s is for git hosts or an AWS account, which keep their key. To replace it: secondkey key rotate %s", from, from)
 	case len(fk.Hosts) == 1 && tk == nil:
@@ -525,8 +529,8 @@ func moveRefusal(fk, tk *client.AgentKey, from, server, to string, toGiven bool)
 		return nil
 	case !toGiven:
 		return fmt.Errorf("there is already a key called %s. To move %s to it: --to %s; for a new key, give it another name with --to", to, server, to)
-	case tk.Cloud != nil || wire.GitUsers(tk.Users):
-		return fmt.Errorf("key %s is for git hosts or an AWS account, and takes no servers; name another key with --to", to)
+	case tk.Cloud != nil || tk.Signs() != nil || wire.GitUsers(tk.Users):
+		return fmt.Errorf("key %s is for git hosts, an AWS account or signing files, and takes no servers; name another key with --to", to)
 	case tk.ByLabel:
 		return fmt.Errorf("key %s names its servers by label in the policy; give %s that label in the policy file by hand", to, server)
 	case hasServer(tk, server):

@@ -18,6 +18,7 @@ func macKeyState(_ k: AgentMacKey, _ store: Store) -> String {
 
 func macKeyServers(_ k: AgentMacKey) -> String {
     if k.isGit { return k.servers.joined(separator: ", ") }
+    if k.isSign { return "Signs files" }
     return k.servers.count == 1 ? k.servers[0] : "\(k.servers.count) servers"
 }
 
@@ -160,7 +161,10 @@ struct OtherRequestRow: View {
         var parts: [String] = []
         let who = (request.program ?? "").isEmpty ? "A program" : request.program!
         if let s = request.seconds, s > 0 { parts.append("\(who) asks for \(formatDuration(Int(s)))") } else { parts.append("\(who) asks") }
-        if let n = request.servers, n > 0 {
+        if request.users == Sign.user, let k = store.macs.first(where: { $0.name == request.mac })?.keys?.first(where: { $0.name == request.key }), k.isSign {
+            // That Mac's broker says the key signs files. What is signed is in the window, from the signed text.
+            parts.append("to sign files")
+        } else if let n = request.servers, n > 0 {
             let users = (request.users ?? "").isEmpty ? "" : " as \(request.users!)"
             parts.append((n == 1 ? "1 server" : "\(n) servers") + users)
         }
@@ -187,7 +191,7 @@ struct OtherKeyRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(opens).lineLimit(1).truncationMode(.tail)
-                Text("as " + (key.users ?? []).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Text("as " + (key.isSign ? key.signNamespaces : key.users ?? []).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
             .font(.callout)
             .frame(width: KeyRow.opensWidth, alignment: .leading)
@@ -204,6 +208,7 @@ struct OtherKeyRow: View {
     }
 
     private var opens: String {
+        if key.isSign { return "Signs files" }
         if key.isUnlocked, let only = key.limited, !only.isEmpty {
             return "\(only.count) of " + macKeyServers(key)
         }
@@ -302,9 +307,11 @@ struct OtherMacMap: View {
                 }
                 ForEach(nodes) { n in
                     HStack(spacing: 8) {
-                        Image(systemName: n.key.isGit ? "arrow.triangle.branch" : placeIcon(n.text))
+                        Image(systemName: n.key.isGit ? "arrow.triangle.branch" : n.key.isSign ? "signature" : placeIcon(n.text))
                             .foregroundStyle(n.key.isUnlocked ? .orange : .secondary)
-                        Text(n.text).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        // What a key signs files as is shown as that, not as a server's name.
+                        Text(n.key.isSign && !Sign.namespace(n.text).isEmpty ? "as " + Sign.namespace(n.text) : n.text)
+                            .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)

@@ -88,7 +88,11 @@ extension Program {
     // sudo: the commands run as root, and sudo asks for the password in that window.
     // via: the commands run on another Mac, through `ssh -t via`, with the program installed there.
     static func openInTerminal(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil) throws {
-        let script = try terminalScript(commands, pause: pause, holdOnFailure: holdOnFailure, sudo: sudo, via: via)
+        try runInTerminal(terminalScript(commands, pause: pause, holdOnFailure: holdOnFailure, sudo: sudo, via: via))
+    }
+
+    // Runs a script the app wrote in the chosen terminal.
+    private static func runInTerminal(_ script: String) throws {
 #if TESTS
         // The tests open no window: they read the script that would have run.
         TestRecord.terminalScripts.append(script)
@@ -117,6 +121,44 @@ extension Program {
         var script = "#!/bin/sh\nrm -f \"$0\"\n" + body + "\n"
         if pause { script += "echo\necho 'Done. You can close this window.'\n" }
         return script
+    }
+
+    // `secondkey sign file KEY --as NAMESPACE -- FILE...` in a new terminal window, for a key that signs files.
+    // The command asks for an unlock that only it can use (--scope process), waits there for
+    // the phone or Touch ID, writes FILE.sig beside each file, and the unlock ends with it. The
+    // app is given no secret and signs nothing itself.
+    static func signFiles(key: String, namespace: String, files: [String]) throws {
+        try runInTerminal(signFilesScript(key: key, namespace: namespace, files: files))
+    }
+
+    // The script signFiles runs. A file's path is whatever the person picked, so it cannot be
+    // held to plain characters as the other scripts' words are: each goes in single quotes,
+    // inside which the shell reads nothing, with a quote of its own written as '\''. A path
+    // that is not absolute, or holds a line break or another control character, is refused.
+    static func signFilesScript(key: String, namespace: String, files: [String]) throws -> String {
+        guard Check.name(key) else { throw ProvisionError.badInput("\(key) is not a key name.") }
+        guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not something a key can sign as.") }
+        guard !files.isEmpty else { throw ProvisionError.badInput("Choose at least one file to sign.") }
+        for f in files where !f.hasPrefix("/") || f.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) {
+            throw ProvisionError.badInput("The app will not put the path \(String(reflecting: f)) in a script.")
+        }
+        // What the approver is shown is the agent's claim: the files' names where they are
+        // plain, else how many there are.
+        let names = files.map { ($0 as NSString).lastPathComponent }
+        let plain = names.allSatisfy { $0.range(of: "^[A-Za-z0-9._ -]+$", options: .regularExpression) != nil }
+        var reason = "sign \(names.joined(separator: ", ")), from the SecondKey app"
+        if !plain || reason.count > 160 {
+            reason = "sign \(files.count == 1 ? "1 file" : "\(files.count) files"), from the SecondKey app"
+        }
+        let words = [installed, "sign", "file", key, "--as", namespace, "--scope", "process", "--reason", reason, "--"] + files
+        let line = words.map(shellQuote).joined(separator: " ")
+            + " || { s=$?; echo; echo \"It ended with status $s. Press Return to close this window.\"; read _; exit $s; }"
+        return "#!/bin/sh\nrm -f \"$0\"\n" + line + "\necho\necho 'Done. You can close this window.'\n"
+    }
+
+    // One word for sh, whatever is in it.
+    static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     // `secondkey ssh` to one of a key's servers, in a new terminal window. Unless an unlock
@@ -157,8 +199,8 @@ struct ConnectButton: View {
 
     var body: some View {
         // A git host is for git, not a login: nothing to connect to.
-        // Nor is an AWS account.
-        if !key.isGit && !key.isCloud { button }
+        // Nor is an AWS account, nor what a key signs files as.
+        if !key.isGit && !key.noServers { button }
     }
 
     private var button: some View {
@@ -223,7 +265,7 @@ struct ServerConnectButton: View {
     }
 
     private var ways: [Way] {
-        store.keys.filter { keyNames.contains($0.name) && $0.status == "ready" && !$0.isGit && !$0.isCloud }.flatMap { k -> [Way] in
+        store.keys.filter { keyNames.contains($0.name) && $0.status == "ready" && !$0.isGit && !$0.noServers }.flatMap { k -> [Way] in
             let limit = parseGoDuration(k.maxTtl), usual = parseGoDuration(k.defaultTtl)
             let users = k.usersOn(server)
             return users.isEmpty ? [Way(key: k.name, user: nil, limit: limit, usual: usual)]

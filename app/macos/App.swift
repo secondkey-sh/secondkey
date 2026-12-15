@@ -30,6 +30,7 @@ struct SecondKeyApp: App {
                 Button("Add Servers…") { store.addServers() }.keyboardShortcut("n")
                 Button("Add GitHub or GitLab…") { store.addGitHost() }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Add AWS Account…") { store.addAWS() }
+                Button("Add a Key That Signs Files…") { store.addSign() }
             }
         }
     }
@@ -159,7 +160,7 @@ struct MenuUnlockRow: View {
                 Text(unlock.who).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .help(unlock.who)
                 // A git key opens its git host, by name; "all its servers" would say nothing.
-                Text("\(formatLeft(store.secondsLeft(unlock))) left · \(key.isCloud ? key.cloudWords : key.isGit ? key.hostNames.joined(separator: ", ") : serversText(unlock.only))")
+                Text("\(formatLeft(store.secondsLeft(unlock))) left · \(key.isCloud ? key.cloudWords : key.isSign ? key.signWords(unlock.only) : key.isGit ? key.hostNames.joined(separator: ", ") : serversText(unlock.only))")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer()
@@ -269,7 +270,7 @@ func stateWords(_ k: AgentKey, left: Int, detail: Bool = true) -> String {
     }
     if let u = unlocks.first {
         let base = "Unlocked · \(formatLeft(left)) left"
-        return detail ? "\(base) · \(serversText(u.only)) · \(u.who)" : base
+        return detail ? "\(base) · \(k.isSign ? k.signWords(u.only) : serversText(u.only)) · \(u.who)" : base
     }
     if k.isPending { return Words.waiting }
     switch k.status {
@@ -402,7 +403,7 @@ struct MainWindow: View {
                 Section("SecondKey") {
                     SidebarRow(title: "Keys", icon: "key", pane: Pane.keys, badge: store.serverKeys.count)
                     SidebarRow(title: "Servers", icon: "server.rack", pane: Pane.servers,
-                               badge: Set(store.serverKeys.filter { !$0.isCloud }.flatMap { ($0.hosts ?? []).map(\.name) }).count)
+                               badge: Set(store.serverKeys.filter { !$0.noServers }.flatMap { ($0.hosts ?? []).map(\.name) }).count)
                     SidebarRow(title: "Git", icon: "arrow.triangle.branch", pane: Pane.git, badge: store.gitKeys.count)
                     SidebarRow(title: "Map", icon: "point.3.connected.trianglepath.dotted", pane: Pane.map)
                 }
@@ -468,11 +469,12 @@ struct MainWindow: View {
                     Button { store.addServers() } label: { Label("Servers…", systemImage: "server.rack") }
                     Button { store.addGitHost() } label: { Label("GitHub or GitLab…", systemImage: "arrow.triangle.branch") }
                     Button { store.addAWS() } label: { Label("AWS account…", systemImage: "cloud") }
+                    Button { store.addSign() } label: { Label("Key that signs files…", systemImage: "signature") }
                     Divider()
                     Button { store.showAddPasskey = true } label: { Label("Passkey…", systemImage: "person.badge.key") }
                 } label: { Label("Add", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
-                    .help("Add servers, from your ssh config or typed in, a key for GitHub or GitLab, an AWS account, or a passkey for another phone or Mac")
+                    .help("Add servers, from your ssh config or typed in, a key for GitHub or GitLab, an AWS account, a key that signs files, or a passkey for another phone or Mac")
                 Button { Task { await store.lockAll() } } label: { Label("Lock all", systemImage: "lock.fill") }
                     .labelStyle(.titleAndIcon)
                     .help("Lock every unlocked key and withdraw waiting requests")
@@ -481,6 +483,7 @@ struct MainWindow: View {
         }
         .sheet(isPresented: $store.showAdd) { AddServersSheet().environmentObject(store) }
         .sheet(isPresented: $store.showAddAWS) { AddAWSSheet().environmentObject(store) }
+        .sheet(isPresented: $store.showAddSign) { AddSignSheet().environmentObject(store) }
         .sheet(isPresented: $store.showAddPasskey) { AddPasskeySheet().environmentObject(store) }
         .onDisappear { NSApp.setActivationPolicy(.accessory) }
     }
@@ -531,6 +534,8 @@ struct KeyPane: View {
                     + (store.touchIDCan(key) ? " here with Touch ID, or on your phone" : " on your phone")
                     + (key.isCloud
                        ? ": an AI agent through MCP, secondkey unlock \(key.name) in a terminal, or the aws command itself when it needs credentials."
+                       : key.isSign
+                       ? ": an AI agent through MCP, or Sign files, for the terminal window it opens. In a terminal: secondkey sign file \(key.name) FILE"
                        : key.isGit
                        ? ": an AI agent through MCP, or secondkey unlock \(key.name) in a terminal. Then git push and pull work for that program alone."
                        : ": an AI agent through MCP, or Connect, for the terminal window it opens.")
@@ -598,6 +603,8 @@ struct KeyPane: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     KeySettingsLines(key: key).font(.caption).foregroundStyle(.secondary)
                 }
+            } else if key.isSign {
+                SignPanel(key: key)
             } else {
             Panel(title: key.isGit ? "Git hosts" : "Servers") {
                 ForEach(key.hosts ?? [], id: \.self) { h in
@@ -654,6 +661,7 @@ struct KeyPane: View {
             }
             Spacer()
             // Connect whenever the key can be used: its window asks for an unlock of its own.
+            if key.status == "ready" && key.isSign { SignFilesButton(key: key, prominent: true) }
             if key.status == "ready" { ConnectButton(key: key, prominent: true) }
             if key.isUnlocked {
                 Button { Task { await store.lock(key: key.name) } } label: { Label(Words.lockKey, systemImage: "lock.fill") }
@@ -712,6 +720,9 @@ struct ManageKey: View {
                         }
                     }
                 }
+            } else if key.isSign {
+                // On no server: instead, the line for those who check what it signs.
+                SignCheckPanel(key: key)
             } else if key.status == "ready" && key.isGit {
                 Panel(title: "On your account there") {
                     HStack {
@@ -755,7 +766,7 @@ struct ManageKey: View {
                         if let p = key.publicKey, !p.isEmpty, !key.isCloud {
                             Button { copyToPasteboard(p) } label: { Label("Copy public key", systemImage: "doc.on.doc") }
                         }
-                        if let a = key.authorized, !key.isGit, !key.isCloud {
+                        if let a = key.authorized, !key.isGit, !key.noServers {
                             Button { copyToPasteboard(a) } label: { Label("Copy authorized_keys line", systemImage: "doc.on.doc") }
                         }
                     }
@@ -776,8 +787,12 @@ struct UnlocksPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(key.allUnlocks.count > 1 ? "Unlocked for \(key.allUnlocks.count) programs" : "Unlocked").font(.headline)
             ForEach(key.allUnlocks) { u in UnlockCard(key: key, unlock: u) }
-            Text("Only the program named, and what it starts, can use each unlock. Not protected: anything that "
-                + "program runs, for example an AI agent's commands, can use the key on these servers until it locks.")
+            Text(key.isSign
+                 ? "Only the program named, and what it starts, can use each unlock. Not protected: anything that program runs, "
+                   + "for example an AI agent's commands, can sign any file as \(key.signNamespaces.joined(separator: ", ")) until it locks, "
+                   + "and you are not shown the files. Locking stops new signatures. It does not take back one that was made."
+                 : "Only the program named, and what it starts, can use each unlock. Not protected: anything that "
+                   + "program runs, for example an AI agent's commands, can use the key on these servers until it locks.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
         }
@@ -801,7 +816,8 @@ struct UnlockCard: View {
                 if let d = program.detail {
                     Text(d).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
-                Label(key.isCloud ? key.cloudWords : servers, systemImage: key.isCloud ? "cloud" : "server.rack").font(.callout).foregroundStyle(.secondary)
+                Label(key.isCloud ? key.cloudWords : key.isSign ? key.signWords(unlock.only) : servers,
+                      systemImage: key.isCloud ? "cloud" : key.isSign ? "signature" : "server.rack").font(.callout).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .help(unlock.who)

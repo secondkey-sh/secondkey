@@ -63,15 +63,22 @@ func newUI(socket string, cfg *settings) *ui {
 		// approval's signed users, gitKey a key's.
 		// A key for a cloud account, from its users and the names of its servers (wire/cloud.go):
 		// cloudText reads an approval's signed text, cloudKey a key's, cloudRow a row of Servers.
-		"cloudText":    wire.CloudOfText,
-		"cloudKey":     wire.CloudOfKey,
-		"cloudRow":     cloudRow,
-		"accounts":     accounts,
-		"list":         func(s ...string) []string { return s },
-		"hostAccounts": func(hosts []wire.HostAddr) string { return accounts(strings.Split(hostNames(hosts), ", ")) },
-		"gitText":      wire.GitKeyUsers,
-		"gitKey":       func(users []string) bool { return wire.GitUsers(users) },
-		"hostNames":    hostNames,
+		"cloudText": wire.CloudOfText,
+		"cloudKey":  wire.CloudOfKey,
+		"cloudRow":  cloudRow,
+		// A key that signs files, from its user and the names of its servers (wire/signing.go):
+		// signText reads an approval's signed text, signKey a key's, signRow a row of Servers.
+		"signText":       wire.SignOfText,
+		"signKey":        wire.SignOfKey,
+		"signRow":        signRow,
+		"namespaces":     namespaces,
+		"hostNamespaces": func(hosts []wire.HostAddr) string { return namespaces(strings.Split(hostNames(hosts), ", ")) },
+		"accounts":       accounts,
+		"list":           func(s ...string) []string { return s },
+		"hostAccounts":   func(hosts []wire.HostAddr) string { return accounts(strings.Split(hostNames(hosts), ", ")) },
+		"gitText":        wire.GitKeyUsers,
+		"gitKey":         func(users []string) bool { return wire.GitUsers(users) },
+		"hostNames":      hostNames,
 		"gitRow": func(as []wire.UIHostAs) bool {
 			return len(as) > 0 && !slices.ContainsFunc(as, func(a wire.UIHostAs) bool { return a.User != wire.GitUser })
 		},
@@ -119,6 +126,9 @@ func usersWords(user string) string {
 func opens(hosts []wire.HostAddr, users []string) string {
 	if wire.CloudOfKey(users, hosts) != "" {
 		return "AWS account " + accounts(strings.Split(hostNames(hosts), ", "))
+	}
+	if wire.SignOfKey(users, hosts) {
+		return "signing files as " + namespaces(strings.Split(hostNames(hosts), ", "))
 	}
 	if wire.GitUsers(users) && !mixed(hosts) {
 		return hostNames(hosts) + ", for git"
@@ -278,6 +288,18 @@ func accounts(servers []string) string {
 func cloudRow(name string, as []wire.UIHostAs) bool {
 	return wire.AWSAccount(name) != "" && len(as) > 0 &&
 		!slices.ContainsFunc(as, func(a wire.UIHostAs) bool { return a.User != wire.AWSUser })
+}
+
+// namespaces is what a signing key's servers stand for, for a person.
+func namespaces(servers []string) string {
+	return strings.Join(wire.SignNamespaces(servers), ", ")
+}
+
+// signRow says whether a row of the Servers page is what a key signs files as: its name is
+// one, and every key that has it does so as the user that signs.
+func signRow(name string, as []wire.UIHostAs) bool {
+	return wire.SignNamespace(name) != "" && len(as) > 0 &&
+		!slices.ContainsFunc(as, func(a wire.UIHostAs) bool { return a.User != wire.SignUser })
 }
 
 func mixed(hosts []wire.HostAddr) bool {
@@ -626,8 +648,8 @@ func (u *ui) page(name, title string) http.HandlerFunc {
 func hostSummary(hosts []wire.UIHost) map[string]int {
 	out := map[string]int{"total": len(hosts), "installed": 0, "refused": 0, "unreachable": 0, "unchecked": 0}
 	for _, h := range hosts {
-		if cloudRow(h.Name, h.As) {
-			out["total"]-- // an account at a cloud is not a server, and is never checked
+		if cloudRow(h.Name, h.As) || signRow(h.Name, h.As) {
+			out["total"]-- // an account at a cloud, or what a key signs as, is not a server, and is never checked
 			continue
 		}
 		state := "unchecked"

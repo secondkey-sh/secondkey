@@ -62,10 +62,13 @@ type heldKey struct {
 	// sign; nil is any program. The key locks when it quits.
 	who *anchor
 	// servers: every server the signed text names for this unlock. cloud: which cloud that text
-	// is for, if any; such an unlock signs no login. session: the credentials the cloud gave
+	// is for, if any; such an unlock signs no login. signs: that text is for signing files, in
+	// the namespaces its servers name; such an unlock signs no login either, and no other
+	// unlock signs a file. session: the credentials the cloud gave
 	// for this unlock, kept to hand out again until sessionEnds, and forgotten with the key.
 	servers     []string
 	cloud       string
+	signs       bool
 	session     *wire.CloudCredentials
 	sessionEnds time.Duration
 }
@@ -745,6 +748,7 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	}
 	if !ok.Users.PerServer() {
 		h.cloud = wire.CloudOf(ok.Users.All, ok.Servers)
+		h.signs = wire.SignOf(ok.Users.All, ok.Servers)
 	}
 	if ok.Opened {
 		h.opened = ok.Mark
@@ -759,7 +763,7 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	}
 	// With the key unlocked, read what the hosts' logs say about logins since last time, and
 	// pick new halves, so a broker half that leaked before this unlock is worth nothing.
-	if h.cloud == "" {
+	if h.cloud == "" && !h.signs {
 		defer func() { go a.readLogs(h) }()
 	}
 	defer func() { go a.resplit(h) }()
@@ -858,7 +862,9 @@ func (ac *agentConn) List() ([]*agent.Key, error) {
 	var out []*agent.Key
 	listed := map[string]bool{}
 	for _, h := range ac.a.held {
-		if listed[h.name] || h.cloud != "" {
+		// Neither a key for a cloud account nor one that signs files is offered to ssh, which
+		// would try each on every server.
+		if listed[h.name] || h.cloud != "" || h.signs {
 			continue
 		}
 		listed[h.name] = true
@@ -885,7 +891,7 @@ func (ac *agentConn) List() ([]*agent.Key, error) {
 	// the comment, which says what to do. Unlisted, ssh tries the .pub file as a private key and
 	// says only "invalid format".
 	for _, m := range ac.a.c.LocalKeys() {
-		if listed[m.Name] || m.PublicKey == "" || m.Cloud() != "" {
+		if listed[m.Name] || m.PublicKey == "" || m.NoServers() {
 			continue
 		}
 		if pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(m.PublicKey)); err == nil {
@@ -979,13 +985,33 @@ func (ac *agentConn) sign(key ssh.PublicKey, data []byte, mayAsk bool) (*ssh.Sig
 		return nil, err
 	}
 	report := wire.KeySigned{Grant: grant, Host: ac.host, User: loginUser(data)}
-	a.logf("signed a login with key %s (grant %s) host=%q user=%q", name, grant, report.Host, report.User)
+	if ns, ok := wire.FileSignature(data); ok {
+		// A file signed: the broker's log has it under the namespace, as it has a login under
+		// its server. Which file is not something the agent is told; it sees only a hash.
+		report = wire.KeySigned{Grant: grant, Host: wire.SignServer(ns), User: wire.SignUser}
+		a.logf("signed a file as %s with key %s (grant %s)", ns, name, grant)
+	} else {
+		a.logf("signed a login with key %s (grant %s) host=%q user=%q", name, grant, report.Host, report.User)
+	}
 	go func() { _, _ = a.c.call("POST", "/v1/keys/"+name+"/signed", report, nil) }()
 	return sig, nil
 }
 
 // refusal says why one unlock does not allow signing data on this connection, or "".
 func (ac *agentConn) refusal(h *heldKey, data []byte) string {
+	if h.signs {
+		// What the approver was shown is "sign files as <namespace>". The namespace is inside
+		// what the chip signs, so it is read from there and not from what the program says.
+		ns, ok := wire.FileSignature(data)
+		if !ok {
+			return "key " + h.name + " signs files (ssh-keygen -Y sign, or secondkey sign file), and signs no login"
+		}
+		server := wire.SignServer(ns)
+		if !slices.Contains(h.servers, server) || (h.only != nil && !h.only[server]) {
+			return "the unlock of key " + h.name + " is not for signing files as " + ns
+		}
+		return ""
+	}
 	if h.cloud != "" {
 		// What the approver was shown is a cloud account, not a login to a server.
 		return "key " + h.name + " is for a cloud account and signs no login"
@@ -1103,8 +1129,8 @@ func (a *KeyAgent) scanHosts() map[string][]string {
 	var wg sync.WaitGroup
 	seen := map[string]bool{}
 	for _, m := range a.c.LocalKeys() {
-		if m.Cloud() != "" {
-			continue // an account at a cloud has no host key to learn
+		if m.NoServers() {
+			continue // an account at a cloud, or a namespace, has no host key to learn
 		}
 		for _, h := range m.Hosts {
 			if seen[h.Name] {

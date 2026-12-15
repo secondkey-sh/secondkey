@@ -713,6 +713,81 @@ than the key is declared for is not stored.
 
 Azure and Databricks are planned the same way and are not built.
 
+## Signing files
+
+A key can sign files instead of logging in to servers: a release, a manifest, anything whose
+reader should know it came from you. The signature is the one `ssh-keygen -Y sign` makes, so it
+is checked anywhere with `ssh-keygen -Y verify` and no SecondKey.
+
+```
+secondkey sign add release --as secondkey-release
+```
+
+`--as` is the namespace: what the signatures are for, as `ssh-keygen`'s `-n`. A signature made
+for one namespace does not check for another. The steps are the usual ones. The policy (with
+`sudo`) gets a key whose one user is `sign` and whose one "server" is the namespace, named
+`sign-secondkey-release`. The local agent makes the key and you confirm it on your phone. The
+command then prints the line for whoever checks the signatures, which
+`secondkey sign signers release` prints again:
+
+```
+secondkey-release namespaces="secondkey-release" ecdsa-sha2-nistp256 AAAA...
+```
+
+To sign:
+
+```
+secondkey sign file release SecondKey-1.0.0.pkg     # writes SecondKey-1.0.0.pkg.sig
+```
+
+A locked key asks for an unlock first, for five minutes unless `--for` or the key's usual time
+says otherwise, and the command waits for the approval: your passkey, or Touch ID on the Mac.
+The request says **Sign files as secondkey-release**. While the key is unlocked, more files are
+signed without asking again. `secondkey lock release` locks it sooner. A script or an AI agent
+has no terminal and must say why, with `--reason`.
+
+**In the app**, **Add** then **Key that signs files…** does the same steps: a name, what it
+signs as, the administrator dialog for the policy, and your passkey to confirm the key. The
+key's page shows the line for a signers file with a button to copy it, and **Sign files…**,
+which asks for the files and opens a terminal window on `secondkey sign file`; the unlock is
+for that one command and ends with it. The app signs nothing itself and is given no secret.
+
+And to check, with that line in a file called `signers`:
+
+```
+ssh-keygen -Y verify -f signers -I secondkey-release -n secondkey-release -s FILE.sig < FILE
+```
+
+How it is held together:
+
+- The key is marked only by what an approval already signs: the user `sign` and servers named
+  `sign-<namespace>`. Nothing else says what kind of key it is, so the broker cannot turn a key
+  for servers into one that signs, or the other way round, without a passkey seeing it.
+- The local agent reads what it is asked to sign. Under an unlock of such a key it signs only
+  what OpenSSH has a key sign for a file, and only for a namespace the approval names. It signs
+  no login. Under an unlock for servers or for a cloud account it signs no file.
+- The key is not offered to `ssh`, is written into no `ssh_config` and is on no server. That is
+  also why `ssh-keygen -Y sign` cannot use it directly: `ssh-keygen` signs through an agent only
+  with a key the agent lists, and a listed key is offered to every server `ssh` logs in to.
+  `secondkey sign file` asks the local agent for the same signature and writes the same file.
+- Each signature is reported to the broker for the audit log, with the namespace.
+
+What it does not do, which the pages, the app and the command say as well:
+
+- **It does not choose what is signed.** The approval is for a time, not for a file. While the
+  key is unlocked, the program it is unlocked for can sign any file in that namespace, and the
+  approver is not shown the files. The Mac sees only a file's hash, so the audit log says that
+  a file was signed and not which. Unlock it for minutes, and lock it when the signing is done.
+- **A signature cannot be taken back.** Locking stops new ones. One that was made stays good
+  for as long as the key's line is in somebody's signers file.
+- **The key cannot be copied or backed up.** It works only in this Mac's chip. If the Mac is
+  lost, so is the key. Whoever checks the signatures should accept a second key as well, kept
+  somewhere else, for anything that must outlive this Mac.
+- **git's commit signing is not set up by this.** git signs through `ssh-keygen`, which cannot
+  reach a key the agent does not list.
+
+SecondKey's own releases are signed this way: see Releases below.
+
 ## Which programs may use an unlocked key
 
 Every program of yours can reach the agent's socket. So, before this, one approval let them all
@@ -1243,8 +1318,7 @@ again, which `releases/latest/download/` serves for the newest release. The mani
 then the package against its digest, so an older signed package cannot be passed off under a
 newer version. (`SecondKey-VERSION.pkg.sig`, a signature of the package alone, is kept for the
 0.6.0 app.) `packaging/macos/release.sh
-VERSION` builds the package, signs it with the release key (`ssh-keygen -Y sign`, a key in a
-file with a passphrase, `~/.ssh/secondkey-release` by default), writes `latest.json`, fills the
+VERSION` builds the package, signs it with the release key, writes `latest.json`, fills the
 moves the pages to the new version, and publishes with one `git push` over ssh, so the release
 Mac holds no GitHub token: the tag `vVERSION` on the commit it is on (which must be committed
 and pushed), and a branch of the signed files. A workflow on GitHub
@@ -1258,8 +1332,21 @@ what an earlier run left in `dist/release`, without building or signing again. V
 and older ask an earlier release site, which gets no new releases: upgrade those once with the
 `curl` command below, and from then on the app finds new releases by itself. The documentation site,
 `https://secondkey.secondstack.ai`, is `site/` in the repository, published on GitHub Pages
-with each push, with the key filled into `install.sh` (`.github/workflows/pages.yml`). The public half is in `packaging/macos/release-signers`; the app and `install.sh`
-carry it.
+with each push, with the keys filled into `install.sh` (`.github/workflows/pages.yml`). The public halves are in `packaging/macos/release-signers`, one to a line; the app and `install.sh`
+carry them, and take a release signed with any of them.
+
+The release key can be a SecondKey key that signs files (see Signing files above), made with
+`secondkey sign add release --as secondkey-release`: then `release.sh` asks for one unlock,
+approved with Touch ID or a passkey, signs the package and the manifest under it, and locks the
+key again. No passphrase is typed. It uses that key when its line is in `release-signers` and
+in the copy the app installed on the release Mac carries, and
+otherwise a key in a file with a passphrase (`~/.ssh/secondkey-release`, or
+`SECONDKEY_RELEASE_KEY`). Two things to know. A Mac takes a release only from a key its
+installed app carries, so a new line in `release-signers` must first go out in a release signed
+with a key that is there already; releases after that one may be signed with the new key. And
+the chip's key cannot be backed up, so the key in the file stays in `release-signers` and is
+kept off the Mac, for the day the Mac is lost. For the ten minutes of that unlock the terminal
+tab `release.sh` runs in could sign other files as a release too.
 
 `curl -fsSL https://secondkey.secondstack.ai/install.sh | sh` installs or upgrades: it checks the
 newest manifest's signature (or that of `-s -- --version X`), downloads the package, checks its
@@ -1273,8 +1360,9 @@ GitHub release or the site, cannot get a package installed through them. On a fi
 though, `install.sh` itself comes from the site, so you trust the site (and the GitHub account
 that publishes it) for the key it carries; the key is also in
 the repository to compare. Once the app is installed, it checks every download against the key it
-was installed with. The package has no Apple signature, and the key is in a file on the release
-Mac: whoever has that file and its passphrase can make releases.
+was installed with. The package has no Apple signature. Whoever can sign with a key in `release-signers` can make
+releases: for the key in the chip, a program on the release Mac during an unlock of it; for a
+key in a file, whoever has the file and its passphrase.
 - **Settings, This Mac** names the Mac for people: your other Macs and its own app show that
   name (`secondkey name "Office Mac"` in a terminal). It is a label kept by the broker, written
   to the audit log. The agent's name in the policy stays: approvals, the approval pages and the

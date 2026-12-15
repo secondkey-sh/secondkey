@@ -806,8 +806,8 @@ func writeSSHConfig(home string) error {
 	// Hosts an enclave key is installed on are always listed: the key is offered through the
 	// local agent, which has it only while a grant is live, so outside one the login just fails.
 	for _, m := range knownKeys(home) {
-		if !wire.ValidName(m.Name) || m.Cloud() != "" {
-			continue // a key for a cloud account is nothing ssh connects with
+		if !wire.ValidName(m.Name) || m.NoServers() {
+			continue // a key for a cloud account, or one that signs files, is nothing ssh connects with
 		}
 		for _, h := range m.Hosts {
 			e := at(h)

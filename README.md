@@ -105,6 +105,8 @@ secondkey key move-server fleet db1       # give db1 a new key of its own (or --
 secondkey import                          # bring servers in from ~/.ssh/config (or --config FILE)
 secondkey git add github                  # a key for git push and pull on GitHub (or gitlab, or a host)
 secondkey aws add                         # a key for an AWS account: the aws command gets credentials while it is unlocked
+secondkey sign add release --as NAMESPACE # a key that signs files and logs in nowhere
+secondkey sign file release FILE          # sign a file as ssh-keygen -Y sign does: FILE.sig, after you approve an unlock
 secondkey servers                         # each server, its keys, and where it is written down
 secondkey trust list | trust hosts        # the passkeys and the server host keys this Mac trusts
 packaging/macos/build-app.sh              # the menu bar app, dist/SecondKey.app (below)
@@ -179,6 +181,14 @@ key is unlocked for the program that asks, and made to end with the unlock. This
 a login to a server in one way, and the pages say so: the program is handed the credentials, so
 it can copy them, and a copy works until it ends by itself (never sooner than 15 minutes after
 it was made), also after you lock the key. The broker never sees the access key.
+
+And a key can **sign files**: **Add**, **Key that signs files…** in the app, or
+`secondkey sign add NAME --as NAMESPACE`. It logs in nowhere. `secondkey sign file NAME FILE`
+writes `FILE.sig`, the signature `ssh-keygen -Y sign` makes, which `ssh-keygen -Y verify` checks
+anywhere. Each unlock needs an approval like any other, and is for a time, not for a file:
+while the key is unlocked, the program it is unlocked for can sign any file in that namespace,
+you are not shown which, and a signature cannot be taken back. SecondKey's own releases are
+signed with such a key, approved with Touch ID.
 
 When you work at the Mac you can approve there instead: turn on **Touch ID** in the menu bar
 app's Settings and allow it once with your passkey on the Passkeys page, after comparing a code.
@@ -380,6 +390,10 @@ from the Mac's console. A notification's link opens the request it is about.
   approves only with Touch ID, if you turned it on and a passkey allowed it. The installer package puts it in `/Applications`, owned by root; it is signed
   ad hoc.
 - **Keys for git hosts**: `secondkey git add github|gitlab|HOST`, and git hosts in `import`.
+- **Keys that sign files**: `secondkey sign add`, `sign file` and `sign signers`, and **Key that
+  signs files…** in the app's Add menu, with **Sign files…** on the key's page. The local agent
+  signs only OpenSSH's file signature, only for a namespace the approval names, and no login
+  with such a key. `packaging/macos/release.sh` signs releases with one.
 - **Keys for AWS accounts**: `secondkey aws add`, and **AWS account…** in the app's Add menu,
   with Replace and Forget on the key's page. An IAM user's access key is kept encrypted to
   the chip, and the `aws` command (Terraform and the SDKs too) gets credentials that end with

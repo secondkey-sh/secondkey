@@ -571,8 +571,8 @@ func SetUsers(path, name string, users []string) error {
 			return fmt.Errorf("bad user name %q", u)
 		}
 	}
-	if len(users) == 1 && (users[0] == wire.GitUser || users[0] == wire.AWSUser) {
-		return fmt.Errorf("%s alone is the user of a key for git hosts or AWS; such a key is made with secondkey git add or secondkey aws add", users[0])
+	if len(users) == 1 && (users[0] == wire.GitUser || users[0] == wire.AWSUser || users[0] == wire.SignUser) {
+		return fmt.Errorf("%s alone is the user of a key for git hosts, for AWS or for signing files; such a key is made with secondkey git add, secondkey aws add or secondkey sign add", users[0])
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {
@@ -596,11 +596,14 @@ func SetUsers(path, name string, users []string) error {
 	return fmt.Errorf("could not find the users line of key %s in the policy file, or it spans several lines; change it there by hand", name)
 }
 
-// fixedUsers refuses a key whose users mark what it is for: git hosts or an AWS account.
+// fixedUsers refuses a key whose users mark what it is for: git hosts, an AWS account or
+// signing files.
 func fixedUsers(k *Key) error {
 	switch {
 	case wire.CloudOf(k.Users, k.HostNames) != "":
 		return fmt.Errorf("key %s is for an AWS account: its one user is %s, and that does not change", k.Name, wire.AWSUser)
+	case wire.SignOf(k.Users, k.HostNames):
+		return fmt.Errorf("key %s signs files: its one user is %s, and that does not change", k.Name, wire.SignUser)
 	case wire.GitUsers(k.Users):
 		return fmt.Errorf("key %s is for git hosts: its one user is %s, and that does not change", k.Name, wire.GitUser)
 	}

@@ -173,6 +173,13 @@ func ParseKeyUsers(text string) (*KeyUsers, error) {
 // OpensText says which servers a key opens as whom, for a person: "web1, web2 as root" or
 // "web1, web2 as root; proxy as ubuntu". users are the key's, for servers that name none.
 func OpensText(hosts []HostAddr, users []string) string {
+	if SignOfKey(users, hosts) {
+		names := make([]string, len(hosts))
+		for i, h := range hosts {
+			names[i] = h.Name
+		}
+		return "signing files as " + strings.Join(SignNamespaces(names), ", ")
+	}
 	if CloudOfKey(users, hosts) != "" {
 		accounts := make([]string, len(hosts))
 		for i, h := range hosts {

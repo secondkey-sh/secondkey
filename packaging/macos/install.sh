@@ -19,7 +19,8 @@ set -eu
 SITE=https://secondkey.secondstack.ai
 # Where the packages and their signed manifests are: one GitHub release per version, tagged vVERSION.
 RELEASES=${SECONDKEY_RELEASES:-https://github.com/secondkey-sh/secondkey/releases}
-# Filled in by packaging/macos/release.sh from packaging/macos/release-signers.
+# Filled in by .github/workflows/pages.yml from packaging/macos/release-signers: one key to a
+# line. A release signed with any of them is taken.
 SIGNERS='@SIGNERS@'
 
 die() { printf 'secondkey install: %s\n' "$1" >&2; exit 1; }

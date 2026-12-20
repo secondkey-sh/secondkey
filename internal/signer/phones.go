@@ -37,11 +37,12 @@ import (
 // at first use.
 //
 // What a phone can do is no more than a passkey can: approve a waiting unlock on all the
-// servers asked or fewer of them, for the time asked or a shorter one, and deny one. It starts
-// no unlock, approves no certificate, confirms no key and changes nothing else. It reads what
-// the approval site shows of keys and Activity (phonekeys.go), by name, never an address, a host
-// key or anything that unlocks. The calls it may make are the cases of phoneCall, and a test
-// holds that list.
+// servers asked or fewer of them, for the time asked or a shorter one, and deny one, with Face
+// ID; and lock a key with a tap, with no face, as the console takes access away with no passkey
+// (phoneLock): a lock only ends access. It starts no unlock, approves no certificate, confirms
+// no key and changes nothing else. It reads what the approval site shows of keys and Activity
+// (phonekeys.go), by name, never an address, a host key or anything that unlocks. The calls it
+// may make are the cases of phoneCall, and a test holds that list.
 
 // Phone is one paired iPhone.
 type Phone struct {
@@ -329,6 +330,8 @@ func (c *Core) phoneCall(ctx context.Context, req *channel.Request) (int, any) {
 		return c.phoneApprove(req.Phone, req.Body)
 	case "deny":
 		return c.phoneDeny(req.Phone, req.Body)
+	case "lock":
+		return c.phoneLock(req)
 	case "push":
 		return c.phonePush(req.Phone, req.Body)
 	case "remove":
@@ -599,6 +602,8 @@ func (c *Core) phoneListLocked(name string) wire.PhoneList {
 	// What only the approval site answers, as numbers: the phone answers none of it.
 	n := c.waitingLocked()
 	out.KeysWaiting, out.SiteRequests, out.Findings = n.KeysWaiting, n.SiteRequests, n.Findings
+	// The keys' name, so that one wait on the list hears that they changed too.
+	out.KeysHave = c.phoneKeysLocked(name).Have
 	h := sha256.New()
 	for _, w := range out.Requests {
 		fmt.Fprintf(h, "%s %t\n", w.Request.ID, w.Ready)
@@ -612,6 +617,7 @@ func (c *Core) phoneListLocked(name string) wire.PhoneList {
 	if out.Findings > 0 {
 		fmt.Fprintf(h, "findings %d\n", out.Findings)
 	}
+	fmt.Fprintf(h, "keys %s\n", out.KeysHave)
 	out.Have = hex.EncodeToString(h.Sum(nil)[:8])
 	return out
 }
@@ -802,6 +808,71 @@ func (c *Core) phoneDeny(name string, body []byte) (int, any) {
 		return 500, errBody("%v", err)
 	}
 	return 200, struct{}{}
+}
+
+// phoneLock ends every live unlock of one key of one Mac, on the device key's signature alone:
+// the opened one not taken up yet too, as locking a key from its card on the pages does, and
+// no other key's. Taking access away needs no face, as at the console it needs no passkey; the
+// owner chose that, knowing that whoever holds the unlocked phone can lock every key. That
+// stops work and opens nothing.
+//
+// The call is the phone's word and the broker's, not the Mac's: the Mac's agent locks when the
+// broker no longer lists the unlock, at its next sync. A carrier may drop the call, or hold it
+// back for up to the minute the signer takes a call's time within; a late lock could end an
+// unlock approved in that minute, which only takes access away.
+//
+// The audit log has the call as the phone signed it before any unlock ends, so a reader can
+// check that this phone's device key asked for this lock (phone_lock), and each unlock ended
+// names "a tap on" the phone, never Face ID or a passkey.
+func (c *Core) phoneLock(req *channel.Request) (int, any) {
+	var in wire.PhoneLock
+	if err := decodeStrict(req.Body, &in); err != nil {
+		return 400, errBody("bad request body: %v", err)
+	}
+	if !wire.ValidName(in.Agent) || !wire.ValidName(in.Key) {
+		return 400, errBody("a key or a Mac is named by letters, digits, dots, dashes and underscores")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.allowedPhoneLocked(req.Phone)
+	if p == nil {
+		return 403, errBody("no passkey has allowed this phone yet; allow it on the Passkeys page")
+	}
+	if pk := c.pol.Key(in.Key); pk == nil || pk.Agent != in.Agent || c.pol.Agent(in.Agent) == nil {
+		return 404, errBody("there is no key %s on %s", in.Key, in.Agent)
+	}
+	var ids []string
+	for _, g := range c.st.Grants {
+		if g.Mode == policy.ModeKey && g.Key == in.Key && g.Agent == in.Agent && g.Parent == "" && c.liveLocked(g) {
+			ids = append(ids, g.ID)
+		}
+	}
+	sort.Strings(ids)
+	if ids == nil {
+		ids = []string{}
+	}
+	if err := c.log.Append("phone_lock", map[string]any{
+		"phone": req.Phone, "code": p.code(), "agent": in.Agent, "key": in.Key, "grants": ids, "face_id": false,
+		"device": phoneCallEvidence(p, req),
+	}); err != nil {
+		return 500, errBody("audit log: %v", err)
+	}
+	for _, id := range ids {
+		if err := c.endWithLocked(id, wire.PhoneLocker(req.Phone), map[string]any{"phone": req.Phone}); err != nil {
+			return 500, errBody("%v", err)
+		}
+	}
+	return 200, wire.PhoneLocked{Ended: len(ids)}
+}
+
+// phoneCallEvidence is a phone's call as its device key signed it: with these a reader of the
+// audit log can work channel.Request.SigningBytes out again and check the signature against the
+// device key. The reply key is a one-time key and opens nothing now.
+func phoneCallEvidence(p *Phone, req *channel.Request) map[string]any {
+	return map[string]any{
+		"device_key": p.DeviceKey, "op": req.Op, "body": string(req.Body), "ts": req.Time, "nonce": req.Nonce,
+		"reply": req.Reply, "signature": req.Signature,
+	}
 }
 
 // phoneBeginLocked writes the intent of allowing or removing a phone. Both name its keys by

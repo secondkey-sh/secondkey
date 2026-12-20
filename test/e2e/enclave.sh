@@ -643,6 +643,7 @@ unlock fleet --for 1m --reason "before a passkey allowed the phone" || exit 1
 prints  "until then the phone is told of no request"       "" tp list
 refused "and approves none"                                tp approve "$ID"
 prints  "a phone no passkey allowed reads no key and no Activity" "read" sh -c "'$BIN/testphone' --phone '$W/testphone.json' keys && '$BIN/testphone' --phone '$W/testphone.json' activity && echo read"
+says    "nor locks a key"                                  "no passkey has allowed this phone" tp --agent mac lock fleet
 refused "the page cannot allow it under another code"      tk --code 0000-0000 allowphone iphone
 works   "the approver allows the phone with the passkey"   tk --code "$PHCODE" allowphone iphone
 says    "now the phone is told of the request, as asked"   "$ID key fleet on box,box2 as $ME for 1m0s, asked by mac: before a passkey allowed the phone" tp list
@@ -686,7 +687,16 @@ says    "with the phone's code and its signature"          "\"face_id\":\"$PHCOD
 says    "the first page says who approved"                 "Face ID on iphone" page /
 says    "the phone reads the keys, and sees fleet unlocked by its Face ID until a time" "; unlocked by Face ID on iphone until " tp keys fleet
 says    "the phone reads Activity, and finds the unlock it approved" "$ID key fleet on box,box2 by mac: live, decided by Face ID on iphone (approved with Face ID)" tp activity
-"$SK" lock fleet >/dev/null
+# A lock from the phone is a tap, with no Face ID: the broker ends the unlock, and the Mac's agent
+# locks the key at its next sync with the broker, every five seconds.
+LOCK_AT=$(date +%s)
+says    "the phone locks fleet with a tap, no Face ID"     "locked fleet on mac: 1 unlocks ended" tp lock fleet
+if until_ok 10 locked; then ok "the Mac locks the key within ten seconds ($(( $(date +%s) - LOCK_AT ))s)"; else bad "the Mac still holds the key ten seconds after the phone locked it"; tail -3 "$W/agent.log"; fi
+works   "a login with that key is then refused"            denied
+says    "the agent's log says the broker no longer lists it" "the broker no longer lists the grant" cat "$W/agent.log"
+says    "the audit log names the phone that locked it"     '"face_id":false,"grants":["'"$ID"'"],"key":"fleet","phone":"iphone"' cat "$W/state/audit.log"
+says    "and the unlock as ended by a tap on it"           '"by":"a tap on iphone","grant":"'"$ID"'","phone":"iphone"' cat "$W/state/audit.log"
+says    "the Activity page says who locked it"             "revoked by a tap on iphone" page /activity
 says    "and then sees it locked"                          "fleet on mac: ready, this phone can approve it on box,box2 as $ME; locked" tp keys fleet
 if [ "$RELAY" != off ]; then
   # Once nothing waits, the app's notification is replaced, quietly, under the same collapse id.
@@ -738,7 +748,9 @@ if [ "$RELAY" != off ]; then
   prints "and ssh logs in"                                 "$ME" login id -un
   says  "through the relay, the phone reads the key unlocked, with its time" "; unlocked by Face ID on iphone until " tpr keys fleet
   says  "and the Activity of that key, with the unlock it approved" "$ID key fleet on box,box2 by mac: live, decided by Face ID on iphone (approved through the relay)" tpr --key fleet activity
-  "$SK" lock fleet >/dev/null
+  says  "through the relay, the phone locks it with a tap" "locked fleet on mac: 1 unlocks ended" tpr lock fleet
+  if until_ok 10 locked; then ok "and the Mac locks the key within ten seconds"; else bad "the Mac still holds the key after the phone locked it through the relay"; tail -3 "$W/agent.log"; fi
+  works "a login with it is refused"                       denied
   if grep -qE "fleet|approved through|iphone|$ME" "$W/relay.log"; then bad "the relay wrote something of a call"; cat "$W/relay.log"; else ok "the relay learnt nothing of the request it carried"; fi
   says  "the console turns the way through the relay off"  "no longer connects to the relay" "$SK" admin phone reach off
   if until_fails 10 tpr status; then ok "then the relay carries nothing to this Mac"; else bad "a call still got through the relay"; fi

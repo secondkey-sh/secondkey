@@ -40,6 +40,10 @@ public enum PhoneError: Error, Equatable {
     /// "Update SecondKey on the Mac to see its keys here", and lead to the approval site, which
     /// shows them. Waiting requests are read and approved as before.
     case macTooOldToRead
+    /// The Mac's SecondKey is from before a phone could lock a key: say "Update SecondKey on the
+    /// Mac to lock keys here", and lead to the approval site, where the key's card locks it, or
+    /// to `secondkey lock NAME` at the Mac. Nothing was locked.
+    case macTooOldToLock
     /// A key or a Mac to read of that is not a name. Nothing was asked.
     case notAName
     /// Not a pairing code, with why.

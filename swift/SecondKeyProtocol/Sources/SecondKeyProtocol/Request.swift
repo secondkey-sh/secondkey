@@ -152,11 +152,16 @@ public struct PhoneList: Decodable, Equatable {
     /// How many logins without an unlock stand that nobody has dismissed. A number, nothing of
     /// a login: the app only leads to the approval site, where they are shown.
     public var findings: Int
+    /// The `have` of the keys as they are now (`PhoneKeys.have`), and part of this list's own
+    /// `have`: an app that waits on the list hears that the keys changed too, and then calls
+    /// `keys()` with no wait. Empty from a Mac from before, and for a phone no passkey allowed.
+    public var keysHave: String
 
     enum CodingKeys: String, CodingKey {
         case requests, have, findings
         case keysWaiting = "keys_waiting"
         case siteRequests = "site_requests"
+        case keysHave = "keys_have"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -165,6 +170,7 @@ public struct PhoneList: Decodable, Equatable {
         keysWaiting = try c.decodeIfPresent(Int.self, forKey: .keysWaiting) ?? 0
         siteRequests = try c.decodeIfPresent(Int.self, forKey: .siteRequests) ?? 0
         findings = try c.decodeIfPresent(Int.self, forKey: .findings) ?? 0
+        keysHave = try c.decodeIfPresent(String.self, forKey: .keysHave) ?? ""
     }
 }
 

@@ -328,6 +328,17 @@ func (p *Phone) Push(address, env string) error {
 	return p.Call("push", wire.PhonePush{Address: address, Env: env}, nil)
 }
 
+// Lock ends every unlock of one key of one Mac now, as the app does with a tap: the device key
+// signs the call, and no face. It returns how many unlocks it ended.
+func (p *Phone) Lock(agent, key string) (int, error) {
+	if !wire.ValidName(agent) || !wire.ValidName(key) {
+		return 0, errors.New("a key or a Mac is named by letters, digits, dots, dashes and underscores")
+	}
+	var out wire.PhoneLocked
+	err := p.Call("lock", wire.PhoneLock{Agent: agent, Key: key}, &out)
+	return out.Ended, err
+}
+
 // Remove unpairs the phone.
 func (p *Phone) Remove() error { return p.Call("remove", nil, nil) }
 

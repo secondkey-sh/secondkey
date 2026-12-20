@@ -23,8 +23,9 @@ func main() {
 	at := flag.String("url", "", "reach the broker at this address in place of the pairing code's")
 	relayed := flag.Bool("relay", false, "reach the Mac only through the relay, as a phone that cannot reach the Mac's own address does")
 	ofKey := flag.String("key", "", "activity: of this key only")
+	onAgent := flag.String("agent", "", "lock: the key on this Mac, without reading the keys first")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: testphone [flags] pair LINK | status | list | keys [KEY] | activity | approve ID | deny ID | forge ID | push ADDRESS | push off | remove")
+		fmt.Fprintln(os.Stderr, "usage: testphone [flags] pair LINK | status | list | keys [KEY] | activity | lock KEY | approve ID | deny ID | forge ID | push ADDRESS | push off | remove")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -163,6 +164,26 @@ func main() {
 		if act.More {
 			fmt.Println("older stories are on the approval site")
 		}
+	case "lock":
+		// As the app does from a key's row: the Mac it is on, from the keys as told, and a tap.
+		name := arg()
+		var keys wire.PhoneKeys
+		if *onAgent == "" {
+			keys, err = p.Keys("", 0)
+			check(err)
+		}
+		agent := *onAgent
+		for _, k := range keys.Keys {
+			if k.Name == name {
+				agent = k.Agent
+			}
+		}
+		if agent == "" {
+			check(fmt.Errorf("this phone is told of no key %s", name))
+		}
+		n, err := p.Lock(agent, name)
+		check(err)
+		fmt.Printf("locked %s on %s: %d unlocks ended\n", name, agent, n)
 	case "approve":
 		w := find(arg())
 		var only []string

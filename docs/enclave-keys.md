@@ -370,7 +370,8 @@ made. So the app can refuse an unlock and cannot cause one that was not asked fo
 faces enrolled when they were made and no passcode in its place: one signs approvals, and the
 box key opens the phone's copies of halves. Add a face later and both keys are gone, and the
 phone has to be paired again. The third, the device key, needs no face. It signs the phone's
-calls, so the signer knows which phone is calling; it reads, and approves nothing.
+calls, so the signer knows which phone is calling; it reads, and it locks a key with a tap, and
+approves nothing.
 
 **Pairing.** A passkey comes first. A phone approves only after one of your passkeys allowed
 it, and only while that passkey stays, so a broker with no passkey gives no pairing code and
@@ -406,8 +407,9 @@ Macs have a phone in common. Two Macs that share one broker need one pairing, as
 **What the phone can do.** Less than a passkey. It is told of the unlocks of keys that wait,
 with exactly the facts the request's hash covers and nothing else. It can approve one, on all
 the servers asked for or fewer of them, for the time asked or one of the shorter times the
-pages offer, never longer. It can deny one, as a whole. It starts no unlock, approves no
-certificate, confirms no key, and changes nothing. The servers you choose are written into
+pages offer, never longer. It can deny one, as a whole. It can lock a key, with a tap and no
+Face ID (below). It starts no unlock, approves no certificate, confirms no key, and changes
+nothing else. The servers you choose are written into
 the text Face ID signs, as the approval pages write them, and the Mac reads them from there.
 A Mac whose SecondKey is older than this refuses fewer servers from a phone: the app then
 says to update SecondKey on the Mac, and all the servers, or the approval site, still work.
@@ -439,8 +441,30 @@ It is told names only: no server's address or port, no host key, no line for `au
 no fingerprint or code, and nothing that unlocks. Nothing it reads is part of an approval: the
 request it approves is shown from the request's own facts, which the request hash covers. The
 calls a phone may make are a closed list in the signer, which a test holds: it can read, approve
-or deny a waiting unlock, and look after its own pairing and notifications. It cannot hand a key
-over, add a server, change a passkey or lock a key.
+or deny a waiting unlock, lock a key, and look after its own pairing and notifications. It
+cannot hand a key over, add a server or change a passkey.
+
+**Locking a key from the phone.** A key that is unlocked can be locked from the app with a tap,
+and no Face ID, through the relay too. It is like the console, where taking access away needs no
+passkey: a lock only ends access, it never gives any. The app's call names the Mac and the key,
+and the signer ends every unlock of that one key on that Mac, the one started on the approval
+site and not taken up by the Mac yet included, and no other key's. A request that waits is not
+touched: deny it with Face ID. Only a phone a passkey allowed may lock; any other is refused.
+
+The audit log has a `phone_lock` entry before the answer goes back: the phone's name and code,
+the Mac, the key, the unlocks it ends, `"face_id": false`, and the call as the phone's device key
+signed it, with that signature, so anyone can check which phone asked. Each unlock ended is
+logged as ended by "a tap on" the phone, never as Face ID or a passkey, and the Activity says
+"revoked by a tap on iphone". For example:
+
+```
+{"event":"phone_lock","data":{"agent":"mac","code":"1a2b-3c4d-5e6f","device":{"body":"{\"agent\":\"mac\",\"key\":\"fleet\"}","device_key":"BP…","nonce":"9f…","op":"lock","reply":"q8…","signature":"ME…","ts":1798000000},"face_id":false,"grants":["4c1d…"],"key":"fleet","phone":"iphone"}}
+{"event":"released","data":{"by":"a tap on iphone","grant":"4c1d…","phone":"iphone"}}
+```
+
+The Mac does not take the phone's word: it locks when the broker no longer lists the unlock,
+which it asks every five seconds. In the end-to-end test the Mac had locked the key within ten
+seconds of the tap.
 
 **The approval site, from the app.** For everything else the app opens the Mac's approval site
 in Safari's own sheet: **Approve with passkey** on a request the phone cannot approve yet,
@@ -653,8 +677,19 @@ settings show and test the same.
   remove CODE`, as a passkey does. The signer no longer takes its approvals, so it unlocks
   nothing; the list still names it.
 - **The device key needs no face.** Malware on the phone that can use the app's keys could read
-  the list of waiting requests, the keys and the Activity, and unpair the phone. It could not
-  approve.
+  the list of waiting requests, the keys and the Activity, lock keys, and unpair the phone. It
+  could not approve.
+- **Anyone who holds the unlocked phone can lock every key**, with a tap and no Face ID. That
+  stops work until you unlock again, and gives nobody access. The audit log says which phone
+  did it.
+- **A lock from the phone is the broker's word.** The Mac locks when the broker no longer lists
+  the unlock, as for a lock on the approval pages. A broker that was taken over can hold the
+  lock back, and the key stays unlocked until the unlock's own time is up. `secondkey lock NAME`
+  at the Mac is sure.
+- **Whoever carries the frames can drop a lock, or hold it back for up to a minute.** The signer
+  takes a call only within a minute of when the phone made it, and only once. A lock held back
+  ends whatever unlock of that key is live when it arrives, even one approved after the tap.
+  That too only takes access away.
 - **The phone is shown every key, its servers by name, who unlocked it and when, and the
   Activity history, from the moment a passkey allows it.** Malware on the phone that can use the
   app's device key could read all of it. It reads no address, host key or fingerprint.

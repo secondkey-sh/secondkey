@@ -130,6 +130,16 @@ do {
     } catch PhoneError.notAName {
         out("say not-a-name")
     }
+    // One wait serves both: the list names the keys as they are.
+    out("say keys-have \(try await phone.list().keysHave)")
+    // A lock with a tap: the device key signs the call, and no Face ID.
+    out("say locked \(try await phone.lock(agent: fleet.agent, key: fleet.name))")
+    do {
+        try await phone.lock(agent: fleet.agent, key: "../fleet")
+        out("say LOCKED-A-KEY-THAT-IS-NOT-A-NAME")
+    } catch PhoneError.notAName {
+        out("say lock-not-a-name")
+    }
 
     // What an unlock opens is read from the signed users and server names, as internal/wire
     // reads them: a name that only looks like an account or a namespace is a server.
@@ -212,6 +222,13 @@ do {
         out("say READ-KEYS-AT-AN-OLD-MAC")
     } catch PhoneError.macTooOldToRead {
         out("say keys-mac-too-old")
+    }
+    // Nor lock a key there: the app leads to the approval site, or to the Mac.
+    do {
+        try await phone.lock(agent: "ops-agent", key: "fleet")
+        out("say LOCKED-AT-AN-OLD-MAC")
+    } catch PhoneError.macTooOldToLock {
+        out("say lock-mac-too-old")
     }
     wait("honest")
     try await decide(w.request, servers: [w.request.hosts[0]])

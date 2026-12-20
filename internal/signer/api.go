@@ -475,6 +475,15 @@ func (c *Core) release(agent, id string) (int, any) {
 
 // endLocked cancels a pending request, or ends a live grant and everything issued under it.
 func (c *Core) endLocked(id, by string, evidence map[string]any) error {
+	var extra map[string]any
+	if evidence != nil {
+		extra = map[string]any{"passkey": evidence}
+	}
+	return c.endWithLocked(id, by, extra)
+}
+
+// endWithLocked is endLocked with what else the log is to say of each grant it ends.
+func (c *Core) endWithLocked(id, by string, extra map[string]any) error {
 	now := c.now()
 	if r := c.st.Requests[id]; r != nil && r.Status == StatusPending {
 		r.Status, r.Decided = StatusCancelled, now
@@ -489,8 +498,8 @@ func (c *Core) endLocked(id, by string, evidence map[string]any) error {
 				c.closeWindowLocked(g)
 			}
 			data := map[string]any{"grant": g.ID, "by": by}
-			if evidence != nil {
-				data["passkey"] = evidence
+			for k, v := range extra {
+				data[k] = v
 			}
 			if err := c.log.Append("released", data); err != nil {
 				return err

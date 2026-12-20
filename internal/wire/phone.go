@@ -22,7 +22,8 @@ import (
 // A phone is not an agent: it asks for nothing. It can read the requests that wait, approve
 // one on all the servers asked or fewer of them, for the time asked or a shorter one, and deny
 // one. It reads the keys and the Activity too, to show them (phonekeys.go), which are no part
-// of any approval. It counts only after a passkey signed PhoneIntent for its keys, and a Mac
+// of any approval. And it locks a key with a tap, with the device key and no face (PhoneLock),
+// as the console takes access away with no passkey: a lock only ends access. It counts only after a passkey signed PhoneIntent for its keys, and a Mac
 // unlocks on its approval only if a person at that Mac, as root, put the phone on the Mac's own
 // list after comparing its code.
 //
@@ -159,6 +160,10 @@ type PhoneWaiting struct {
 
 // PhoneList answers the phone's "list". Have names the list, to wait for a change of it.
 //
+// KeysHave is the Have of the keys ("keys") as they are now, and part of the list's own Have:
+// an app that waits on the list hears that the keys changed too, and then reads them with no
+// wait. One long wait serves both. Empty for a phone no passkey allowed, as the rest is.
+//
 // Beside the unlocks, three numbers and nothing more, of what only the approval site answers.
 // The phone answers none of them, and only says that the site has something to do. (It reads
 // the keys and the Activity with calls of their own, "keys" and "activity".)
@@ -172,6 +177,7 @@ type PhoneList struct {
 	KeysWaiting  int            `json:"keys_waiting,omitempty"`
 	SiteRequests int            `json:"site_requests,omitempty"`
 	Findings     int            `json:"findings,omitempty"`
+	KeysHave     string         `json:"keys_have,omitempty"`
 	Have         string         `json:"have"`
 }
 
@@ -181,6 +187,26 @@ type PhoneListAsk struct {
 	Have string `json:"have,omitempty"`
 	Wait int    `json:"wait,omitempty"`
 }
+
+// PhoneLock is the body of "lock": end every live unlock of the key called Key on the Mac
+// called Agent, now, the one started on the approval site and not taken up yet included. It
+// needs no Face ID: the device key's signature on the call is all, as taking access away at
+// the console needs no passkey. It approves nothing, and waiting requests are not its business:
+// those Face ID denies.
+type PhoneLock struct {
+	Agent string `json:"agent"`
+	Key   string `json:"key"`
+}
+
+// PhoneLocked answers "lock": how many unlocks it ended, 0 for a key that was locked already.
+// The Mac locks the key when it next asks the broker, within seconds.
+type PhoneLocked struct {
+	Ended int `json:"ended"`
+}
+
+// PhoneLocker is who ended an unlock that a phone locked with a tap. It is not PhoneApprover:
+// no Face ID signed it.
+func PhoneLocker(name string) string { return "a tap on " + name }
 
 // PhoneStatus answers "status": the phone as the signer has it. Allowed: a passkey allowed its
 // keys.

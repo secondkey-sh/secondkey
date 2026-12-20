@@ -285,8 +285,8 @@ func TestAPhonesActivityFitsInOneFrameHoweverLongTheLog(t *testing.T) {
 }
 
 // What a phone can do is a closed list, held here: the cases of phoneCall. Each call that
-// changes something is either Face ID's decision on one waiting unlock, or the phone's own
-// pairing, notifications and unpairing. A new case must be added here on purpose, and must not
+// changes something is either Face ID's decision on one waiting unlock, a lock that only ends
+// access, or the phone's own pairing, notifications and unpairing. A new case must be added here on purpose, and must not
 // do what only a passkey may.
 func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 	fset := token.NewFileSet()
@@ -320,7 +320,7 @@ func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 		return false
 	})
 	slices.Sort(ops)
-	if got, want := strings.Join(ops, " "), "activity approve challenge deny enrol keys list push remove status"; got != want {
+	if got, want := strings.Join(ops, " "), "activity approve challenge deny enrol keys list lock push remove status"; got != want {
 		t.Fatalf("a phone may call %q, want %q", got, want)
 	}
 
@@ -334,7 +334,7 @@ func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 	logged := len(f.events())
 	for _, op := range []string{
 		"seal_key", "hold_key", "confirm_key", "add_hosts", "remove_host", "remove_key", "add_passkey", "rename_passkey",
-		"remove_passkey", "allow_phone", "remove_phone", "allow_touch_id", "open", "revoke", "lock", "approve_site", "dismiss_finding",
+		"remove_passkey", "allow_phone", "remove_phone", "allow_touch_id", "open", "revoke", "unlock_key", "approve_site", "dismiss_finding",
 		"act.begin", "act.finish", "home", "hosts", "passkeys", "inbox", "request", "unlock", "admin", "phone", "keys.lock",
 	} {
 		body := wire.UIRequest{Action: op, ID: v.ID, Key: "fleet", Text: "vm9 10.9.9.9", Name: "x", Code: p.Code()}

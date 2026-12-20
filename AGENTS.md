@@ -99,7 +99,8 @@ These are the product. A change that breaks one is wrong even if the tests pass.
    signer for a key the signer keeps, and for a moment in the approver's browser, or in the local
    agent on a Touch ID approval, for a key kept only with passkeys. Copies for passkeys are made
    by the agent, or by the signer when a key is handed over, never by the page; the Touch ID
-   and Face ID copies only by the agent. A phone never holds a half: it sends only its chip's
+   copies only by the agent, and the Face ID copies by the agent, or by the signer at that same
+   handover, while it still holds the half, for the phones a passkey allowed. A phone never holds a half: it sends only its chip's
    shared secret that opens its copy. The one exception is a
    key from before the split, whose whole password is in the signer or the browser once more, at
    its first unlock after the upgrade, when the agent splits it.

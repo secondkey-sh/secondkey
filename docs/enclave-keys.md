@@ -421,7 +421,32 @@ it, and refuses an approval for longer than it asked.
 
 **Keys kept only with your passkeys.** At each change of halves the Mac locks one more copy of
 the broker's half to the box key of each phone on its list. So such a key needs your passkey
-once after the phone was added; until then the app says the request is not ready for it. On an
+once after the phone was added; until then the app says the request is not ready for it, and
+that the passkey step needs the Mac's network. A phone gets its copy in one of three ways:
+
+- A key that is handed to your passkeys while the phone is already allowed, at its
+  confirmation, on its card later, or when it replaces a key kept that way: the signer still
+  holds the half at that moment, and locks a copy to each allowed phone in the same step, before
+  it drops its own. So a key made after the phone was added needs no passkey for the phone, not
+  even for its first unlock. Nobody learns anything by it: the signer has the half then, and a
+  copy for a phone that is not on the Mac's own list opens nothing there.
+- A key that is unlocked when the phone comes onto the Mac's list gets the copy within seconds,
+  with no new approval: the local agent holds its password, and picks new halves as at an
+  unlock.
+- For the others, which are the keys that were with your passkeys before the phone came, the
+  Mac can make the copy only while it has the half, which is while the key is unlocked.
+  `secondkey phone ready`, run as you, goes through the keys the phone cannot approve yet. For each it asks an unlock for one minute that only the command itself can use,
+  waits for your passkey (or the Mac's Touch ID, where that already works for the key), waits
+  for the copy, and locks the key again. Each of these is an unlock like any other: asked,
+  approved and in the audit log, with the reason "secondkey phone ready". The Mac app's Add an
+  iPhone window runs it straight after pairing, and its Passkeys page has **Make ready…** for
+  later. `sudo secondkey admin phone list`, `secondkey status` and the key's page in the app
+  say which keys a phone cannot approve yet. A key that only the approval pages may unlock is
+  skipped: open it there once.
+
+It is one passkey approval for each key, and not one for all: each key has its own password,
+and your passkey has a separate secret for each key's copy, so that a page that tricked one
+approval out of you gets one key's half and not every key's. On an
 approval the phone's chip works out what opens its copy, under the same Face ID, and the app
 locks that answer to the request's one-time key. The broker passes the copy and the answer on
 and can open neither. The phone never holds a half.

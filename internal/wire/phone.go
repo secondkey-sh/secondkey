@@ -312,6 +312,9 @@ type UIPhone struct {
 	AllowedBy string    `json:"allowed_by,omitempty"`
 	// Notifies: the app on it asked to be told of waiting requests.
 	Notifies bool `json:"notifies,omitempty"`
+	// Waits: the keys it cannot approve yet. Their password is kept only with passkeys, and the
+	// phone gets its copy at each one's next unlock, approved with a passkey.
+	Waits []string `json:"waits,omitempty"`
 }
 
 // PhoneFrame carries a sealed frame between the front end and the signer.

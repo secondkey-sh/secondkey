@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -298,5 +299,73 @@ func TestAnApprovalFromAPhoneOpensItsCopyOnlyWithItsChipsAnswerLockedToThisReque
 	p = newPending()
 	if err := a.accept(view(answer(phone, shown)), p, []byte("wrapped")); err == nil || strings.Contains(err.Error(), "does not accept the password") {
 		t.Fatalf("a phone that is off the list still got as far as the chip: %v", err)
+	}
+}
+
+func TestAPhoneOnTheListWaitsForAKeyKeptWithPasskeysUntilTheBrokerHoldsItsCopy(t *testing.T) {
+	passkey := softkey.New(testRP)
+	p := newPhone(t, "iphone")
+	phones := []wire.TrustedPhone{onList(p, passkey)}
+	for what, c := range map[string]struct {
+		key  wire.KeyView
+		want int
+	}{
+		"kept with passkeys, no copy":             {wire.KeyView{Kept: "passkeys", Status: "ready"}, 1},
+		"kept with passkeys, another's copy":      {wire.KeyView{Kept: "passkeys", Status: "ready", Phones: []string{"aaaa-bbbb-cccc"}}, 1},
+		"kept with passkeys, its copy":            {wire.KeyView{Kept: "passkeys", Status: "ready", Phones: []string{p.Code()}}, 0},
+		"the signer keeps the half":               {wire.KeyView{Kept: "signer", Status: "ready"}, 0},
+		"not confirmed yet, so nothing unlocks":   {wire.KeyView{Kept: "passkeys", Status: "unconfirmed"}, 0},
+		"a broker that does not say who keeps it": {wire.KeyView{Status: "ready"}, 0},
+	} {
+		if got := phonesNext(phones, &c.key); len(got) != c.want || (c.want == 1 && got[0] != "iphone") {
+			t.Errorf("%s: the phones that wait are %v, want %d", what, got, c.want)
+		}
+	}
+	if got := phonesNext(nil, &wire.KeyView{Kept: "passkeys", Status: "ready"}); len(got) != 0 {
+		t.Errorf("with no phone on the list, %v wait", got)
+	}
+}
+
+func TestAnUnlockedKeyGetsItsCopyForAPhoneThatComesOntoTheListWithNoNewApproval(t *testing.T) {
+	a, b, fp := testAgent(t)
+	passkey := softkey.New(testRP)
+	holder, _ := sealbox.NewKey()
+	signerBox, _ := sealbox.NewKey()
+	b.keys = wire.KeyList{Box: base64.StdEncoding.EncodeToString(signerBox.PublicKey().Bytes()), Keys: []wire.KeyView{{
+		Name: "fleet", Agent: "mac", Status: "ready", Fingerprint: fp, Kept: "passkeys", Split: true,
+		Holders: map[string]string{"aaaa-bbbb-cccc": base64.StdEncoding.EncodeToString(holder.PublicKey().Bytes())},
+	}}}
+	b.grants = wire.GrantList{Grants: []wire.GrantView{{ID: "aaaaaaaaaaaa", Agent: "mac", Mode: "key", Key: "fleet", Approver: "ivan", Left: 3600}}}
+	if err := SaveTrust(a.c.Home, trustFor(passkey)); err != nil {
+		t.Fatal(err)
+	}
+	a.held["aaaaaaaaaaaa"] = &heldKey{name: "fleet", grant: "aaaaaaaaaaaa", secret: randomBytes(32), until: contNow() + time.Hour}
+
+	// Nothing came onto the list: the halves stay as they are.
+	a.sync()
+	a.sync()
+	time.Sleep(50 * time.Millisecond)
+	if b.asked("POST /v1/keys/fleet/halves") {
+		t.Fatal("new halves with nobody new on the list")
+	}
+
+	// A phone a passkey on the list allowed: the agent holds the password, so it locks a copy
+	// to the phone now, and no approval is asked for.
+	p := newPhone(t, "iphone")
+	list := trustFor(passkey)
+	list.Phones = []wire.TrustedPhone{onList(p, passkey)}
+	if err := SaveTrust(a.c.Home, list); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	var sent wire.KeyHalves
+	if err := json.Unmarshal(b.waitFor(t, "POST /v1/keys/fleet/halves"), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Phones["iphone"] == "" || sent.PhoneKeys["iphone"] != base64.StdEncoding.EncodeToString(p.BoxKey()) {
+		t.Fatalf("the new halves carry no copy for the phone: %+v", sent)
+	}
+	if b.asked("POST /v1/requests") {
+		t.Error("an approval was asked for")
 	}
 }

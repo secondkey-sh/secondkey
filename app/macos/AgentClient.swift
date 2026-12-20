@@ -95,6 +95,10 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     // While Touch ID is on: "ready" (it can approve an unlock of this key now) or "next" (a key
     // kept with passkeys, which gets Touch ID's copy at its next unlock approved on the phone).
     var touchId: String?
+    // The iPhones on this Mac's list that cannot approve this key yet: a key kept with passkeys,
+    // of which each gets its copy at the key's next unlock. `secondkey phone ready` asks for
+    // those unlocks. The broker's word.
+    var phonesNext: [String]?
     // For a key of git hosts: the account it is on each, by server, as the host greeted the
     // local agent's own login. The host's word, shown and not relied on.
     var accounts: [String: String]?

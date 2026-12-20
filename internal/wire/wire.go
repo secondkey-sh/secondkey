@@ -322,6 +322,10 @@ type KeyView struct {
 	Split   bool              `json:"split,omitempty"`
 	Holders map[string]string `json:"holders,omitempty"`
 	TouchID bool              `json:"touch_id,omitempty"`
+	// Phones: for a key kept with passkeys, the codes of the iPhones that hold a copy of its
+	// half now, so that their Face ID can approve it. The Mac compares them with the phones on
+	// its own list, to say which cannot approve the key yet; nothing is decided by them.
+	Phones []string `json:"phones,omitempty"`
 }
 
 // KeyList is the reply to GET /v1/keys. Box is the signer's public key for receiving unlock

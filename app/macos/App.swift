@@ -542,7 +542,9 @@ struct KeyPane: View {
                        ? ": an AI agent through MCP, or secondkey unlock \(key.name) in a terminal. Then git push and pull work for that program alone."
                        : ": an AI agent through MCP, or Connect, for the terminal window it opens.")
                     + (store.touchID?.allowed == true && key.touchId == "next"
-                       ? " Touch ID can approve it after your next approval of it on the phone." : ""))
+                       ? " Touch ID can approve it after your next approval of it on the phone." : "")
+                    + ((key.phonesNext ?? []).isEmpty ? ""
+                       : " The iPhone \(key.phonesNext!.joined(separator: ", ")) can approve it after your next approval of it with a passkey."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if key.status == "unconfirmed" {
                 Panel(title: "Confirm it on your phone") {
@@ -912,8 +914,21 @@ struct NoteBanner: View {
     }
 }
 
+// What Make ready… could not do, if anything.
+final class MakeReadyState: ObservableObject {
+    @Published var error: String?
+}
+
 struct PasskeysPane: View {
     @EnvironmentObject var store: Store
+    @StateObject private var ready = MakeReadyState()
+
+    // The iPhones on the list that cannot approve some key yet, each with those keys.
+    private var phonesWait: [(phone: String, keys: [String])] {
+        var by: [String: [String]] = [:]
+        for k in store.keys { for p in k.phonesNext ?? [] { by[p, default: []].append(k.name) } }
+        return by.keys.sorted().map { ($0, by[$0]!.sorted()) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -937,6 +952,29 @@ struct PasskeysPane: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !phonesWait.isEmpty {
+                Panel(title: "An iPhone cannot approve every key yet") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(phonesWait, id: \.phone) { w in
+                            Text("The iPhone \(w.phone) cannot approve \(w.keys.count == 1 ? "1 key" : "\(w.keys.count) keys") yet: \(w.keys.joined(separator: ", ")).")
+                        }
+                        HStack(alignment: .top) {
+                            Text("The password of such a key is kept only with your passkeys, and this Mac can make the phone's copy only while the key is unlocked. "
+                                + "Make ready asks a one-minute unlock of each in Terminal. Approve each with your passkey; the key is locked again at once. "
+                                + "Without it, the phone gets its copy at the key's next unlock approved with a passkey.")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Make ready…") {
+                                do { try Phone.makeReady(); ready.error = nil } catch { ready.error = error.localizedDescription }
+                            }
+                        }
+                        if let e = ready.error {
+                            Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             Panel(title: "Changing the list") {
                 VStack(alignment: .leading, spacing: 6) {

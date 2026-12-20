@@ -417,11 +417,21 @@ func (c *Core) portalFinishLocked(s *session, ch *challenge, who string, evidenc
 			codes = append(codes, code)
 		}
 		sort.Strings(codes)
-		if err := c.log.Append("key_password_handed_to_passkeys", map[string]any{"key": ek.Name, "passkeys": codes, "approver": who, "passkey": evidence}); err != nil {
+		// The phones a passkey allowed get their copy in the same step, while the half is here.
+		phoneCopies, phoneKeys, phones, err := c.handPhonesLocked(ek.Agent, ek.Name, ek.Secret)
+		if err != nil {
+			return 500, errBody("%v", err)
+		}
+		handed := map[string]any{"key": ek.Name, "passkeys": codes, "approver": who, "passkey": evidence}
+		if len(phones) > 0 {
+			handed["phones"] = phones
+		}
+		if err := c.log.Append("key_password_handed_to_passkeys", handed); err != nil {
 			return 500, errBody("%v", err)
 		}
 		clear(ek.Secret)
 		ek.Secret, ek.Wrapped = nil, wrapped
+		ek.PhoneCopies, ek.PhoneKeys = phoneCopies, phoneKeys
 		return done()
 	case "hold_key":
 		if !canHold {

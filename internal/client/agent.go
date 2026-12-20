@@ -162,6 +162,9 @@ type KeyAgent struct {
 	trustSending bool
 	trustWarned  bool
 	trustTold    time.Duration // when the broker was last told
+	// copiesFor: the box keys of the iPhones and other Macs on the list at the last sync, so
+	// that one that came since gets its copies of the keys unlocked now (newCopies).
+	copiesFor map[string]bool
 }
 
 // pendingMax is how long the agent waits for an answer to a request of its own. An approval
@@ -326,6 +329,7 @@ func (a *KeyAgent) loop(ctx context.Context) {
 // key removed from the policy) is forgotten. A key grant the approver opened is picked up.
 func (a *KeyAgent) sync() {
 	a.shareTrust()
+	a.newCopies()
 	a.syncTouchID()
 	a.syncLinksSoon(false)
 	if len(a.c.LocalKeys()) == 0 {
@@ -802,6 +806,43 @@ func (a *KeyAgent) checkOpened(g *wire.GrantView) (ok bool, err error) {
 		Agent: a.c.Cfg.Agent, Key: g.Key, Fingerprint: ssh.FingerprintSHA256(pub), Recipient: next.PublicKey().Bytes(),
 	})
 	return err == nil, err
+}
+
+// newCopies gives the keys that are unlocked now their copies for an iPhone or another Mac
+// that came onto the list since the last look. The agent holds their passwords, so it picks
+// new halves as at an unlock, and nobody has to approve anything for it. A key that is locked
+// gets the copy at its next unlock.
+func (a *KeyAgent) newCopies() {
+	list := a.trusted()
+	now := map[string]bool{}
+	for _, m := range usableMacs(list) {
+		now[string(m.BoxKey)] = true
+	}
+	for _, p := range usablePhones(list) {
+		now[string(p.BoxKey)] = true
+	}
+	a.mu.Lock()
+	had := a.copiesFor
+	a.copiesFor = now
+	var held []*heldKey
+	if had != nil {
+		for k := range now {
+			if had[k] {
+				continue
+			}
+			// One unlock of each key: they share its password.
+			for _, h := range a.held {
+				if !slices.ContainsFunc(held, func(o *heldKey) bool { return o.name == h.name }) {
+					held = append(held, h)
+				}
+			}
+			break
+		}
+	}
+	a.mu.Unlock()
+	for _, h := range held {
+		go a.resplit(h)
+	}
 }
 
 // resplit picks new halves for a key while it is unlocked. A failure leaves the old halves,
@@ -1320,6 +1361,10 @@ type AgentKey struct {
 	// approved on the phone). Partly the broker's word, for what the app and the commands say;
 	// an approval is checked here as any other.
 	TouchID string `json:"touch_id,omitempty"`
+	// PhonesNext: the iPhones on this Mac's list that cannot approve this key yet: a key kept
+	// with passkeys, of which each gets its copy at the key's next unlock. The broker's word,
+	// for what the app and the commands say.
+	PhonesNext []string `json:"phones_next,omitempty"`
 	// Accounts: for a key of git hosts, the account it is on each, by server name, as the host
 	// itself greeted the agent's own login after an unlock. The host's word; shown, not relied on.
 	Accounts map[string]string `json:"accounts,omitempty"`
@@ -1655,6 +1700,7 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 		}
 		a.mu.Unlock()
 		touchOn := out.TouchID != nil && out.TouchID.State == "allowed"
+		phones := usablePhones(a.trusted())
 		// What the broker says about this agent's keys, if it can be reached.
 		atBroker := map[string]wire.KeyView{}
 		if list, err := a.c.BrokerKeys(); err == nil {
@@ -1685,6 +1731,7 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 				if b.Kept == "signer" || b.Kept == "passkeys" {
 					k.Kept, k.Split = b.Kept, b.Split
 					k.TouchID = touchIDFor(touchOn, &b)
+					k.PhonesNext = phonesNext(phones, &b)
 				}
 				switch {
 				case b.Fingerprint != "" && m.PublicKey != "" && !strings.HasPrefix(m.PublicKey, b.PublicKey):

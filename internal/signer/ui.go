@@ -535,7 +535,7 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 		confirmed := map[string]any{
 			"key": ek.Name, "agent": ek.Agent, "fingerprint": ch.fp, "approver": who, "passkey": evidence, "kept": "broker",
 		}
-		var wrapped map[string][]byte
+		var wrapped, phoneCopies, phoneKeys map[string][]byte
 		if len(ek.Secret) == 0 {
 			confirmed["kept"] = "passkeys"
 		} else if ch.keep {
@@ -554,6 +554,14 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 			}
 			slices.Sort(codes)
 			confirmed["kept"], confirmed["passkeys"] = "passkeys", codes
+			// The phones a passkey allowed get their copy in the same step, while the half is here.
+			var phones []string
+			if phoneCopies, phoneKeys, phones, err = c.handPhonesLocked(ek.Agent, ek.Name, ek.Secret); err != nil {
+				return 500, errBody("%v", err)
+			}
+			if len(phones) > 0 {
+				confirmed["phones"] = phones
+			}
 		}
 		if err := c.log.Append("key_confirmed", confirmed); err != nil {
 			return 500, errBody("%v", err)
@@ -561,6 +569,7 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 		if wrapped != nil {
 			clear(ek.Secret)
 			ek.Secret, ek.Wrapped = nil, wrapped
+			ek.PhoneCopies, ek.PhoneKeys = phoneCopies, phoneKeys
 		}
 		ek.Confirmed, ek.ConfirmedBy = true, who
 		c.broadcastLocked()

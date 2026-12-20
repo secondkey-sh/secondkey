@@ -72,6 +72,9 @@ It is in testing on TestFlight and not in the App Store. To get it:
    iOS 17 or later.
 3. Pair: `sudo secondkey admin phone add NAME` on the Mac, scan the code in the app, compare the
    short codes, and tap **Allow with passkey** on the Passkeys page.
+4. If you keep keys only with your passkeys, run `secondkey phone ready` on the Mac: it asks a
+   one-minute unlock of each, which you approve with your passkey, and the phone can approve
+   those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
 
 Problems and questions go in a new issue, not in that one, so that it stays quiet for those
 who wait for the link. The app is not open source. What it speaks and signs is: see
@@ -367,7 +370,11 @@ from the Mac's console. A notification's link opens the request it is about.
   in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
   app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
   on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
-  as asked, or for a shorter time, and can deny one; nothing else. The app is not open source.
+  as asked, or for a shorter time, and can deny one; nothing else. A key kept only with your
+  passkeys needs one unlock approved with a passkey before the phone can approve it:
+  `secondkey phone ready` asks for those, one minute each. A key that is unlocked when the
+  phone is added needs none, and neither does a key handed to the passkeys after the phone was
+  allowed: the signer gives the phone its copy in that same step. The app is not open source.
   What it speaks and signs is: `internal/channel`, `internal/wire/phone.go` and the Swift package
   `swift/SecondKeyProtocol`, tested against the signer, with a software phone
   (`internal/phone/softphone`) in the app's place. Anyone whose face opens the phone can approve.

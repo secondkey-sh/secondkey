@@ -111,7 +111,8 @@
    "half": true,
    "kept": "passkeys",
    "split": true,
-   "touch_id": "next"
+   "touch_id": "next",
+   "phones_next": ["ivans-iphone"]
   },
   {
    "name": "staging",
@@ -171,9 +172,10 @@
    "max_ttl": "1h",
    "unlocked": false,
    "half": true,
-   "kept": "signer",
+   "kept": "passkeys",
    "split": true,
-   "touch_id": "ready"
+   "touch_id": "next",
+   "phones_next": ["ivans-iphone"]
   },
   {
    "name": "github",

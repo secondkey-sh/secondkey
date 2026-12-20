@@ -191,9 +191,17 @@ func logicTests() async {
         expectEqual(TestRecord.terminalScripts.count, 0, "no window")
     }
 
+    await Tests.run("making an iPhone ready opens secondkey phone ready as you, and a command that follows takes no odd word either") {
+        try Phone.makeReady()
+        expectContains(TestRecord.terminalScripts.last, "\n'\(Program.installed)' 'phone' 'ready' || {")
+        expect(!(TestRecord.terminalScripts.last ?? "sudo").contains("sudo"), "nothing in it runs as root")
+        expect((try? Program.terminalScript([["admin", "phone", "add", "a"]], sudo: true, then: [["phone", "$(id)"]])) == nil, "takes a bad word in what follows")
+    }
+
     await Tests.run("pairing an iPhone opens the command as root in a terminal, and only for a name that is one") {
         try Phone.pair("ivans-iphone")
-        expectContains(TestRecord.terminalScripts.last, "\nsudo '\(Program.installed)' 'admin' 'phone' 'add' 'ivans-iphone'\n")
+        // The walk through the keys follows as you, never as root, and only once pairing went well.
+        expectContains(TestRecord.terminalScripts.last, "\nsudo '\(Program.installed)' 'admin' 'phone' 'add' 'ivans-iphone' && '\(Program.installed)' 'phone' 'ready'\n")
         expectEqual(TestRecord.terminalScripts.count, 1, "one window")
         for bad in ["", "-x", "a b", "a;id", "$(id)", "--url=http://evil", "a/b", String(repeating: "a", count: 33), "телефон"] {
             do { try Phone.pair(bad); expect(false, "opened a terminal for \(String(reflecting: bad))") } catch {}

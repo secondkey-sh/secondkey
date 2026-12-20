@@ -261,7 +261,7 @@ func trustAdd(home, runDir, approver string) error {
 		if err := client.SaveTrust(home, list); err != nil {
 			return sudoHint(home, err, "add")
 		}
-		fmt.Printf("Added. This Mac now accepts Touch ID on %d other Mac(s) and Face ID on %d phone(s). A key kept only with your passkeys needs your passkey once more, at its next unlock, before they can approve it.\n", len(list.Macs), len(list.Phones))
+		fmt.Printf("Added. This Mac now accepts Touch ID on %d other Mac(s) and Face ID on %d phone(s). A key kept only with your passkeys needs your passkey once more, at its next unlock, before they can approve it. For an iPhone, as yourself, this does every such key now: secondkey phone ready\n", len(list.Macs), len(list.Phones))
 		return nil
 	}
 	switch {

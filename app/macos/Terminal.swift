@@ -87,8 +87,9 @@ extension Program {
     // holdOnFailure: when the last command fails, the window stays open to show why.
     // sudo: the commands run as root, and sudo asks for the password in that window.
     // via: the commands run on another Mac, through `ssh -t via`, with the program installed there.
-    static func openInTerminal(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil) throws {
-        try runInTerminal(terminalScript(commands, pause: pause, holdOnFailure: holdOnFailure, sudo: sudo, via: via))
+    // then: commands that follow as you, never as root, and only if the ones before went well.
+    static func openInTerminal(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil, then: [[String]] = []) throws {
+        try runInTerminal(terminalScript(commands, pause: pause, holdOnFailure: holdOnFailure, sudo: sudo, via: via, then: then))
     }
 
     // Runs a script the app wrote in the chosen terminal.
@@ -107,13 +108,14 @@ extension Program {
     }
 
     // The script openInTerminal runs.
-    static func terminalScript(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil) throws -> String {
-        guard (commands.joined() + (via.map { [$0] } ?? [])).allSatisfy({ $0.range(of: "^[A-Za-z0-9._=:,@ -]+$", options: .regularExpression) != nil }) else {
+    static func terminalScript(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil, then: [[String]] = []) throws -> String {
+        guard ((commands + then).joined() + (via.map { [$0] } ?? [])).allSatisfy({ $0.range(of: "^[A-Za-z0-9._=:,@ -]+$", options: .regularExpression) != nil }) else {
             throw ProvisionError.badInput("a name has characters the app will not put in a script")
         }
         let ssh = via.map { ["/usr/bin/ssh", "-t", "--", $0] } ?? []
-        let lines = commands.map { (sudo ? "sudo " : "") + (ssh + [installed] + $0).map { "'\($0)'" }.joined(separator: " ") }
-        var body = lines.joined(separator: "\n")
+        let line = { (words: [String], root: Bool) in (root ? "sudo " : "") + (ssh + [installed] + words).map { "'\($0)'" }.joined(separator: " ") }
+        var body = commands.map { line($0, sudo) }.joined(separator: "\n")
+        for c in then { body += " && " + line(c, false) }
         // On the last command, before the pause's lines: else a failure would say Done.
         if holdOnFailure {
             body += " || { s=$?; echo; echo \"It ended with status $s. Press Return to close this window.\"; read _; exit $s; }"

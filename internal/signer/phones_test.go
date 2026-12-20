@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +21,8 @@ import (
 	"github.com/secondkey-sh/secondkey/internal/phone/softphone"
 	"github.com/secondkey-sh/secondkey/internal/sealbox"
 	"github.com/secondkey-sh/secondkey/internal/wire"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // carry is the front end and whatever else is between a phone and the signer: it hands the
@@ -578,6 +584,145 @@ func TestAPhoneApprovesAKeyKeptWithPasskeysOnlyWithItsOwnCopyAndItsAnswerIsPasse
 	}
 	if ek := f.core.st.Keys["fleet"]; len(ek.PhoneCopies) != 0 || len(ek.PhoneKeys) != 0 || len(f.core.st.Phones) != 0 {
 		t.Fatal("a copy outlived the phone it was locked to")
+	}
+}
+
+func TestTheBrokerSaysWhichKeysAPhoneCannotApproveYetUntilItHoldsItsCopy(t *testing.T) {
+	f := setup(t)
+	k := f.createSplit("fleet")
+	fleet := func() wire.KeyView {
+		var list wire.KeyList
+		f.call("GET", "/v1/keys", nil, &list)
+		for _, v := range list.Keys {
+			if v.Name == "fleet" {
+				return v
+			}
+		}
+		t.Fatal("the broker lists no key fleet")
+		return wire.KeyView{}
+	}
+	waits := func() []string { return f.core.Phones()[0].Waits }
+
+	// Kept only with passkeys before any phone came. A phone no passkey allowed approves
+	// nothing, so nothing waits for it either.
+	if status, _ := f.pageAct(f.key, f.token, wire.UIRequest{Action: "seal_key", ID: "fleet"}); status != 200 {
+		t.Fatalf("hand over: %d", status)
+	}
+	p := f.pairPhone("iphone")
+	if w := waits(); len(w) != 0 {
+		t.Fatalf("a phone no passkey allowed waits for %v", w)
+	}
+	// Allowed: it has no copy, and both the console and the Mac hear it.
+	f.allowPhone(p)
+	if w, v := waits(), fleet(); !slices.Equal(w, []string{"fleet"}) || len(v.Phones) != 0 {
+		t.Fatalf("with no copy: waits for %v, the Mac is told %v", w, v.Phones)
+	}
+	// A key whose half the signer keeps waits for nobody: the phone only has to sign.
+	f.createSplit("crown")
+	if w := waits(); !slices.Equal(w, []string{"fleet"}) {
+		t.Fatalf("with another key's half at the signer: waits for %v", w)
+	}
+	// One unlock later the agent has locked a copy to it, and it waits for nothing.
+	id, _, _ := f.unlockAndGet(k, f.key, f.token)
+	var half []byte
+	if status := f.resplitWith(k, id, phoneCopy(t, p.BoxKey(), "iphone", "fleet", &half)); status != 200 {
+		t.Fatalf("halves with the phone's copy: %d", status)
+	}
+	if w, v := waits(), fleet(); len(w) != 0 || !slices.Equal(v.Phones, []string{p.Code()}) {
+		t.Fatalf("with its copy: waits for %v, the Mac is told %v, want the code %s", w, v.Phones, p.Code())
+	}
+}
+
+func TestAPhoneAPasskeyAllowedGetsItsCopyWhenAKeysHalfIsHandedToThePasskeys(t *testing.T) {
+	f := setup(t)
+	k := f.createSplit("fleet")
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+	f.pairPhone("ipad") // paired, and no passkey allowed it
+
+	// The signer hands its half to the passkeys. It still holds the half then, so the phone a
+	// passkey allowed gets a copy in the same step, and the other phone none.
+	if status, _ := f.pageAct(f.key, f.token, wire.UIRequest{Action: "seal_key", ID: "fleet"}); status != 200 {
+		t.Fatalf("hand over: %d", status)
+	}
+	ek := f.core.st.Keys["fleet"]
+	if len(ek.PhoneCopies["iphone"]) == 0 || !bytes.Equal(ek.PhoneKeys["iphone"], p.BoxKey()) || len(ek.PhoneCopies) != 1 {
+		t.Fatalf("copies after the handover: for %d phones, want only the allowed one", len(ek.PhoneCopies))
+	}
+	if !strings.Contains(readFile(t, filepath.Join(f.dir, "audit.log")), `"phones":["iphone"]`) {
+		t.Error("the audit log does not say the phone got a copy at the handover")
+	}
+	if f.stateHas(xor(k.password, k.half)) {
+		t.Fatal("the signer's state holds the half in the clear after the handover")
+	}
+	if w := f.core.Phones(); len(w) != 2 || len(w[1].Waits) != 0 {
+		t.Fatalf("the phone still waits for %+v", w)
+	}
+
+	// So Face ID approves the key's very first unlock after the handover, with no passkey in
+	// between, and the Mac makes the password from the copy, the chip's answer and its half.
+	_, v, priv := f.unlock("fleet")
+	w := waiting(t, p)
+	if !w.Ready {
+		t.Fatalf("the request is shown as %+v", w)
+	}
+	if err := p.Approve(&w.Request, 0); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	var got wire.RequestView
+	f.call("GET", "/v1/requests/"+v.ID, nil, &got)
+	if got.Grant == nil || got.Grant.Answer == "" {
+		t.Fatalf("the asking Mac is given %+v", got.Grant)
+	}
+	sealed, _ := b64.DecodeString(got.Grant.Answer)
+	shared, err := sealbox.Open(priv, wire.MacAnswerInfo("ops-agent", "fleet", v.ID), sealed)
+	if err != nil {
+		t.Fatalf("the answer does not open with the request's one-time key: %v", err)
+	}
+	box, _ := b64.DecodeString(got.Grant.Sealed)
+	made, err := sealbox.OpenP256Shared(shared, p.BoxKey(), wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
+	if err != nil || !bytes.Equal(xor(made, k.half), k.password) {
+		t.Fatalf("the signer's copy and the phone's answer do not make the password with the agent's half: %v", err)
+	}
+}
+
+func TestAKeyConfirmedForThePasskeysOrReplacedThereGivesAllowedPhonesTheirCopyAtOnce(t *testing.T) {
+	f := setup(t)
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+
+	// Confirmed straight to the passkeys.
+	f.makeSplit("fleet")
+	if status, _ := f.pageAct(f.key, f.token, wire.UIRequest{Action: "confirm_key", ID: "fleet", Keep: "passkeys"}); status != 200 {
+		t.Fatalf("confirm for the passkeys: %d", status)
+	}
+	if ek := f.core.st.Keys["fleet"]; len(ek.Secret) != 0 || len(ek.PhoneCopies["iphone"]) == 0 {
+		t.Fatal("a key confirmed for the passkeys has no copy for the allowed phone")
+	}
+	// Confirmed for the signer: the phone only has to sign, and there is nothing to copy.
+	f.createSplit("crown")
+	if ek := f.core.st.Keys["crown"]; len(ek.Secret) == 0 || len(ek.PhoneCopies) != 0 {
+		t.Fatal("a copy for a phone of a half the signer keeps")
+	}
+	// A key that replaces one kept with passkeys stays with them, and the phone has a copy of
+	// the new half before anybody approved anything.
+	before := bytes.Clone(f.core.st.Keys["fleet"].PhoneCopies["iphone"])
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pub, _ := ssh.NewPublicKey(&priv.PublicKey)
+	box, _ := b64.DecodeString(f.core.BoxPublic())
+	half := bytes.Repeat([]byte{7}, 32)
+	sealed, _ := sealbox.Seal(box, wire.EnrolInfo("ops-agent", "fleet"), half)
+	if status := f.call("POST", "/v1/keys", wire.KeyCreate{
+		Name: "fleet", PublicKey: string(ssh.MarshalAuthorizedKey(pub)), Sealed: b64.EncodeToString(sealed), Split: true, Rotate: true,
+	}, nil); status != 200 {
+		t.Fatalf("rotate: %d", status)
+	}
+	ek := f.core.st.Keys["fleet"]
+	if len(ek.Secret) != 0 || len(ek.PhoneCopies["iphone"]) == 0 || bytes.Equal(ek.PhoneCopies["iphone"], before) {
+		t.Fatal("the key that replaced it has no new copy for the phone")
+	}
+	if f.stateHas(half) {
+		t.Fatal("the signer's state holds the new half in the clear")
 	}
 }
 

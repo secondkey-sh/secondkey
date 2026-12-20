@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/secondkey-sh/secondkey/internal/sealbox"
 	"github.com/secondkey-sh/secondkey/internal/wire"
@@ -102,4 +103,19 @@ func phoneCopies(agent, key string, half []byte, phones []wire.TrustedPhone, bod
 		body.PhoneKeys[p.Name] = base64.StdEncoding.EncodeToString(p.BoxKey)
 	}
 	return nil
+}
+
+// phonesNext is the names of the phones on this Mac's list that cannot approve a key yet, by
+// what the broker says of the copies it holds: only ever a key kept with passkeys.
+func phonesNext(phones []wire.TrustedPhone, k *wire.KeyView) []string {
+	if k.Kept != "passkeys" || k.Status != "ready" {
+		return nil
+	}
+	var out []string
+	for _, p := range phones {
+		if !slices.Contains(k.Phones, p.Code) {
+			out = append(out, p.Name)
+		}
+	}
+	return out
 }

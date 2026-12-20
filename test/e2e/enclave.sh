@@ -707,6 +707,36 @@ if [ "$RELAY" != off ]; then
   says  "the phone is told of it again"                    "relay $RELAY mailbox" tp status
   if until_ok 10 tpr status; then ok "and reaches the Mac through the relay again"; else bad "no call got through the relay after it was turned on again"; tail -3 "$W/serve.log"; fi
 fi
+if [ -z "${TK_NOBOX:-}" ]; then
+  # More phones. A key kept only with passkeys gets a phone's copy only while the agent has its
+  # half: at once if the key is unlocked when the phone comes, else at its next unlock, which
+  # `secondkey phone ready` asks for, key by key.
+  pair_phone() { # NAME FILE: pairs, has the passkey allow it and the Mac accept it
+    local link code
+    link=$("$SK" admin phone add "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"])')
+    code=$("$BIN/testphone" --phone "$2" pair "$link" 2>"$W/err") && tk --code "$code" allowphone "$1" >/dev/null && accept_all
+  }
+  unlock fleet --for 2m --reason "unlocked while a phone is added" || exit 1
+  tk approve "$ID" >/dev/null; wait "$REQ_PID"
+  works "a second phone is paired, allowed and accepted while the key is unlocked" pair_phone ipad "$W/testphone-ipad.json"
+  if until_ok 20 state_key "assert 'ipad' in k['phone_copies']"; then ok "the unlocked key gets that phone's copy at once, with no new approval"; else bad "no copy for a phone added while the key was unlocked"; tail -3 "$W/agent.log"; fi
+  "$SK" lock fleet >/dev/null
+  works "a third phone is paired, allowed and accepted while the key is locked" pair_phone iphone2 "$W/testphone-iphone2.json"
+  says  "the console says which key it cannot approve yet" "It cannot approve 1 key yet: fleet" "$SK" admin phone list
+  says  "status says so at the key, and how to change it" "the iPhone iphone2 cannot approve it yet" "$SK" status
+  "$SK" phone ready >"$W/ready.out" 2>&1 & READY_PID=$!
+  ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+  says  "secondkey phone ready asks an unlock of that key, for a minute, and says what for" "secondkey phone ready" "$SK" admin pending
+  says  "the phone it is for cannot approve that one, and is told where the passkey step works" "needs the Mac's network" "$BIN/testphone" --phone "$W/testphone-iphone2.json" approve "$ID"
+  works "a passkey approves it" tk approve "$ID"
+  wait "$READY_PID"
+  prints "the command ends well" "0" echo $?
+  says  "and says the phone can approve the key now" "done: the iPhone can approve it now" cat "$W/ready.out"
+  works "the phone holds its copy" state_key "assert 'iphone2' in k['phone_copies']"
+  works "and the key is locked again" denied
+  says  "a second run finds nothing to do" "Nothing to do" "$SK" phone ready
+  "$SK" admin phone remove ipad >/dev/null; "$SK" admin phone remove iphone2 >/dev/null; accept_all
+fi
 # For any program, so that no other request here is one that was denied before.
 unlock fleet --scope any --for 1m --reason "denied with Face ID" || exit 1
 works   "the phone denies with Face ID"                    tp deny "$ID"
@@ -968,7 +998,19 @@ printf '{"keys": [{"name": "gitkey", "users": ["git"], "servers": [{"name": "git
   "$((SSHD_PORT + 7))" > "$W/git-plan.json"
 works   "a key for a git host goes in the policy"          "$SK" admin key import "$W/git-plan.json"
 works   "the agent makes it"                               "$SK" import --plan "$W/git-plan.json" --keys
-works   "the approver confirms it"                         tk confirm gitkey
+# A phone a passkey allowed before the key goes to the passkeys: the signer still holds the half
+# at that moment, and locks a copy to the phone in the same step.
+if [ -z "${TK_NOBOX:-}" ]; then
+  cp "$AH/approvers.json" "$W/approvers.before-gitphone"
+  works "a phone is paired, allowed and accepted before the key is confirmed" pair_phone gitphone "$W/testphone-git.json"
+fi
+if [ -z "${TK_NOBOX:-}" ]; then
+  works "the approver confirms it, keeping its half with the passkeys" tk -keep passkeys confirm gitkey
+  works "a key confirmed for the passkeys gives the allowed phone its copy at once" state_key_named gitkey "assert 'gitphone' in k['phone_copies']"
+  says  "and the audit log says so"                        '"phones":["gitphone"]' cat "$W/state/audit.log"
+else
+  works "the approver confirms it"                         tk confirm gitkey
+fi
 says    "the user of a key for git does not change"        "for git hosts" "$SK" key users gitkey root
 says    "by root neither"                                  "for git hosts" "$SK" admin key users gitkey root
 until_ok 10 sh -c "'$SK' key list | grep -q '^key gitkey  locked'"
@@ -980,8 +1022,16 @@ sleep 1
 prints  "two logins at once with the key locked make one request" "1" sh -c "'$SK' admin pending --json | grep -c '\"key\": \"gitkey\"'"
 says    "the request says the Mac asked, not an agent"     "This Mac asked by itself" "$SK" admin pending
 says    "and is for the app the logins came from, or the program" '"scope": "' "$SK" admin pending --json
-works   "the approver approves it"                         tk approve "$ID"
+if [ -z "${TK_NOBOX:-}" ]; then
+  # The key's first unlock ever: no passkey has approved one, and Face ID is enough.
+  works "the phone approves the key's first unlock with Face ID" "$BIN/testphone" --phone "$W/testphone-git.json" approve "$ID"
+else
+  works "the approver approves it"                         tk approve "$ID"
+fi
 if wait "$G1" && wait "$G2"; then ok "both logins waited and were signed"; else bad "a login was not signed after the approval"; cat "$W/git1.out" "$W/git2.out"; fi
+if [ -z "${TK_NOBOX:-}" ]; then
+  "$SK" admin phone remove gitphone >/dev/null; mv "$W/approvers.before-gitphone" "$AH/approvers.json"
+fi
 works   "the next login is signed with no new request"     python3 ./agent_sign.py login git gitkey
 prints  "and none waits"                                   "" pending_id
 works   "the key is locked again"                          "$SK" lock gitkey

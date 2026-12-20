@@ -148,6 +148,12 @@ func (c *Core) keyViewLocked(pk *policy.Key) wire.KeyView {
 			for code, pub := range c.holdersLocked(pk.Name) {
 				v.Holders[code] = base64.StdEncoding.EncodeToString(pub)
 			}
+			for name, p := range c.st.Phones {
+				if _, ok := c.phoneCopyLocked(ek, name, p); ok && p.Allowed {
+					v.Phones = append(v.Phones, p.code())
+				}
+			}
+			slices.Sort(v.Phones)
 		}
 	}
 	return v
@@ -211,14 +217,22 @@ func (c *Core) createKey(agent string, body []byte) (int, any) {
 	// A key that replaces one kept with passkeys stays with those passkeys: its half is locked
 	// to them here and now, and the clear copy is dropped. A whole password, from a local agent
 	// that does not split, stays with the signer until that agent is upgraded.
+	var phones []string
 	if old != nil && len(old.Secret) == 0 && in.Split {
 		if wrapped, err := c.wrapForPasskeysLocked(in.Name, secret); err != nil {
 			return 500, errBody("%v", err)
 		} else if len(wrapped) > 0 {
+			// The phones a passkey allowed get their copy now too, while the half is here.
+			if ek.PhoneCopies, ek.PhoneKeys, phones, err = c.handPhonesLocked(agent, in.Name, secret); err != nil {
+				return 500, errBody("%v", err)
+			}
 			ek.Wrapped, ek.Secret = wrapped, nil
 		}
 	}
 	data := map[string]any{"key": ek.Name, "agent": agent, "fingerprint": fingerprint(ek.PublicKey), "public_key": ek.PublicKey, "split": ek.Split, "kept": keptBy(ek)}
+	if len(phones) > 0 {
+		data["phones"] = phones
+	}
 	event := "key_created"
 	if old != nil {
 		event, data["replaces"] = "key_rotated", fingerprint(old.PublicKey)

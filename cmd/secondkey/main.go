@@ -102,6 +102,9 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
                                                    hosts or only some; waits for approval
   secondkey lock NAME | all                        forget the unlock secret now and give the grant back;
                                                    all: every key that is unlocked or waiting
+  secondkey phone ready                            give an iPhone its copy of each key it cannot approve
+                                                   yet (a key kept only with passkeys): a one-minute
+                                                   unlock of each, approved with your passkey
   secondkey notify [test [phone|backup]]           how you are told a request waits, whether your
                                                    phone has been showing its notifications, and a
                                                    test of each way
@@ -230,6 +233,8 @@ func main() {
 		os.Exit(1)
 	case "unlock":
 		err = cmdUnlock(args)
+	case "phone":
+		err = cmdPhone(args)
 	case "lock":
 		err = cmdLock(args)
 	case "trust":
@@ -1305,6 +1310,9 @@ func printAgentKey(k client.AgentKey) {
 		fmt.Print("  password: whole with your passkeys until its next unlock")
 	}
 	fmt.Println()
+	if len(k.PhonesNext) > 0 {
+		fmt.Printf("  the iPhone %s cannot approve it yet: it gets its copy at the key's next unlock approved with a passkey, or now with: secondkey phone ready\n", showName(strings.Join(k.PhonesNext, ", ")))
+	}
 	// What this Mac keeps under a key for a cloud account, from its own record.
 	switch {
 	case k.Cloud != nil && k.Cloud.Stored && k.Cloud.Role != "":

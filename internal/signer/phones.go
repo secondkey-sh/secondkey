@@ -139,9 +139,28 @@ func (c *Core) Phones() []wire.UIPhone {
 func (c *Core) phonesLocked() []wire.UIPhone {
 	out := []wire.UIPhone{}
 	for name, p := range c.st.Phones {
-		out = append(out, wire.UIPhone{Name: name, Code: p.code(), Added: p.Added, Allowed: p.Allowed, AllowedBy: p.AllowedBy, Notifies: p.PushAddress != ""})
+		out = append(out, wire.UIPhone{Name: name, Code: p.code(), Added: p.Added, Allowed: p.Allowed, AllowedBy: p.AllowedBy, Notifies: p.PushAddress != "", Waits: c.phoneWaitsLocked(name, p)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// phoneWaitsLocked is the keys an allowed phone cannot approve yet: confirmed keys whose half is
+// kept only with passkeys, of which the phone holds no copy.
+func (c *Core) phoneWaitsLocked(name string, p *Phone) []string {
+	if !p.Allowed {
+		return nil
+	}
+	var out []string
+	for key, ek := range c.st.Keys {
+		if pk := c.pol.Key(key); !ek.Confirmed || pk == nil || pk.Agent != ek.Agent {
+			continue
+		}
+		if _, ok := c.phoneCopyLocked(ek, name, p); !ok {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -428,7 +447,9 @@ func (c *Core) wakeLocked() []wire.PhoneWake {
 	return out
 }
 
-const phoneNotReady = "this key's password is kept only with passkeys, and this phone gets its copy at the key's next unlock: approve this one with your passkey"
+// phoneNotReady is shown by the app as it is, so it says where the passkey step works and how
+// to do it for every key at once.
+const phoneNotReady = "this key's password is kept only with passkeys, and this phone has no copy of it yet. Approve this one with your passkey, which needs the Mac's network. On the Mac, secondkey phone ready gives the phone its copy of every such key"
 
 // phoneCopyLocked is the key's half as Face ID on the phone can open it, if it can: nil with ok
 // for a half the signer keeps.
@@ -441,6 +462,32 @@ func (c *Core) phoneCopyLocked(ek *EnclaveKey, name string, p *Phone) (held []by
 		return nil, false
 	}
 	return box, true
+}
+
+// handPhonesLocked locks a key's half to the box key of every phone a passkey allowed, for the
+// moment the signer hands that half over to the passkeys and drops its own copy. It holds the
+// half then and knows those keys, so nobody learns anything by it; without it such a phone
+// could not approve the key until its next unlock, which only a passkey could approve. Only a
+// half is ever locked this way, never a whole password. The Mac's agent makes the copies from
+// the key's first unlock on, for the phones on its own list, and a copy for a phone that is
+// not on that list opens nothing there.
+func (c *Core) handPhonesLocked(agent, key string, half []byte) (copies, keys map[string][]byte, names []string, err error) {
+	for name, p := range c.st.Phones {
+		if !p.Allowed {
+			continue
+		}
+		box, err := sealbox.SealP256(p.BoxKey, wire.TouchIDHalfInfo(agent, key), half)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if copies == nil {
+			copies, keys = map[string][]byte{}, map[string][]byte{}
+		}
+		copies[name], keys[name] = box, bytes.Clone(p.BoxKey)
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return copies, keys, names, nil
 }
 
 // phoneCopiesLocked reads the copies an agent made for phones at a change of halves, keeping

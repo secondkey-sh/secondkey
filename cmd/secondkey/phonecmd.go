@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,9 @@ func adminPhone(pos []string, rpc func(string, map[string]string, any) error, no
 				}
 			}
 			fmt.Printf("%-20s %s  %s\n", showName(p.Name), p.Code, state)
+			if len(p.Waits) > 0 {
+				fmt.Printf("%-20s %s\n", "", phoneWaitsLine(p.Waits))
+			}
 		}
 		var reach map[string]string
 		if rpc("phone.reach", nil, &reach) == nil {
@@ -110,6 +114,12 @@ func reachLine(reach string) string {
 		return "Through the relay: off. The app reaches this Mac only at its own address. To turn it on: sudo secondkey admin phone reach on"
 	}
 	return ""
+}
+
+// phoneWaitsLine says which keys a phone cannot approve yet, and what does something about it.
+func phoneWaitsLine(keys []string) string {
+	return fmt.Sprintf("It cannot approve %s yet: %s. The password is kept only with your passkeys, and the phone gets its copy at each one's next unlock approved with a passkey. To do that now, as yourself: secondkey phone ready",
+		plural(len(keys), "key", "keys"), showName(strings.Join(keys, ", ")))
 }
 
 // phoneCode is the code of a paired phone as the signer has it, or "".
@@ -219,7 +229,11 @@ func acceptPhoneOnThisMac(rpc func(string, map[string]string, any) error, name, 
 	case err != nil:
 		fmt.Printf("A passkey allowed the phone, but this Mac does not accept it yet: %v\nRun: %s\n", err, again)
 	default:
-		fmt.Printf("Done. This Mac now unlocks on Face ID from the iPhone %s (%s).\nA key kept only with your passkeys needs your passkey once more, at its next unlock, before the phone can approve it.\nTo take the phone away: sudo secondkey admin phone remove %s\n", showName(name), code, name)
+		fmt.Printf("Done. This Mac now unlocks on Face ID from the iPhone %s (%s).\n", showName(name), code)
+		if p := phoneState(rpc, name); p != nil && len(p.Waits) > 0 {
+			fmt.Printf("%s\n", phoneWaitsLine(p.Waits))
+		}
+		fmt.Printf("To take the phone away: sudo secondkey admin phone remove %s\n", name)
 	}
 }
 
@@ -305,4 +319,105 @@ func trustAddPhones(list, offered *wire.TrustList, in *bufio.Reader) int {
 		added++
 	}
 	return added
+}
+
+// cmdPhone is what a person does about their iPhones as themselves, with no root: for now,
+// giving a phone its copy of the keys it cannot approve yet.
+func cmdPhone(args []string) error {
+	const usage = "usage: secondkey phone ready"
+	if len(args) != 1 || args[0] != "ready" {
+		return errors.New(usage + "\nTo pair an iPhone, list them or take one away: sudo secondkey admin phone add NAME | list | remove NAME")
+	}
+	return phoneReady(client.NewFront(client.Home()))
+}
+
+// phoneReady walks the keys an iPhone on this Mac's list cannot approve yet. Such a key's
+// password is kept only with passkeys, and the local agent can lock a copy of its half to the
+// phone only while it has the half: during an unlock. So each key is unlocked once, for a
+// minute and for this command alone, and locked again as soon as the phone has its copy. Every
+// one of those is an unlock like any other: asked, approved with a passkey, and in the log.
+func phoneReady(f *client.Front) error {
+	// The keys some iPhone on this Mac's list cannot approve yet, as the local agent says.
+	waits := func() ([]client.AgentKey, error) {
+		rep, err := f.Call(&client.AgentRequest{Op: "status"}, false)
+		if err := agentErr(rep, err); err != nil {
+			return nil, err
+		}
+		var out []client.AgentKey
+		for _, k := range rep.Keys {
+			if len(k.PhonesNext) > 0 {
+				out = append(out, k)
+			}
+		}
+		return out, nil
+	}
+	keys, err := waits()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		fmt.Println("Nothing to do: every iPhone this Mac accepts can approve every key here.")
+		return nil
+	}
+	fmt.Printf("%s kept only with your passkeys, so an iPhone cannot approve %s until it has its copy.\n", plural(len(keys), "key is", "keys are"), plural2(len(keys), "it", "them"))
+	fmt.Printf("For each, this asks an unlock for one minute that only this command can use. Approve it with your passkey;\nthe key is locked again as soon as the phone has its copy.\n\n")
+	failed := 0
+	for i, k := range keys {
+		key := k.Name
+		if k.OpenOnly {
+			// The Mac cannot ask for such a key.
+			fmt.Printf("%s: skipped. Only the approval pages unlock it: open it there once with your passkey, and the iPhone gets its copy.\n", showName(key))
+			failed++
+			continue
+		}
+		fmt.Printf("%s (%d of %d), for the iPhone %s:\n", showName(key), i+1, len(keys), showName(strings.Join(k.PhonesNext, ", ")))
+		rep, err := f.Call(&client.AgentRequest{Op: "unlock", Key: key, Duration: "1m", Scope: client.ScopeProcess,
+			Reason: "secondkey phone ready: so that the iPhone can approve this key"}, false)
+		if err == nil {
+			rep, err = waitApproval(f, rep)
+		}
+		if err != nil {
+			fmt.Printf("  not done: %v\n", err)
+			failed++
+			continue
+		}
+		// The agent picks new halves, and makes the copies, just after the unlock.
+		ready := false
+		for deadline := time.Now().Add(30 * time.Second); !ready && time.Now().Before(deadline); {
+			time.Sleep(time.Second)
+			if now, err := waits(); err == nil {
+				ready = !slices.ContainsFunc(now, func(o client.AgentKey) bool { return o.Name == key })
+			}
+		}
+		lrep, lerr := f.Call(&client.AgentRequest{Op: "lock", ID: rep.ID}, false)
+		if err := agentErr(lrep, lerr); err != nil {
+			fmt.Printf("  it could not be locked again (%v). It locks by itself within a minute, or when this command ends.\n", err)
+		}
+		if !ready {
+			fmt.Printf("  unlocked and locked again, but the broker does not show the phone's copy. `secondkey status` says more; try again later.\n")
+			failed++
+			continue
+		}
+		fmt.Printf("  done: the iPhone can approve it now. It is locked again.\n")
+	}
+	_, _ = f.Sync()
+	if failed > 0 {
+		return fmt.Errorf("%s still to do. Run this again when you can: secondkey phone ready", plural(failed, "key is", "keys are"))
+	}
+	fmt.Println("\nDone. Face ID on the iPhone approves every key here from now on.")
+	return nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func plural2(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

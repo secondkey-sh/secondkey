@@ -124,12 +124,28 @@ public struct PhoneWaiting: Decodable, Equatable, Identifiable {
 public struct PhoneList: Decodable, Equatable {
     public var requests: [PhoneWaiting]
     public var have: String
+    /// How many new keys wait to be confirmed on the approval site. A number, nothing of a key:
+    /// the app confirms none, it only leads there.
+    public var keysWaiting: Int
+    /// How many requests wait that only the approval site can answer: certificate requests,
+    /// which need a passkey. A number, nothing of a request: the app only leads there.
+    public var siteRequests: Int
+    /// How many logins without an unlock stand that nobody has dismissed. A number, nothing of
+    /// a login: the app only leads to the approval site, where they are shown.
+    public var findings: Int
 
-    enum CodingKeys: String, CodingKey { case requests, have }
+    enum CodingKeys: String, CodingKey {
+        case requests, have, findings
+        case keysWaiting = "keys_waiting"
+        case siteRequests = "site_requests"
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         requests = try c.decodeIfPresent([PhoneWaiting].self, forKey: .requests) ?? []
         have = try c.decodeIfPresent(String.self, forKey: .have) ?? ""
+        keysWaiting = try c.decodeIfPresent(Int.self, forKey: .keysWaiting) ?? 0
+        siteRequests = try c.decodeIfPresent(Int.self, forKey: .siteRequests) ?? 0
+        findings = try c.decodeIfPresent(Int.self, forKey: .findings) ?? 0
     }
 }
 

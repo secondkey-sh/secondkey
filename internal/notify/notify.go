@@ -97,6 +97,18 @@ func Alert(f *wire.Finding, publicURL string) Message {
 	return Message{Title: "Login without an unlock", Body: body, Link: strings.TrimRight(publicURL, "/") + "/"}
 }
 
+// NewKey builds the notification for a key that waits to be confirmed. It names the Mac's
+// agent, from the policy file, and no key: one notification stands for every key made in a
+// row. The code to compare is at the Mac, which is where the words send the approver.
+func NewKey(agent, publicURL string) Message {
+	return Message{
+		Title: "A new key waits",
+		Body:  fmt.Sprintf("%s made a new key. Compare its code at the Mac, then confirm it.", agent),
+		Link:  strings.TrimRight(publicURL, "/") + "/",
+		Seq:   "secondkey-new-key",
+	}
+}
+
 // requestLink opens the first page at one request. The id names the request and nothing more:
 // the page shows it only after a passkey sign-in.
 func requestLink(publicURL, id string) string {

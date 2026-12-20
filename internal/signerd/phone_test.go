@@ -118,3 +118,43 @@ func TestAPhoneIsPairedAtTheConsoleAndCallsThroughTheFrontSocketWhichCannotPairO
 		t.Errorf("a removed phone's call: %v", err)
 	}
 }
+
+// The front end may ask how many of each sort wait, to take a phone's notification back, and is
+// told numbers and nothing else.
+func TestTheFrontSocketSaysHowManyWaitAsNumbersOnly(t *testing.T) {
+	core := open(t)
+	dir, err := os.MkdirTemp("", "sk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go Serve(ctx, core, dir, "")
+	front := filepath.Join(dir, FrontSocket)
+	for i := 0; ; i++ {
+		if _, err := os.Stat(front); err == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the signer's sockets did not appear")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resp, err := Call(ctx, front, &wire.RPCRequest{Op: "waiting"})
+	if err != nil || resp.Status != 200 {
+		t.Fatalf("waiting: %v %+v", err, resp)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(resp.Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range got {
+		if _, ok := v.(float64); !ok {
+			t.Errorf("%s is %v, not a number", k, v)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("the front end is told %s", resp.Body)
+	}
+}

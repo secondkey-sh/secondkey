@@ -215,3 +215,13 @@ func TestTelegramSaysWhoWroteToTheBot(t *testing.T) {
 		t.Errorf("a wrong token: %v", err)
 	}
 }
+
+func TestANewKeysNotificationSendsTheApproverToTheMacAndNamesNoKey(t *testing.T) {
+	m := NewKey("macbook", "https://mac.example:9443/")
+	if m.Link != "https://mac.example:9443/" || m.Seq == "" {
+		t.Fatalf("the notification is %+v", m)
+	}
+	if !strings.Contains(m.Body, "macbook") || !strings.Contains(m.Body, "at the Mac") {
+		t.Errorf("the words are %q: they must say which Mac's agent and where the code is compared", m.Body)
+	}
+}

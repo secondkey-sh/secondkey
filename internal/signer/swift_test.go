@@ -144,6 +144,17 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			v, recip, open = ask("crown", "", "another text to sign")
 			mode, tampered = "tamper", v.ID
 		},
+		"numbers": func() {
+			// A key to confirm, a certificate request and a login without an unlock: none is
+			// the phone's to answer, and it is told how many of each.
+			if _, status := f.makeKey("fleet", true); status != 200 {
+				t.Fatalf("a new key for fleet: %d", status)
+			}
+			f.request("session", "root", "", "vm1")
+			f.core.mu.Lock()
+			f.core.st.Findings = append(f.core.st.Findings, &Found{Finding: wire.Finding{ID: "f1", Kind: "outside", Key: "fleet", Host: "vm1", Time: f.clock}})
+			f.core.mu.Unlock()
+		},
 		"impostor": func() { mode = "impostor" },
 		"remove":   func() { mode = "" },
 	}
@@ -212,6 +223,10 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			if r := f.core.st.Requests[v.ID]; words[1] != v.ID || r.Status != StatusDenied {
 				t.Fatalf("%v, and the request is %s", words, r.Status)
 			}
+		case "numbers":
+			if got := strings.Join(words, " "); got != "numbers keys 1 site 1 findings 1 requests 0" {
+				t.Fatalf("the Swift package read the list as %q", got)
+			}
 		case "signed-nothing":
 			if f.core.st.Grants[tampered] != nil || f.core.st.Requests[tampered].Status != StatusPending {
 				t.Fatal("a request was decided with a text that was changed on the way")
@@ -273,7 +288,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the phone ended badly: %v\n%s", err, stderr.String())
 	}
-	want := "pairing code allowed told told-no-more told allowed approved approved approved denied signed-nothing changed-reason-changes-hash took-no-answer removed"
+	want := "pairing code allowed told told-no-more told allowed approved approved approved denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
 	if got := strings.Join(said, " "); got != want {
 		t.Fatalf("the phone did\n  %s\nwant\n  %s", got, want)
 	}

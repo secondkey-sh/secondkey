@@ -408,7 +408,12 @@ with exactly the facts the request's hash covers and nothing else. It can approv
 the servers asked for, for the time asked or one of the shorter times the pages offer, never
 longer. It can deny one. It starts no unlock, approves no certificate, confirms no key, and
 changes nothing. Fewer servers still need a passkey. A phone that no passkey has allowed is
-told of no request.
+told of no request. Beside the unlocks it is told three numbers, and nothing more of any of
+them: how many new keys wait to be confirmed, how many certificate requests wait (modes session
+and command, which only a passkey approves), and how many logins without an unlock stand that
+nobody has dismissed. It answers none of them. The app says so and leads to the approval site,
+where you compare a key's code with the Mac's and confirm it, answer the request, or look at the
+login and dismiss it.
 
 **The approval site, from the app.** For everything else the app opens the Mac's approval site
 in Safari's own sheet: **Approve with passkey** on a request the phone cannot approve yet,
@@ -502,11 +507,27 @@ the Mac, and nothing is stored at the relay: with no Mac connected, the app is t
   is done with a passkey, in a browser that reaches those pages: Safari on the Mac, or a phone
   with Tailscale. The relay carries the app's calls and nothing else.
 
-**Notifications.** The app can be told when an unlock waits. You turn that on in the app, under
+**Notifications.** The app is told of everything the approval site on a Home Screen is told
+of: an unlock that waits, a certificate request that waits, a new key that waits to be
+confirmed, a login without an unlock, and a test. You turn that on in the app, under
 its settings. Apple then gives the app an address for notifications on that phone, and the app
 sends the address to the signer in a sealed call. When an unlock of a key waits, the front end
 hands the address to **the relay**, and the relay asks Apple to show a notification. A tap
 opens the app, which asks the Mac what waits.
+
+The others are announced the same way, each with words of its own. Keys made within a minute
+of each other are announced once. Logins without an unlock found together are announced once.
+
+**A notification is taken back.** Once nothing of its sort waits any more, the front end asks
+the relay to replace the app's notification of an unlock, a certificate request or a new key
+with "Nothing is waiting any more.", quietly: no sound, and the screen does not light up. It
+does not matter how the last one ended: approved or denied in the app, on the site or at the
+Mac, given up, expired, or a key confirmed or deleted. While others of the same sort still
+wait, the notification stays. Apple replaces a notification that has the same collapse id, and
+for a phone that was off it keeps only the newest of the two. A login without an unlock is
+news, not something that waits, and is never taken back. To know when nothing waits, the front
+end asks the signer every three seconds how many of each sort wait, as numbers only, for up to
+a day after the last notification of that sort.
 
 The relay exists for notifications because of one key. Apple takes notifications for an app only from a sender
 that holds that app's push key. There is one such key for the SecondKey app, and it cannot be
@@ -520,8 +541,12 @@ The relay is not trusted, and is told as little as there is:
 - **It is told a push address and a kind, and nothing else.** Not the key, the servers, the
   agent, the reason, the request's id, the phone's name or the broker's address. A test in
   `internal/frontend` fails if any of them is sent.
-- **It writes every word of a notification itself.** There are two kinds: "A request is waiting
-  for your approval." and a test. A call that carries anything more is refused. So a broker that
+- **It writes every word of a notification itself.** These are all it can say:
+  "A request is waiting for your approval." (an unlock), "A request is waiting. Approve it on
+  the approval site." (a certificate request), "A new key is waiting to be confirmed. Compare its
+  code at the Mac.", "A key was used when it was not unlocked. Open SecondKey to see.", the
+  quiet "Nothing is waiting any more." that replaces the first three, and a test. A call that
+  carries anything more is refused. So a broker that
   was taken over cannot say anything of its own to your phone through it. This is stricter than
   the other notifications, which name the agent and the key.
 - **A notification approves nothing, and the app reads nothing from it.** What waits is what the
@@ -567,9 +592,9 @@ settings show and test the same.
   front end both limit how many.
 - **A front end that was taken over can listen at the relay for as long as the signer gives it
   passes**, as it can read the frames posted to it today. It can read none of them.
-- **The relay and Apple learn when a request waits.** With notifications on in the app, each
-  unlock that waits makes one call from your Mac to the relay and one notification through
-  Apple. Both learn that this phone has the app and when something waits for it, and the relay
+- **The relay and Apple learn when a request waits, and when it no longer does.** With
+  notifications on in the app, each thing that waits makes one call from your Mac to the relay
+  and one notification through Apple, and so does the end of the last one of its sort. Both learn that this phone has the app and when something waits for it, and the relay
   sees the internet address your Mac calls from. Neither learns what the request is.
 - **A notification can be false, and can be held back.** Whoever runs the relay, takes it over,
   or learns the phone's push address (the phone, its broker and the relay have it) can make the
@@ -579,8 +604,19 @@ settings show and test the same.
   free plan.** When it is down, or its daily number of calls is used up, the app is told of
   nothing and reaches the Mac only at the Mac's own address. The other notifications still
   work, and so does opening the app where the phone reaches the Mac.
-- **A notification stays on the phone after its request ended somewhere else,** until you open
-  the app. It is not replaced, as the home-screen app's is.
+- **A notification can stay on the phone after nothing waits any more.** The front end takes it
+  back only while it watches: for a day after the last notification of that sort. A key that
+  waits longer than that to be confirmed keeps its notification. A front end that restarts
+  forgets what it told the app, so a notification sent before the restart stays until you open
+  the app or clear it. One that cannot reach the relay or Apple at that moment cannot take it
+  back either. And between the signer's answer and the relay's call a new request can come; the
+  front end then sends the new notification after the "nothing waits" one, never before it.
+- **A login without an unlock is not taken back.** Its notification stays after you dismiss it.
+- **A relay deployed before these kinds refuses them.** The owner of the relay deploys it again
+  (`npx wrangler deploy` in `relay/`). Until then the app is not told of a new key, a
+  certificate request or a login without an unlock, and its notifications are not taken back.
+  The front end only logs the refusal: the phone is not forgotten, and the other ways of telling
+  go on as before.
 - **A phone taken off the Passkeys page stays on a Mac's own list** until `sudo secondkey trust
   remove CODE`, as a passkey does. The signer no longer takes its approvals, so it unlocks
   nothing; the list still names it.
@@ -633,6 +669,11 @@ settings show and test the same.
   **Send a test**: a fixed test text to that phone, which needs a sign-in and no passkey
   signature, since it changes nothing. A phone can stop showing notifications while Apple
   still takes them; then the page says to tap **Stop with passkey** and turn them on again.
+  A new key that waits to be confirmed is announced the same way, as "A new key waits": the
+  words name the Mac's agent and no key, and say to compare its code at the Mac. Keys made within a minute of each other are announced once.
+  With the iPhone app, none of this is needed: the app opens these pages itself and is told of
+  everything this is. The Home Screen way stays for a phone without the app, an Android phone
+  for example.
 - **Activity** is the audit log told as one story per request, with each login the Mac reported.
   An unlock the Mac refused says so, and why. Each line says, without being opened, which
   program the unlock was for, which servers, for how long and who approved.

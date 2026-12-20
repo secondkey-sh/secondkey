@@ -76,6 +76,11 @@ func Serve(ctx context.Context, core *signer.Core, runDir, frontendGroup string)
 		case "alerts":
 			// Findings to send a notification about. Each is handed out once.
 			return 200, core.Alerts()
+		case "waiting":
+			// How many of each sort wait, as numbers, to take a phone's notification back once
+			// the last of a sort is gone. A lie at worst leaves a notification up or takes one
+			// back early, which the front end can do anyway.
+			return 200, core.Waiting()
 		case "request.outcome":
 			// How a request the front end notified about ended, to tidy the notification.
 			return core.RequestOutcome(req.Args["id"])

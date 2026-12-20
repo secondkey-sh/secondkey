@@ -150,6 +150,11 @@ do {
     try await decide(w.request, deny: true)
     out("say denied \(w.request.id)")
 
+    // Beside the unlocks, three numbers of what only the approval site answers.
+    wait("numbers")
+    let list = try await phone.list()
+    out("say numbers keys \(list.keysWaiting) site \(list.siteRequests) findings \(list.findings) requests \(list.requests.count)")
+
     // The test now changes the text it hands over to sign. The app must sign nothing.
     wait("tamper")
     w = try await waiting()

@@ -118,3 +118,33 @@ func TestTheRelayIsAskedWhereThePolicySaysAndNowhereItSendsOn(t *testing.T) {
 		t.Error("the phone's address was sent on to where the relay pointed")
 	}
 }
+
+func TestEveryKindTheFrontEndAsksForIsOneTheRelayHasWordsFor(t *testing.T) {
+	relay, sent := startRelay(t)
+	phone := wire.PhoneWake{Name: "iphone", Address: strings.Repeat("ab", 32), Env: wire.PushProduction}
+	kinds := []string{wire.WakeRequest, wire.WakeTest, wire.WakeKey, wire.WakeSite, wire.WakeFinding,
+		wire.WakeOver(wire.WakeRequest), wire.WakeOver(wire.WakeKey), wire.WakeOver(wire.WakeSite)}
+	for _, kind := range kinds {
+		if err := Wake(context.Background(), relay, phone, kind); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	raw, _ := os.ReadFile(sent)
+	if n := strings.Count(string(raw), "\n"); n != len(kinds) {
+		t.Fatalf("Apple was sent %d notifications, want %d:\n%s", n, len(kinds), raw)
+	}
+}
+
+func TestARelayThatDoesNotKnowAKindYetIsAFailureAndNotAPhoneGone(t *testing.T) {
+	// What a relay deployed before the kind was added answers.
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"kind is request or test"}`))
+	}))
+	defer old.Close()
+	phone := wire.PhoneWake{Name: "iphone", Address: strings.Repeat("ab", 32), Env: wire.PushProduction}
+	err := Wake(context.Background(), old.URL, phone, wire.WakeSite)
+	if err == nil || errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "deployed again") {
+		t.Fatalf("got %v, want a failure that says the relay is to be deployed again", err)
+	}
+}

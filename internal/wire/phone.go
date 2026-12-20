@@ -155,9 +155,20 @@ type PhoneWaiting struct {
 }
 
 // PhoneList answers the phone's "list". Have names the list, to wait for a change of it.
+//
+// Beside the unlocks, three numbers and nothing more, of what only the approval site answers.
+// The phone answers none of them, and only says that the site has something to do:
+//
+//   - KeysWaiting: how many new keys wait to be confirmed.
+//   - SiteRequests: how many certificate requests wait (modes session and command), which
+//     only a passkey approves.
+//   - Findings: how many logins without an unlock stand that nobody has dismissed.
 type PhoneList struct {
-	Requests []PhoneWaiting `json:"requests"`
-	Have     string         `json:"have"`
+	Requests     []PhoneWaiting `json:"requests"`
+	KeysWaiting  int            `json:"keys_waiting,omitempty"`
+	SiteRequests int            `json:"site_requests,omitempty"`
+	Findings     int            `json:"findings,omitempty"`
+	Have         string         `json:"have"`
 }
 
 // PhoneListAsk is the body of "list": answer at once when the list is not Have, otherwise when
@@ -227,7 +238,43 @@ const (
 const (
 	WakeRequest = "request"
 	WakeTest    = "test"
+	// WakeKey: a new key waits to be confirmed. The app confirms none; it leads to the site.
+	WakeKey = "key"
+	// WakeSite: a certificate request waits. Only a passkey approves one; the app leads to the
+	// site.
+	WakeSite = "site"
+	// WakeFinding: a key was used for a login that no unlock accounts for. News, not something
+	// that waits: it is never taken back.
+	WakeFinding = "finding"
 )
+
+// WakeOver is the kind that quietly replaces the notification of a kind that waits (request,
+// key or site) once nothing of that sort waits any more: request_over, key_over, site_over.
+func WakeOver(kind string) string { return kind + "_over" }
+
+// Waiting is what the signer tells the front end of what waits, as numbers only, so that it can
+// take a phone's notification back once the last of a sort is gone. Unlocks: unlock requests;
+// SiteRequests: certificate requests; KeysWaiting: new keys to confirm; Findings: logins without
+// an unlock that nobody dismissed.
+type Waiting struct {
+	Unlocks      int `json:"unlocks"`
+	SiteRequests int `json:"site_requests"`
+	KeysWaiting  int `json:"keys_waiting"`
+	Findings     int `json:"findings"`
+}
+
+// Of says how many of the sort a wake kind stands for wait.
+func (w Waiting) Of(kind string) int {
+	switch kind {
+	case WakeRequest:
+		return w.Unlocks
+	case WakeKey:
+		return w.KeysWaiting
+	case WakeSite:
+		return w.SiteRequests
+	}
+	return 0
+}
 
 // PhonePush is the body of "push": the address Apple gave the app for notifications on this
 // phone, and which of Apple's services knows it. With no address the phone is told of nothing

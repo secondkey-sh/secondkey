@@ -24,7 +24,12 @@ import { MAILBOX, MAX_FRAME, checkPass } from "./mailbox.js";
 
 export { Mailbox } from "./mailbox.js";
 
-// KINDS is everything this relay can say.
+function over(collapse) {
+  return { title: "SecondKey", body: "Nothing is waiting any more.", collapse, keep: 600, quiet: true };
+}
+
+// KINDS is everything this relay can say. A kind that is quiet makes no sound and does not
+// light the screen.
 export const KINDS = {
   request: {
     title: "SecondKey",
@@ -33,6 +38,35 @@ export const KINDS = {
     // As long as a request waits: a phone that was off is not told of one long gone.
     keep: 600,
   },
+  // A new key at the Mac waits to be confirmed. The app confirms none: the words send the
+  // person to the Mac, where the code to compare is.
+  key: {
+    title: "SecondKey",
+    body: "A new key is waiting to be confirmed. Compare its code at the Mac.",
+    collapse: "key",
+    keep: 600,
+  },
+  // A certificate request waits. Only a passkey approves one, so the app leads to the site.
+  site: {
+    title: "SecondKey",
+    body: "A request is waiting. Approve it on the approval site.",
+    collapse: "site",
+    keep: 600,
+  },
+  // A key was used for a login that no unlock accounts for. News, not something that waits:
+  // nothing takes it back, and a phone that was off for a while is still told.
+  finding: {
+    title: "SecondKey",
+    body: "A key was used when it was not unlocked. Open SecondKey to see.",
+    collapse: "finding",
+    keep: 86400,
+  },
+  // Once nothing of a sort waits any more, its notification is replaced, quietly, by one with
+  // the same collapse id: no sound, and passive, so the screen does not light up. A phone that
+  // was off is sent only the newest of the two (Apple keeps one notification per app).
+  request_over: over("request"),
+  key_over: over("key"),
+  site_over: over("site"),
   test: {
     title: "SecondKey test",
     body: "Notifications from your Mac reach this iPhone.",
@@ -135,7 +169,7 @@ async function wake(request, env, deps) {
   const apple = APPLE[ask.env];
   const kind = ask.kind === undefined ? "request" : ask.kind;
   if (typeof kind !== "string" || !Object.hasOwn(KINDS, kind)) {
-    return json(400, { error: "kind is request or test" });
+    return json(400, { error: "kind is one of " + Object.keys(KINDS).join(", ") });
   }
   const from = request.headers.get("cf-connecting-ip") || "unknown";
   if ((await limited(env.PER_PHONE, ask.address)) || (await limited(env.PER_CALLER, from))) {
@@ -145,7 +179,9 @@ async function wake(request, env, deps) {
   const say = KINDS[kind];
   const now = Math.floor(deps.now() / 1000);
   const payload = {
-    aps: { alert: { title: say.title, body: say.body }, sound: "default", "thread-id": "secondkey" },
+    aps: say.quiet
+      ? { alert: { title: say.title, body: say.body }, "interruption-level": "passive", "thread-id": "secondkey" }
+      : { alert: { title: say.title, body: say.body }, sound: "default", "thread-id": "secondkey" },
   };
   let res;
   try {

@@ -44,6 +44,8 @@ const deps = {
         topic: init.headers["apns-topic"],
         title: aps.alert.title,
         body: aps.alert.body,
+        collapse: init.headers["apns-collapse-id"],
+        level: aps["interruption-level"] || "active",
       }) + "\n",
     );
     return new Response(null, { status: 200 });

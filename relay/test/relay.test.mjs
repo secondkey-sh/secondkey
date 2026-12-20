@@ -72,6 +72,76 @@ test("the token Apple is shown is signed by the push key and names the team and 
   assert.equal(ok, true);
 });
 
+test("a new key's wake has its own fixed words, which send the person to the Mac", async () => {
+  const r = await relay();
+  const res = await r.call({ address: ADDRESS, env: "production", kind: "key" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(r.seen[0].body).aps.alert, {
+    title: "SecondKey",
+    body: "A new key is waiting to be confirmed. Compare its code at the Mac.",
+  });
+  assert.equal(r.seen[0].headers["apns-collapse-id"], "key");
+});
+
+test("a certificate request's wake has its own fixed words, which send the person to the site", async () => {
+  const r = await relay();
+  const res = await r.call({ address: ADDRESS, env: "production", kind: "site" });
+  assert.equal(res.status, 200);
+  const aps = JSON.parse(r.seen[0].body).aps;
+  assert.deepEqual(aps.alert, { title: "SecondKey", body: "A request is waiting. Approve it on the approval site." });
+  assert.equal(aps.sound, "default");
+  assert.equal(r.seen[0].headers["apns-collapse-id"], "site");
+});
+
+test("a login without an unlock has its own fixed words and is kept for a phone that is off for a day", async () => {
+  const r = await relay();
+  const res = await r.call({ address: ADDRESS, env: "production", kind: "finding" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(r.seen[0].body).aps.alert, {
+    title: "SecondKey",
+    body: "A key was used when it was not unlocked. Open SecondKey to see.",
+  });
+  assert.equal(r.seen[0].headers["apns-collapse-id"], "finding");
+  assert.equal(r.seen[0].headers["apns-expiration"], String(1_800_000_000 + 86400));
+  // News, not something that waits: there is nothing to take it back with.
+  assert.equal(Object.hasOwn(KINDS, "finding_over"), false);
+});
+
+test("each sort that waits is taken back quietly, under the same collapse id, in fixed words", async () => {
+  for (const sort of ["request", "key", "site"]) {
+    const r = await relay();
+    await r.call({ address: ADDRESS, env: "production", kind: sort });
+    const res = await r.call({ address: ADDRESS, env: "production", kind: sort + "_over" });
+    assert.equal(res.status, 200, sort);
+    const [waits, over] = r.seen;
+    assert.equal(over.headers["apns-collapse-id"], waits.headers["apns-collapse-id"], sort);
+    assert.equal(over.headers["apns-push-type"], "alert");
+    assert.deepEqual(JSON.parse(over.body), {
+      aps: {
+        alert: { title: "SecondKey", body: "Nothing is waiting any more." },
+        "interruption-level": "passive",
+        "thread-id": "secondkey",
+      },
+    });
+    // No sound, where the one it replaces had one.
+    assert.equal(JSON.parse(waits.body).aps.sound, "default");
+  }
+});
+
+test("every collapse id is one Apple takes, and the kinds that are taken back share one with what they take back", () => {
+  for (const [name, kind] of Object.entries(KINDS)) {
+    assert.ok(new TextEncoder().encode(kind.collapse).length <= 64, name);
+    if (name.endsWith("_over")) {
+      const of = name.slice(0, -"_over".length);
+      assert.ok(Object.hasOwn(KINDS, of), name);
+      assert.equal(kind.collapse, KINDS[of].collapse, name);
+      assert.equal(kind.quiet, true, name);
+    } else {
+      assert.notEqual(kind.quiet, true, name);
+    }
+  }
+});
+
 test("a phone on a development build is reached through Apple's sandbox", async () => {
   const r = await relay();
   await r.call({ address: ADDRESS, env: "sandbox", kind: "test" });

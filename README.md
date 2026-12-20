@@ -79,7 +79,14 @@ It is in testing on TestFlight and not in the App Store. To get it:
 The app also opens the Mac's approval site, in Safari's sheet, for what it does not do itself:
 a passkey approval, fewer servers, keys, servers, passkeys and what happened. With the app the
 site need not be on the phone's Home Screen. The site needs the Mac's network or Tailscale on
-the phone; only the app's own Face ID approvals work without.
+the phone; only the app's own Face ID approvals work without. The app says how many new keys,
+certificate requests and logins without an unlock wait for the site, and notifies you of each;
+you answer them on the site.
+
+With the iPhone app, the approval pages are opened from inside the app, and the app is told of
+everything the site would tell you of, so the site need not be put on the Home Screen. The pages
+themselves stay. The Home Screen way remains for a phone without the app, an Android phone for
+example.
 
 Problems and questions go in a new issue, not in that one, so that it stays quiet for those
 who wait for the link. The app is not open source. What it speaks and signs is: see
@@ -385,8 +392,14 @@ from the Mac's console. A notification's link opens the request it is about.
   (`internal/phone/softphone`) in the app's place. Anyone whose face opens the phone can approve.
   The app can be told when an unlock waits: the front end gives the phone's push address to the
   relay (`relay/`, a Cloudflare Worker that holds the app's push key), which is told nothing of
-  the request and writes the notification's fixed words itself. `[broker] relay = "off"` in the
-  policy turns that off.
+  the request and writes the notification's fixed words itself. A new key that waits to be
+  confirmed, a certificate request that waits and a login without an unlock are announced the
+  same way, each in the relay's own words, and the phone is told how many of each wait, numbers
+  only; it answers none of them. Once nothing of a sort waits any more, the notification is
+  replaced quietly with "Nothing is waiting any more." (for up to a day after it was sent; not
+  after the front end restarted; a login without an unlock is never taken back). A relay
+  deployed before this refuses the new kinds until its owner deploys it again; the other ways
+  still tell you. `[broker] relay = "off"` in the policy turns that off.
   The app also works where the phone cannot reach the Mac (no Tailscale on it): the Mac keeps
   a connection open to the relay, and the relay carries the app's sealed calls to it and the
   sealed answers back, reading none. On once an iPhone is paired;
@@ -413,7 +426,9 @@ from the Mac's console. A notification's link opens the request it is about.
   admin notify set ntfy|telegram|none` changes the backup; `secondkey notify telegram-chat` finds
   the chat id Telegram needs, from the bot's token on standard input. The app's Settings has all three as
   buttons, with a test of Touch ID, and warns when a phone has stopped showing notifications
-  and nothing backs it up.
+  and nothing backs it up. A new key that waits to be confirmed is announced too, every way, with
+  fixed words that name the Mac's agent and no key; keys made within a minute are announced
+  once. Those notifications are not taken back when the key is confirmed; the iPhone app's are.
 - **Unlocks for some servers only**, enforced by the local agent, which checks the server's own
   signature on each connection before it signs. **Logins that no unlock accounts for**, found by
   reading the servers' logs while a key is unlocked. **MCP tools for keys.** An **installer

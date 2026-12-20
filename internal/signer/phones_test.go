@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -998,5 +999,171 @@ func TestAPairingCodesSecondWayIsTakenOnlyWholeAndWellFormed(t *testing.T) {
 		if err != nil || pair.Relay != "" || pair.Mailbox != "" {
 			t.Errorf("%q: read as %q %q, %v", tail, pair.Relay, pair.Mailbox, err)
 		}
+	}
+}
+
+func TestOfNewKeysAPhoneIsToldOnlyHowManyWaitAndOnlyOnceAPasskeyAllowedIt(t *testing.T) {
+	f := setup(t)
+	f.createSplit("fleet")
+	p := f.pairPhone("iphone")
+	before, err := p.List("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.makeSplit("crown") // made, and no approver has confirmed it
+
+	// A phone no passkey allowed is told of nothing, a new key included.
+	if l, err := p.List("", 0); err != nil || l.KeysWaiting != 0 {
+		t.Fatalf("a phone that is not allowed is told %+v, %v", l, err)
+	}
+	f.allowPhone(p)
+	l, err := p.List("", 0)
+	if err != nil || l.KeysWaiting != 1 || len(l.Requests) != 0 {
+		t.Fatalf("the list is %+v, %v; want one key waiting and no request", l, err)
+	}
+	// The count is part of what names the list, so a phone that waits for a change hears of it.
+	if l.Have == before.Have {
+		t.Fatal("the list has the same name with a key waiting as without")
+	}
+	// Nothing of the key itself: the phone confirms none.
+	raw, _ := json.Marshal(l)
+	if strings.Contains(string(raw), "crown") {
+		t.Fatalf("the phone is sent the key's name: %s", raw)
+	}
+
+	if status := f.act(wire.UIRequest{Action: "confirm_key", ID: "crown"}); status != 200 {
+		t.Fatalf("confirm: %d", status)
+	}
+	if l, err := p.List("", 0); err != nil || l.KeysWaiting != 0 {
+		t.Fatalf("after the key was confirmed the list is %+v, %v", l, err)
+	}
+}
+
+func TestOfCertificateRequestsAPhoneIsToldOnlyHowManyWaitAndOnlyOnceAPasskeyAllowedIt(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	p := f.pairPhone("iphone")
+	before, err := p.List("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, cert := f.request("command", "root", "systemctl restart payments", "vm1")
+	if status != 202 || cert.Status != "pending" {
+		t.Fatalf("a certificate request: %d %+v", status, cert)
+	}
+
+	// A phone no passkey allowed is told of nothing.
+	if l, err := p.List("", 0); err != nil || l.SiteRequests != 0 {
+		t.Fatalf("a phone that is not allowed is told %+v, %v", l, err)
+	}
+	f.allowPhone(p)
+	l, err := p.List("", 0)
+	if err != nil || l.SiteRequests != 1 || len(l.Requests) != 0 {
+		t.Fatalf("the list is %+v, %v; want one request for the site and none to answer", l, err)
+	}
+	if l.Have == before.Have {
+		t.Fatal("the list has the same name with a certificate request waiting as without")
+	}
+	// Nothing of the request: not its id, user, server or command.
+	raw, _ := json.Marshal(l)
+	for _, word := range []string{cert.ID, "root", "vm1", "systemctl", "payments"} {
+		if strings.Contains(string(raw), word) {
+			t.Fatalf("the phone is sent %q: %s", word, raw)
+		}
+	}
+	if n := f.core.Waiting(); n.SiteRequests != 1 || n.Unlocks != 0 {
+		t.Fatalf("the front end is told %+v", n)
+	}
+
+	// The agent gives it up: nothing waits any more.
+	if status := f.call("DELETE", "/v1/requests/"+cert.ID, nil, nil); status != 200 {
+		t.Fatalf("cancel: %d", status)
+	}
+	if l, err := p.List("", 0); err != nil || l.SiteRequests != 0 {
+		t.Fatalf("after the request was given up the list is %+v, %v", l, err)
+	}
+	if n := f.core.Waiting(); n.SiteRequests != 0 {
+		t.Fatalf("after the request was given up the front end is told %+v", n)
+	}
+}
+
+func TestOfLoginsWithoutAnUnlockAPhoneIsToldOnlyHowManyStandUntilOneIsDismissed(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	var keys wire.KeyList
+	f.call("GET", "/v1/keys", nil, &keys)
+	fp := ""
+	for _, k := range keys.Keys {
+		if k.Name == "fleet" {
+			fp = k.Fingerprint
+		}
+	}
+	report := func(at time.Time) {
+		t.Helper()
+		in := wire.HostLogins{Host: "vm1", Entries: []wire.HostLogin{{Time: at, User: "root", From: "10.0.5.6", Fingerprint: fp}}}
+		if status := f.call("POST", "/v1/keys/fleet/logins", in, nil); status != 200 {
+			t.Fatalf("report: %d", status)
+		}
+	}
+	report(f.clock.Add(-time.Hour)) // the first reading of the log: nothing before it is judged
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+	before, err := p.List("", 0)
+	if err != nil || before.Findings != 0 {
+		t.Fatalf("before any login the list is %+v, %v", before, err)
+	}
+
+	f.clock = f.clock.Add(10 * time.Minute)
+	report(f.clock) // the key was used, and nothing unlocked it
+	l, err := p.List("", 0)
+	if err != nil || l.Findings != 1 || len(l.Requests) != 0 {
+		t.Fatalf("the list is %+v, %v; want one login without an unlock", l, err)
+	}
+	if l.Have == before.Have {
+		t.Fatal("the list has the same name with a login without an unlock as without")
+	}
+	raw, _ := json.Marshal(l)
+	for _, word := range []string{"fleet", "vm1", "root", "10.0.5.6", fp} {
+		if strings.Contains(string(raw), word) {
+			t.Fatalf("the phone is sent %q: %s", word, raw)
+		}
+	}
+	// Telling the front end once does not take it off the list: only a dismissal does.
+	if a := f.core.Alerts(); len(a) != 1 {
+		t.Fatalf("alerts: %d", len(a))
+	}
+	if l, _ := p.List("", 0); l.Findings != 1 {
+		t.Fatalf("once announced, the list is %+v", l)
+	}
+	if status := f.act(wire.UIRequest{Action: "dismiss_finding", ID: f.home().Findings[0].ID}); status != 200 {
+		t.Fatalf("dismiss: %d", status)
+	}
+	if l, err := p.List("", 0); err != nil || l.Findings != 0 {
+		t.Fatalf("after the login was dismissed the list is %+v, %v", l, err)
+	}
+	if n := f.core.Waiting(); n.Findings != 0 {
+		t.Fatalf("after the login was dismissed the front end is told %+v", n)
+	}
+}
+
+func TestTheFrontEndIsToldHowManyOfEachSortWaitAsNumbers(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	f.makeKey("crown", false) // made, not confirmed
+	_, unlock, _ := f.unlock("fleet")
+	f.request("session", "root", "", "vm1")
+	n := f.core.Waiting()
+	if n.Unlocks != 1 || n.SiteRequests != 1 || n.KeysWaiting != 1 || n.Findings != 0 {
+		t.Fatalf("the front end is told %+v", n)
+	}
+	if n.Of(wire.WakeRequest) != 1 || n.Of(wire.WakeSite) != 1 || n.Of(wire.WakeKey) != 1 || n.Of(wire.WakeFinding) != 0 {
+		t.Fatalf("by kind: %+v", n)
+	}
+	f.approve(unlock.ID, "")
+	if status := f.act(wire.UIRequest{Action: "confirm_key", ID: "crown"}); status != 200 {
+		t.Fatalf("confirm: %d", status)
+	}
+	if n := f.core.Waiting(); n.Unlocks != 0 || n.KeysWaiting != 0 || n.SiteRequests != 1 {
+		t.Fatalf("after the unlock was approved and the key confirmed, the front end is told %+v", n)
 	}
 }

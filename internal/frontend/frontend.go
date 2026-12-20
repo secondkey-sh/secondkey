@@ -86,6 +86,21 @@ type settings struct {
 	// push service keeps the notification. A phone that was off shows it later; then it has
 	// not stopped showing notifications, and the signer is told so.
 	late map[string]lateAck
+	// keySaid: when a new key was last announced (keyEvery).
+	keySaid time.Time
+	// watches: for each sort the iPhone app was told waits, the watch that takes its
+	// notification back once nothing of that sort waits (wakeWaiting).
+	watches map[string]*watch
+}
+
+// watch is one sort the iPhone app was told waits. seq counts the wakes sent of it, so that a
+// take-back decided before a new wake is not sent after it; send keeps a wake and a take-back of
+// the sort from crossing on their way to the relay.
+type watch struct {
+	seq   int
+	until time.Time
+	on    bool
+	send  sync.Mutex
 }
 
 type lateAck struct {
@@ -219,13 +234,139 @@ func announce(cfg *settings, raw []byte) {
 	m := notify.For(&v, cfg.get(context.Background()).PublicURL)
 	m.Seq = notify.Seq(v.ID)
 	send(cfg, m, "request "+v.ID)
-	if v.Mode == "key" {
-		// Only an unlock is something the iPhone app can answer. The signer is asked anew which
-		// phones to tell: one may have said where it is reached a moment ago, in a sealed call
-		// this front end carried and could not read.
+	// The signer is asked anew which phones to tell: one may have said where it is reached a
+	// moment ago, in a sealed call this front end carried and could not read.
+	cfg.forget()
+	if v.Mode != "key" {
+		// A certificate request: only a passkey approves one, so the app leads to the site.
+		go wakeWaiting(cfg, wire.WakeSite, "request "+v.ID)
+		return
+	}
+	go wakeWaiting(cfg, wire.WakeRequest, "request "+v.ID)
+	tidy(cfg, v.ID, m.Link)
+}
+
+// keyEvery is how often a new key is announced at most: a Mac that makes ten keys in a row,
+// as an import does, says so once. A variable so that a test need not wait.
+var keyEvery = time.Minute
+
+// announceKey tells the approver that a new key waits to be confirmed. A key that replaced one
+// kept with passkeys waits too, and is announced as well. The words name no key and send the
+// approver to the Mac, where the code to compare is; the iPhone app confirms nothing and leads
+// to the approval site.
+func announceKey(cfg *settings, raw []byte) {
+	var v wire.KeyView
+	if json.Unmarshal(raw, &v) != nil || v.Status != "unconfirmed" || !wire.ValidName(v.Agent) {
+		return
+	}
+	cfg.mu.Lock()
+	recent := time.Since(cfg.keySaid) < keyEvery
+	if !recent {
+		cfg.keySaid = time.Now()
+	}
+	cfg.mu.Unlock()
+	if recent {
+		return
+	}
+	send(cfg, notify.NewKey(v.Agent, cfg.get(context.Background()).PublicURL), "a new key")
+	cfg.forget()
+	go wakeWaiting(cfg, wire.WakeKey, "a new key")
+}
+
+// watchFor is how long after the last notification of a sort the front end keeps watching for
+// the moment nothing of that sort waits, to take the notification back. Requests end by
+// themselves well within it; a new key may wait to be confirmed for longer, and its notification
+// then stays. watchEvery is how often the signer is asked. Variables so that a test need not
+// wait.
+var (
+	watchFor   = 24 * time.Hour
+	watchEvery = 3 * time.Second
+)
+
+// waitingNow asks the signer how many of each sort wait. A test swaps it.
+var waitingNow = signerWaiting
+
+func signerWaiting(cfg *settings) (wire.Waiting, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var n wire.Waiting
+	resp, err := signerd.Call(ctx, cfg.socket, &wire.RPCRequest{Op: "waiting"})
+	if err != nil || resp.Status != 200 || json.Unmarshal(resp.Body, &n) != nil {
+		return n, false
+	}
+	return n, true
+}
+
+// wakeWaiting tells the iPhone apps that something of a sort waits (a request, key or site
+// kind), and watches for the moment nothing of that sort waits any more, to replace the
+// notification quietly with the sort's "over" kind. However the last one ended counts: approved
+// in the app, on the site or at the Mac, denied, given up, expired, confirmed or deleted.
+func wakeWaiting(cfg *settings, kind, what string) {
+	every, ask, keep := watchEvery, waitingNow, watchFor
+	c := cfg.get(context.Background())
+	if len(c.Wake) == 0 {
+		return
+	}
+	cfg.mu.Lock()
+	if cfg.watches == nil {
+		cfg.watches = map[string]*watch{}
+	}
+	w := cfg.watches[kind]
+	if w == nil {
+		w = &watch{}
+		cfg.watches[kind] = w
+	}
+	cfg.mu.Unlock()
+
+	w.send.Lock()
+	cfg.mu.Lock()
+	w.seq++
+	w.until = time.Now().Add(keep)
+	start := !w.on
+	w.on = true
+	cfg.mu.Unlock()
+	wakeApps(cfg, c, kind, what)
+	w.send.Unlock()
+	if start {
+		watchOver(cfg, kind, w, every, ask)
+	}
+}
+
+// watchOver asks the signer now and then how many of a sort wait, and once none does, takes the
+// sort's notification back. A new wake of the sort while it watches only makes it watch longer.
+func watchOver(cfg *settings, kind string, w *watch, every time.Duration, ask func(*settings) (wire.Waiting, bool)) {
+	for {
+		time.Sleep(every)
+		cfg.mu.Lock()
+		seq, over := w.seq, time.Now().After(w.until)
+		if over {
+			w.on = false
+		}
+		cfg.mu.Unlock()
+		if over {
+			log.Printf("stopped watching for the end of what the SecondKey app was told waits (%s); its notification stays", kind)
+			return
+		}
+		n, ok := ask(cfg)
+		if !ok || n.Of(kind) > 0 {
+			continue
+		}
+		w.send.Lock()
+		cfg.mu.Lock()
+		same := w.seq == seq
+		if same {
+			w.on = false
+		}
+		cfg.mu.Unlock()
+		if !same {
+			// Told again since the signer was asked: ask again.
+			w.send.Unlock()
+			continue
+		}
 		cfg.forget()
-		go wakeApps(cfg, cfg.get(context.Background()), wire.WakeRequest, "request "+v.ID)
-		tidy(cfg, v.ID, m.Link)
+		wakeApps(cfg, cfg.get(context.Background()), wire.WakeOver(kind), "the end of what waited ("+kind+")")
+		w.send.Unlock()
+		return
 	}
 }
 
@@ -470,20 +611,39 @@ func watchAlerts(ctx context.Context, cfg *settings) {
 			return
 		case <-t.C:
 		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		resp, err := signerd.Call(cctx, cfg.socket, &wire.RPCRequest{Op: "alerts"})
-		cancel()
-		if err != nil || resp.Status != 200 {
-			continue
-		}
-		var found []wire.Finding
-		if json.Unmarshal(resp.Body, &found) != nil {
-			continue
-		}
-		for i := range found {
-			send(cfg, notify.Alert(&found[i], cfg.get(ctx).PublicURL), "finding "+found[i].ID)
-		}
+		tellAlerts(ctx, cfg)
 	}
+}
+
+// alertsNow asks the signer for the findings nobody was told of yet. A test swaps it.
+var alertsNow = signerAlerts
+
+func signerAlerts(ctx context.Context, cfg *settings) ([]wire.Finding, bool) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := signerd.Call(cctx, cfg.socket, &wire.RPCRequest{Op: "alerts"})
+	if err != nil || resp.Status != 200 {
+		return nil, false
+	}
+	var found []wire.Finding
+	if json.Unmarshal(resp.Body, &found) != nil {
+		return nil, false
+	}
+	return found, true
+}
+
+// tellAlerts sends each new finding every way the site, ntfy and Telegram take, and tells the
+// iPhone apps once for all of them, in the relay's words: nothing of which key, server or login.
+// A finding is news, not something that waits, so the app's notification is never taken back.
+func tellAlerts(ctx context.Context, cfg *settings) {
+	found, ok := alertsNow(ctx, cfg)
+	if !ok || len(found) == 0 {
+		return
+	}
+	for i := range found {
+		send(cfg, notify.Alert(&found[i], cfg.get(ctx).PublicURL), "finding "+found[i].ID)
+	}
+	go wakeApps(cfg, cfg.get(ctx), wire.WakeFinding, "a login without an unlock")
 }
 
 func relay(w http.ResponseWriter, r *http.Request, socket string, cfg *settings) {
@@ -527,6 +687,9 @@ func relay(w http.ResponseWriter, r *http.Request, socket string, cfg *settings)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.Status)
 	_, _ = w.Write(resp.Body)
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/keys" && resp.Status == http.StatusOK {
+		go announceKey(cfg, resp.Body)
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/requests" && resp.Status == http.StatusAccepted {
 		go announce(cfg, resp.Body)
 	}

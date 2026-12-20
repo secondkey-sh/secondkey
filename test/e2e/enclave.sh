@@ -231,6 +231,7 @@ section "Creating a key"
 says    "before creation the key is declared but missing"  "not created yet" "$SK" key list
 says    "an undeclared key cannot be created"              "no key \"crown\" is declared" "$SK" key create crown
 works   "key create makes the key in the Secure Enclave"   "$SK" key create fleet
+FLEET_MADE=$(date +%s) # a new key is announced once a minute at most (see the iPhone section)
 FP=$("$SK" key list | sed -n 's/.*\(SHA256:[^ ]*\).*/\1/p' | head -1)
 says    "the key waits for an approver"                    "waiting for an approver" "$SK" key list
 works   "the wrapped key is in the agent's home"            test -s "$AH/keys/fleet.blob"
@@ -684,6 +685,40 @@ says    "with the phone's code and its signature"          "\"face_id\":\"$PHCOD
 says    "the first page says who approved"                 "Face ID on iphone" page /
 "$SK" lock fleet >/dev/null
 if [ "$RELAY" != off ]; then
+  # Once nothing waits, the app's notification is replaced, quietly, under the same collapse id.
+  if until_ok 10 grep -qF '"body":"Nothing is waiting any more.","collapse":"request","level":"passive"' "$W/apple.jsonl"; then ok "once no unlock waits, the relay quietly takes the phone's notification back"
+  else bad "the notification of the unlock was not taken back"; tail -3 "$W/apple.jsonl" "$W/serve.log"; fi
+  # A new key that waits to be confirmed is announced too, once a minute at most: the minute
+  # since fleet was made must be over, or this one would not be.
+  wait_s=$(( FLEET_MADE + 61 - $(date +%s) )); if [ "$wait_s" -gt 0 ]; then sleep "$wait_s"; fi
+  works "a key that signs files goes in the policy"        "$SK" admin key add notekey --sign e2e-note
+  works "the agent makes it, and it waits to be confirmed" "$SK" key create notekey
+  NOTECODE=$(sed -n '/code to compare/{n;n;s/^ *//p;}' "$W/out")
+  says  "the phone's list says a key waits"                "1 key waits to be confirmed" tp list
+  if until_ok 5 grep -qF '"body":"A new key is waiting to be confirmed. Compare its code at the Mac."' "$W/apple.jsonl"; then ok "the relay has Apple tell the phone that a new key waits"
+  else bad "no notification of the new key reached the stand-in for Apple"; tail -3 "$W/serve.log" "$W/relay.log"; fi
+  if grep -qF -e notekey -e e2e-note -e "${NOTECODE:-notekey}" "$W/apple.jsonl"; then bad "the notification says something of the key"; cat "$W/apple.jsonl"
+  else ok "in the relay's fixed words, with nothing of the key"; fi
+  works "the key is deleted"                               "$SK" key delete notekey
+  works "and taken out of the policy"                      "$SK" admin key remove notekey
+  if until_ok 10 grep -qF '"body":"Nothing is waiting any more.","collapse":"key","level":"passive"' "$W/apple.jsonl"; then ok "once no key waits, the new key's notification is taken back too"
+  else bad "the notification of the new key was not taken back"; tail -3 "$W/apple.jsonl" "$W/serve.log"; fi
+  # A login with the key while it was locked, in the server's own log, found at the next unlock.
+  FUT=$(date -u -v+5M +%Y-%m-%dT%H:%M:%S+0000)
+  printf '%s box sshd[2]: Accepted publickey for %s from 127.0.0.1 port 6 ssh2: ECDSA %s\n' "$FUT" "$ME" "$FP" >> "$W/sshd/auth.$SSHD_PORT.log"
+  unlock fleet --for 1m --reason "reading the logs for the phone" || exit 1
+  tk approve "$ID" >/dev/null; wait "$REQ_PID"
+  if until_ok 40 grep -qF '"body":"A key was used when it was not unlocked. Open SecondKey to see."' "$W/apple.jsonl"; then ok "a login without an unlock reaches the phone in the relay's words"
+  else bad "no notification of the login without an unlock reached the stand-in for Apple"; tail -3 "$W/serve.log" "$W/agent.log"; fi
+  # (Not "box" alone: Apple's own "sandbox" has it.)
+  if grep -F '"collapse":"finding"' "$W/apple.jsonl" | grep -qE "fleet|$ME|127\.0\.0\.1|\"box|box2"; then bad "the notification says something of the login"; cat "$W/apple.jsonl"
+  else ok "with nothing of the login"; fi
+  says  "the phone's list says one stands, and nothing of it" "1 login without an unlock" tp list
+  FID=$(tk get / | sed -n 's/.*card alert" data-card data-id="\([0-9a-f]*\)".*/\1/p' | head -1)
+  works "the approver dismisses it with a passkey"         tk dismiss "$FID"
+  refused "then the phone's list no longer counts it"      sh -c "'$BIN/testphone' --phone '$W/testphone.json' list | grep -q 'without an unlock'"
+  refused "news is not taken back"                         grep -qF '"body":"Nothing is waiting any more.","collapse":"finding"' "$W/apple.jsonl"
+  "$SK" lock fleet >/dev/null
   # A phone that cannot reach the Mac's own address, as one with no Tailscale: every call of
   # tpr goes to the relay, which runs here in Node, and the address it has for the Mac is dead.
   tpr() { "$BIN/testphone" --phone "$W/testphone.json" --relay --url http://127.0.0.1:9 "$@"; }
@@ -1003,9 +1038,11 @@ works   "the agent makes it"                               "$SK" import --plan "
 if [ -z "${TK_NOBOX:-}" ]; then
   cp "$AH/approvers.json" "$W/approvers.before-gitphone"
   works "a phone is paired, allowed and accepted before the key is confirmed" pair_phone gitphone "$W/testphone-git.json"
+  says  "the phone's list says one key waits to be confirmed, and nothing of it" "1 key waits to be confirmed" "$BIN/testphone" --phone "$W/testphone-git.json" list
 fi
 if [ -z "${TK_NOBOX:-}" ]; then
   works "the approver confirms it, keeping its half with the passkeys" tk -keep passkeys confirm gitkey
+  refused "once it is confirmed, the list says no key waits" sh -c "'$BIN/testphone' --phone '$W/testphone-git.json' list | grep -q 'to be confirmed'"
   works "a key confirmed for the passkeys gives the allowed phone its copy at once" state_key_named gitkey "assert 'gitphone' in k['phone_copies']"
   says  "and the audit log says so"                        '"phones":["gitphone"]' cat "$W/state/audit.log"
 else

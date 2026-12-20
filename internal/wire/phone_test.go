@@ -149,3 +149,14 @@ func TestThePairingCodeIsALinkThatOpensTheApp(t *testing.T) {
 		t.Fatalf("the pairing code is %q", link)
 	}
 }
+
+func TestBesideTheUnlocksAPhoneIsToldOnlyThreeNumbersOfWhatTheSiteAnswers(t *testing.T) {
+	fields := reflect.TypeOf(PhoneList{})
+	var names []string
+	for i := range fields.NumField() {
+		names = append(names, fields.Field(i).Name+" "+fields.Field(i).Type.String())
+	}
+	if got := strings.Join(names, ", "); got != "Requests []wire.PhoneWaiting, KeysWaiting int, SiteRequests int, Findings int, Have string" {
+		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock a phone is told a number each and nothing else: it answers none of them", got)
+	}
+}

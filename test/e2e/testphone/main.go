@@ -107,6 +107,24 @@ func main() {
 			fmt.Printf("%s key %s on %s as %s for %s, asked by %s: %s (%s)\n", r.ID, r.Key, strings.Join(r.Hosts, ","), r.User,
 				time.Duration(r.Seconds)*time.Second, r.Agent, r.Reason, state)
 		}
+		switch n := list.KeysWaiting; {
+		case n == 1:
+			fmt.Println("1 key waits to be confirmed")
+		case n > 1:
+			fmt.Printf("%d keys wait to be confirmed\n", n)
+		}
+		switch n := list.SiteRequests; {
+		case n == 1:
+			fmt.Println("1 request waits for the approval site")
+		case n > 1:
+			fmt.Printf("%d requests wait for the approval site\n", n)
+		}
+		switch n := list.Findings; {
+		case n == 1:
+			fmt.Println("1 login without an unlock")
+		case n > 1:
+			fmt.Printf("%d logins without an unlock\n", n)
+		}
 	case "approve":
 		w := find(arg())
 		check(p.Approve(&w.Request, int64(*dur/time.Second)))

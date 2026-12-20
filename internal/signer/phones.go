@@ -544,7 +544,8 @@ func (c *Core) phoneWaitingLocked(name, id string, ready bool) (*Req, *Phone, in
 }
 
 // phoneListLocked is the unlocks that wait, as a phone is told of them: the facts their hash
-// covers and whether this phone can approve each now.
+// covers and whether this phone can approve each now. And how many new keys, certificate
+// requests and logins without an unlock wait, which are matters for the approval site.
 func (c *Core) phoneListLocked(name string) wire.PhoneList {
 	out := wire.PhoneList{Requests: []wire.PhoneWaiting{}}
 	p := c.allowedPhoneLocked(name)
@@ -572,12 +573,57 @@ func (c *Core) phoneListLocked(name string) wire.PhoneList {
 		}
 		return a.ID < b.ID
 	})
+	// What only the approval site answers, as numbers: the phone answers none of it.
+	n := c.waitingLocked()
+	out.KeysWaiting, out.SiteRequests, out.Findings = n.KeysWaiting, n.SiteRequests, n.Findings
 	h := sha256.New()
 	for _, w := range out.Requests {
 		fmt.Fprintf(h, "%s %t\n", w.Request.ID, w.Ready)
 	}
+	if out.KeysWaiting > 0 {
+		fmt.Fprintf(h, "keys %d\n", out.KeysWaiting)
+	}
+	if out.SiteRequests > 0 {
+		fmt.Fprintf(h, "site %d\n", out.SiteRequests)
+	}
+	if out.Findings > 0 {
+		fmt.Fprintf(h, "findings %d\n", out.Findings)
+	}
 	out.Have = hex.EncodeToString(h.Sum(nil)[:8])
 	return out
+}
+
+// Waiting is how many of each sort wait, for the front end to take a phone's notification back
+// once the last of a sort is gone. Numbers only, as a phone is told them.
+func (c *Core) Waiting() wire.Waiting {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.waitingLocked()
+}
+
+func (c *Core) waitingLocked() wire.Waiting {
+	var n wire.Waiting
+	for _, r := range c.st.Requests {
+		if r.Status != StatusPending || c.pol.Agent(r.Agent) == nil {
+			continue
+		}
+		if r.Mode == policy.ModeKey {
+			n.Unlocks++
+		} else {
+			n.SiteRequests++
+		}
+	}
+	for key, ek := range c.st.Keys {
+		if pk := c.pol.Key(key); !ek.Confirmed && pk != nil && pk.Agent == ek.Agent {
+			n.KeysWaiting++
+		}
+	}
+	for _, f := range c.st.Findings {
+		if f.Dismissed == "" {
+			n.Findings++
+		}
+	}
+	return n
 }
 
 // phoneList answers at once when the list is not the one the phone has, and otherwise when it

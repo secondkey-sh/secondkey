@@ -19,6 +19,7 @@ import (
 func main() {
 	file := flag.String("phone", "testphone.json", "where the software phone is kept")
 	dur := flag.Duration("for", 0, "approve: a shorter time than was asked")
+	hosts := flag.String("hosts", "", "approve: on these of the servers asked only, by commas")
 	at := flag.String("url", "", "reach the broker at this address in place of the pairing code's")
 	relayed := flag.Bool("relay", false, "reach the Mac only through the relay, as a phone that cannot reach the Mac's own address does")
 	flag.Usage = func() {
@@ -127,7 +128,11 @@ func main() {
 		}
 	case "approve":
 		w := find(arg())
-		check(p.Approve(&w.Request, int64(*dur/time.Second)))
+		var only []string
+		if *hosts != "" {
+			only = strings.Split(*hosts, ",")
+		}
+		check(p.ApproveFor(&w.Request, int64(*dur/time.Second), only))
 	case "deny":
 		w := find(arg())
 		check(p.Deny(&w.Request))

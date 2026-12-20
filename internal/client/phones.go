@@ -19,7 +19,9 @@ import (
 // secondkey trust add). The entry counts only while the passkey signature that allowed those
 // keys checks against a passkey on the same list. The signature of an approval is checked here
 // against the request as this agent made it, so the app, which is closed, and whatever carried
-// its frames can refuse an unlock and cannot cause one. At each change of halves the agent
+// its frames can refuse an unlock and cannot cause one. An approval for fewer servers names
+// them in the signed text, and counts as a passkey's does: for servers this agent asked for
+// only (CheckApproval). At each change of halves the agent
 // locks one more copy of a passkeys' half to each such phone's box key; the phone never sees a
 // half, only its chip's answer that opens the copy, which travels locked to the request's
 // one-time key.

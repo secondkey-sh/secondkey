@@ -398,6 +398,107 @@ func TestAPhoneApprovesForTheTimeAskedOrAShorterOneNeverLonger(t *testing.T) {
 	}
 }
 
+func TestAPhoneApprovesForFewerServersOnlyOfThoseAskedAndTheUnlockIsForThoseOnly(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+	_, v, _ := f.unlock("fleet")
+	w := waiting(t, p)
+	if !slices.Equal(w.Request.Hosts, []string{"vm1", "vm2"}) {
+		t.Fatalf("the request is for %v, want vm1 and vm2", w.Request.Hosts)
+	}
+	asked := requestHash(f.core.st.Requests[v.ID])
+
+	// Only servers the request names, and a denial is for the whole of it. The signer refuses
+	// what the phone's own check would, for an app that did not make it.
+	for what, ask := range map[string]wire.PhoneChallengeAsk{
+		"a server that was not asked":          {ID: v.ID, Hosts: []string{"pve1"}},
+		"one asked and one not":                {ID: v.ID, Hosts: []string{"vm1", "pve1"}},
+		"a name that is no server":             {ID: v.ID, Hosts: []string{"vm1\nonly\nvm2"}},
+		"a denial of some of its servers":      {ID: v.ID, Hosts: []string{"vm1"}, Deny: true},
+		"fewer servers for a time not offered": {ID: v.ID, Hosts: []string{"vm1"}, Seconds: 7},
+	} {
+		wantStatus(t, "a challenge for "+what, p.Call("challenge", ask, nil), 400)
+	}
+	if _, err := p.ChallengeFor(&w.Request, 0, []string{"pve1"}, false); !errors.Is(err, softphone.ErrNotServersAsked) {
+		t.Errorf("the phone asked to approve a server that was not asked: %v", err)
+	}
+
+	// All of them, named one by one, is all: the text has no "only" in it.
+	var ch wire.TouchIDChallenge
+	err := p.Call("challenge", wire.PhoneChallengeAsk{ID: v.ID, Hosts: []string{"vm2", "vm1", "vm2"}}, &ch)
+	if err != nil || ch.Intent != wire.ApproveIntent("approve", v.ID, asked, f.core.st.Requests[v.ID].Duration, nil) {
+		t.Fatalf("every server asked, named: %q %v", ch.Intent, err)
+	}
+
+	if err := p.ApproveFor(&w.Request, 0, []string{"vm2"}); err != nil {
+		t.Fatalf("approve on vm2 only: %v", err)
+	}
+	g := f.core.st.Grants[v.ID]
+	if g == nil || !slices.Equal(g.Hosts, []string{"vm2"}) || g.Approver != "Face ID on iphone" {
+		t.Fatalf("the grant is %+v, want vm2 only", g)
+	}
+	// What the Mac that asked reads: the request as it made it, and vm2 only, in the signed text.
+	in, err := wire.ParseIntent(g.Proof.Intent)
+	if err != nil || !in.Only || !slices.Equal(in.Hosts, []string{"vm2"}) || !bytes.Equal(in.Hash, asked) {
+		t.Fatalf("Face ID signed %q (%v)", g.Proof.Intent, err)
+	}
+	var logged []string
+	for _, e := range f.events() {
+		if e.Event == "approved" && e.Data["request"] == v.ID {
+			logged = append(logged, fmt.Sprint(e.Data["hosts"]))
+		}
+	}
+	if !slices.Equal(logged, []string{"[vm2]"}) {
+		t.Errorf("the audit log says the approval was for %v, want [vm2]", logged)
+	}
+}
+
+func TestAFaceIDSignatureForAllServersDoesNotCountForFewerAndTheReverse(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+	_, v, _ := f.unlock("fleet")
+	w := waiting(t, p)
+	r := f.core.st.Requests[v.ID]
+	all := wire.ApproveIntent("approve", v.ID, requestHash(r), r.Duration, nil)
+	one := wire.ApproveIntent("approve", v.ID, requestHash(r), r.Duration, []string{"vm1"})
+
+	// signedOver is Face ID's signature over text, under the nonce of a challenge for hosts.
+	signedOver := func(hosts []string, text string) *wire.PhoneDecision {
+		t.Helper()
+		ch, err := p.ChallengeFor(&w.Request, 0, hosts, false)
+		if err != nil {
+			t.Fatalf("challenge for %v: %v", hosts, err)
+		}
+		proof, err := p.Sign(&wire.TouchIDChallenge{Nonce: ch.Nonce, Intent: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &wire.PhoneDecision{ID: v.ID, Proof: *proof}
+	}
+	approve := func(d *wire.PhoneDecision) error { return p.Call("approve", d, nil) }
+	wantStatus(t, "a signature for all servers, asked for one", approve(signedOver([]string{"vm1"}, all)), 409)
+	wantStatus(t, "a signature for one server, asked for all", approve(signedOver(nil, one)), 409)
+	wantStatus(t, "a signature for one server, asked for the other", approve(signedOver([]string{"vm2"}, one)), 409)
+
+	// A new prompt for other servers replaces the one before.
+	first, err := p.ChallengeFor(&w.Request, 0, []string{"vm1"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ChallengeFor(&w.Request, 0, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := p.Decision(&w.Request, first)
+	wantStatus(t, "the signature for one server after a prompt for all", approve(d), 409)
+	if f.core.st.Grants[v.ID] != nil || !slices.Equal(r.Hosts, []string{"vm1", "vm2"}) {
+		t.Fatalf("something approved the request, or changed its servers: %+v", r)
+	}
+}
+
 func TestAPhoneDecidesOnlyWaitingUnlocksOfKeysAndAsksForNothing(t *testing.T) {
 	f := setup(t)
 	f.readyKey("fleet")

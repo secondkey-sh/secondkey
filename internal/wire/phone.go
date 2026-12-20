@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,8 @@ import (
 // and only signs the phone's calls to the signer, as an agent's enrolment key does.
 //
 // A phone is not an agent: it asks for nothing. It can read the requests that wait, approve
-// one for the time asked or a shorter one, and deny one. It counts only after a passkey signed
+// one on all the servers asked or fewer of them, for the time asked or a shorter one, and deny
+// one. It counts only after a passkey signed
 // PhoneIntent for its keys, and a Mac unlocks on its approval only if a person at that Mac, as
 // root, put the phone on the Mac's own list after comparing its code.
 //
@@ -205,11 +207,41 @@ type PhoneEnrol struct {
 
 // PhoneChallengeAsk is the body of "challenge": what Face ID is to sign for request ID. Deny:
 // a denial. Otherwise an approval for Seconds, which is the time asked when 0 and else one of
-// ShorterTimes of it. The answer is a TouchIDChallenge.
+// ShorterTimes of it, on Hosts, which are all the servers asked when empty and else fewer of
+// them (FewerServers). The answer is a TouchIDChallenge.
+//
+// Hosts came after the first phones. A signer from before refuses a body with it, as it
+// refuses every field it does not know, in words that name the field (`unknown field
+// "hosts"`): the app reads that as a Mac to update. An app from before sends none, and is
+// answered as it always was.
 type PhoneChallengeAsk struct {
-	ID      string `json:"id"`
-	Seconds int64  `json:"seconds,omitempty"`
-	Deny    bool   `json:"deny,omitempty"`
+	ID      string   `json:"id"`
+	Seconds int64    `json:"seconds,omitempty"`
+	Hosts   []string `json:"hosts,omitempty"`
+	Deny    bool     `json:"deny,omitempty"`
+}
+
+// FewerServers is the servers an approval is for, out of those a request asked: nil for all of
+// them, which is what none chosen means too, and otherwise the ones chosen, sorted and each
+// once, as ApproveIntent writes them after "only". A server the request did not ask for is an
+// error, never dropped: the approver chose it, and an approval must not be for less or more
+// than they saw. The page, the signer, the phone and the Mac that asked all read a choice so.
+func FewerServers(asked, chosen []string) ([]string, error) {
+	if len(chosen) == 0 {
+		return nil, nil
+	}
+	only := slices.Clone(chosen)
+	slices.Sort(only)
+	only = slices.Compact(only)
+	for _, h := range only {
+		if !slices.Contains(asked, h) {
+			return nil, errors.New("you may approve fewer servers than were asked for, not others")
+		}
+	}
+	if len(only) == len(asked) {
+		return nil, nil
+	}
+	return only, nil
 }
 
 // PhoneDecision is the body of "approve" and "deny": Face ID's signature over the challenge.

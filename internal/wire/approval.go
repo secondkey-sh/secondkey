@@ -105,8 +105,9 @@ func RequestHash(r *RequestFacts) []byte {
 	return h.Sum(nil)
 }
 
-// ApproveIntent is what a passkey signs to approve or deny a request. only is set when the
-// approver allows fewer servers than were asked for.
+// ApproveIntent is what a passkey, Touch ID or Face ID signs to approve or deny a request. only
+// is set when the approver allows fewer servers than were asked for (a passkey, or Face ID on
+// a phone), sorted, as FewerServers gives them.
 func ApproveIntent(action, request string, hash []byte, dur time.Duration, only []string) string {
 	intent := fmt.Sprintf("%s\n%s\n%s\n%x\n%d", intentPrefix, action, request, hash, int64(dur/time.Second))
 	if len(only) > 0 {

@@ -286,15 +286,11 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 		}
 		// A key unlock may be approved for fewer servers than were asked for.
 		if in.Action == "approve" && r.Mode == policy.ModeKey && len(in.Hosts) > 0 {
-			hosts := slices.Clone(in.Hosts)
-			slices.Sort(hosts)
-			hosts = slices.Compact(hosts)
-			if !subset(hosts, r.Hosts) {
-				return 400, errBody("you may approve fewer servers than were asked for, not others")
+			hosts, err := wire.FewerServers(r.Hosts, in.Hosts)
+			if err != nil {
+				return 400, errBody("%v", err)
 			}
-			if len(hosts) < len(r.Hosts) {
-				ch.hosts = hosts
-			}
+			ch.hosts = hosts
 		}
 		// A half the signer cannot open is released by the approver's browser.
 		if ek := c.st.Keys[r.Key]; in.Action == "approve" && r.Mode == policy.ModeKey && ek != nil && len(ek.Secret) == 0 {

@@ -160,3 +160,26 @@ func TestBesideTheUnlocksAPhoneIsToldOnlyThreeNumbersOfWhatTheSiteAnswers(t *tes
 		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock a phone is told a number each and nothing else: it answers none of them", got)
 	}
 }
+
+func TestFewerServersAreOnlyOfThoseAskedEachOnceSortedAndAllOfThemIsNone(t *testing.T) {
+	asked := []string{"web2", "Web1", "db1"}
+	for _, c := range []struct {
+		chosen, want []string
+		bad          bool
+	}{
+		{chosen: nil},
+		{chosen: []string{}},
+		{chosen: []string{"db1", "web2", "Web1"}},
+		{chosen: []string{"web2", "db1", "web2", "Web1"}},
+		{chosen: []string{"web2", "Web1", "web2"}, want: []string{"Web1", "web2"}},
+		{chosen: []string{"db1"}, want: []string{"db1"}},
+		{chosen: []string{"db2"}, bad: true},
+		{chosen: []string{"db1", "db2"}, bad: true},
+		{chosen: []string{"web"}, bad: true},
+	} {
+		got, err := FewerServers(asked, c.chosen)
+		if (err != nil) != c.bad || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("of %v, choosing %v: %v %v", asked, c.chosen, got, err)
+		}
+	}
+}

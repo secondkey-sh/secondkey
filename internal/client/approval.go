@@ -322,11 +322,14 @@ func CheckApproval(list *wire.TrustList, proof *wire.Proof, now time.Time, k *As
 	if err != nil {
 		return nil, refusal(wire.RefusedOther, "the signature is not for an unlock: %v", err)
 	}
-	// Touch ID approves only what an agent asked for, on the servers asked: never an unlock
-	// started from the broker's side, and never one narrowed to fewer servers. It may be for a
-	// shorter time, which is checked below as for a passkey: never longer than asked.
-	if proof.Local != nil && (in.Action != "approve" || in.Only || in.UnlockKey != "") {
-		return nil, refusal(wire.RefusedOther, "Touch ID can only approve a request this agent made")
+	// Touch ID and Face ID approve only what an agent asked for: never an unlock started from
+	// the broker's side. They may be for a shorter time, which is checked below as for a
+	// passkey: never longer than asked. Face ID on a phone may also approve fewer of the
+	// servers asked, which the phone's app lists, and which are checked below as for a
+	// passkey: only servers this agent asked for, read from the signed text. Touch ID on a Mac
+	// shows no list of servers, so it approves only on all of them.
+	if proof.Local != nil && (in.Action != "approve" || (in.Only && out.Phone == nil) || in.UnlockKey != "") {
+		return nil, refusal(wire.RefusedOther, "Touch ID can only approve a request this agent made, on the servers it asked for")
 	}
 	named, namedOK := namedServers(k)
 	switch in.Action {

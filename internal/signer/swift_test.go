@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,9 +23,10 @@ import (
 // The iPhone app is closed source, but what it speaks and signs is the Swift package in
 // swift/SecondKeyProtocol, which is open. This builds that package with a scripted phone
 // (Sources/phone-interop) and runs it against the signer: pairing, the list, an approval of a
-// key the signer keeps and of one kept only with passkeys, a denial, a shorter time. Then the
-// test plays a signer that hands over another text to sign, and one that is not the signer at
-// all: the package must sign nothing and take no answer. The two sides cannot drift apart
+// key the signer keeps and of one kept only with passkeys, a denial, a shorter time, fewer
+// servers (and none that was not asked). Then the test plays a signer that hands over another
+// text to sign, one from before a phone could choose servers, and one that is not the signer
+// at all: the package must sign nothing and take no answer. The two sides cannot drift apart
 // without this failing.
 func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(t *testing.T) {
 	swiftc, err := exec.LookPath("swiftc")
@@ -73,16 +75,17 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	}
 
 	var (
-		mode     string // "", "tamper" or "impostor": who answers the phone's frames
-		boxKey   []byte // the phone's box key, as it said
-		phone    string // its code
-		v        wire.RequestView
-		recip    []byte
-		open     func([]byte, string) ([]byte, error)
-		split    *splitKey
-		half     []byte
-		tampered string
-		said     []string
+		mode      string // "", "tamper", "old" or "impostor": who answers the phone's frames
+		boxKey    []byte // the phone's box key, as it said
+		phone     string // its code
+		v         wire.RequestView
+		recip     []byte
+		open      func([]byte, string) ([]byte, error)
+		split     *splitKey
+		half      []byte
+		tampered  string
+		askedHash []byte
+		said      []string
 	)
 	carry := func(frame []byte) []byte {
 		switch mode {
@@ -95,11 +98,39 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			}
 			status, body := f.core.phoneCall(context.Background(), req)
 			if ch, ok := body.(wire.TouchIDChallenge); ok && req.Op == "challenge" {
+				var ask wire.PhoneChallengeAsk
+				json.Unmarshal(req.Body, &ask)
 				r := f.core.st.Requests[tampered]
 				facts := requestFacts(r)
-				facts.Hosts = append([]string{"pve1"}, facts.Hosts...)
-				ch.Intent = wire.ApproveIntent("approve", r.ID, wire.RequestHash(facts), r.Duration, nil)
+				if len(ask.Hosts) > 0 {
+					// Fewer servers were chosen; the text is for all of them.
+					ch.Intent = wire.ApproveIntent("approve", r.ID, requestHash(r), r.Duration, nil)
+				} else {
+					facts.Hosts = append([]string{"pve1"}, facts.Hosts...)
+					ch.Intent = wire.ApproveIntent("approve", r.ID, wire.RequestHash(facts), r.Duration, nil)
+				}
 				body = ch
+			}
+			raw, _ := json.Marshal(body)
+			out, _ := channel.SealReply(req, &channel.Reply{Status: status, Body: raw})
+			return out
+		case "old":
+			// A signer from before a phone could choose servers: it takes a challenge's body as
+			// it was then, and refuses any field it does not know, as signers do.
+			req, err := channel.OpenRequest(f.core.phoneBox, frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, body := 0, any(nil)
+			var before struct {
+				ID      string `json:"id"`
+				Seconds int64  `json:"seconds,omitempty"`
+				Deny    bool   `json:"deny,omitempty"`
+			}
+			if err := decodeStrict(req.Body, &before); req.Op == "challenge" && err != nil {
+				status, body = 400, errBody("bad request body: %v", err)
+			} else {
+				status, body = f.core.phoneCall(context.Background(), req)
 			}
 			raw, _ := json.Marshal(body)
 			out, _ := channel.SealReply(req, &channel.Reply{Status: status, Body: raw})
@@ -140,6 +171,13 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 		},
 		"deny":    func() { v, recip, open = ask("fleet", "", "to be denied") },
 		"shorter": func() { v, recip, open = ask("fleet", "2h", "for a shorter time") },
+		"fewer": func() {
+			v, recip, open = ask("fleet", "", "on fewer servers")
+			askedHash = requestHash(f.core.st.Requests[v.ID])
+		},
+		"widen":  func() { mode, tampered = "tamper", v.ID },
+		"old":    func() { mode = "old" },
+		"honest": func() { mode = "" },
 		"tamper": func() {
 			v, recip, open = ask("crown", "", "another text to sign")
 			mode, tampered = "tamper", v.ID
@@ -219,6 +257,45 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 					t.Fatalf("approved for %v, the grant lasts %s", words, d)
 				}
 			}
+		case "order":
+			// The order the package writes servers in is the order Go sorts them in.
+			want := []string{"web2", "web10", "web_1", "web.1", "web-1", "Web1", "9web"}
+			slices.Sort(want)
+			if words[1] != strings.Join(want, ",") {
+				t.Fatalf("the Swift package lists fewer servers as %s, Go as %s", words[1], strings.Join(want, ","))
+			}
+		case "refused-servers-not-asked":
+			// Refused before anything was asked: the signer issued no challenge for it.
+			if f.core.phoneNonces[phoneNonceKey(words[1], "iphone")] != nil || f.core.st.Requests[words[1]].Status != StatusPending {
+				t.Fatal("the Swift package asked to sign for a server the request did not name")
+			}
+		case "approved-only":
+			// The unlock, its signed text and the audit log name the one server chosen.
+			g := f.core.st.Grants[v.ID]
+			if words[1] != v.ID || g == nil || g.Approver != "Face ID on iphone" || !slices.Equal(g.Hosts, []string{words[2]}) {
+				t.Fatalf("%v, and the grant is %+v", words, g)
+			}
+			in, err := wire.ParseIntent(g.Proof.Intent)
+			if err != nil || !in.Only || !slices.Equal(in.Hosts, []string{words[2]}) || !bytes.Equal(in.Hash, askedHash) {
+				t.Fatalf("Face ID signed %q (%v), which is not the request as asked on one server", g.Proof.Intent, err)
+			}
+			var logged bool
+			for _, e := range f.events() {
+				if e.Event == "approved" && e.Data["request"] == v.ID {
+					logged = fmt.Sprint(e.Data["hosts"]) == "["+words[2]+"]"
+				}
+			}
+			if !logged {
+				t.Fatal("the audit log does not name only the server approved")
+			}
+		case "signed-nothing-for-more":
+			if f.core.st.Grants[v.ID] != nil || f.core.st.Requests[v.ID].Status != StatusPending {
+				t.Fatal("a request was decided for all its servers when one was chosen")
+			}
+		case "mac-too-old":
+			if f.core.st.Requests[v.ID].Status != StatusPending {
+				t.Fatal("a request was decided at a Mac from before fewer servers")
+			}
 		case "denied":
 			if r := f.core.st.Requests[v.ID]; words[1] != v.ID || r.Status != StatusDenied {
 				t.Fatalf("%v, and the request is %s", words, r.Status)
@@ -288,7 +365,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the phone ended badly: %v\n%s", err, stderr.String())
 	}
-	want := "pairing code allowed told told-no-more told allowed approved approved approved denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
+	want := "pairing code allowed told told-no-more told allowed approved approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old approved-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
 	if got := strings.Join(said, " "); got != want {
 		t.Fatalf("the phone did\n  %s\nwant\n  %s", got, want)
 	}

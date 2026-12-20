@@ -30,6 +30,12 @@ public enum PhoneError: Error, Equatable {
     case notTheRequestShown
     /// Not a time this request can be approved for.
     case notATimeOffered
+    /// A choice of servers that are not among the request's own. Nothing was asked or signed.
+    case notServersAsked
+    /// The Mac's SecondKey is from before a phone could approve fewer servers: say "Update
+    /// SecondKey on the Mac to approve fewer servers here", and offer all of them, or the
+    /// approval site. Nothing was signed.
+    case macTooOld
     /// Not a pairing code, with why.
     case badPairingCode(String)
     /// The Mac has other keys for this phone than the ones it sent.

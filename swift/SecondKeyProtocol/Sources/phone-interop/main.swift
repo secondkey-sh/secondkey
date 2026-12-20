@@ -82,8 +82,8 @@ func waiting() async throws -> PhoneWaiting {
     return list.requests[0]
 }
 
-func decide(_ request: PhoneRequest, seconds: Int64? = nil, deny: Bool = false) async throws {
-    let challenge = try await phone.challenge(for: request, seconds: seconds, deny: deny)
+func decide(_ request: PhoneRequest, seconds: Int64? = nil, servers: [String]? = nil, deny: Bool = false) async throws {
+    let challenge = try await phone.challenge(for: request, seconds: seconds, servers: servers, deny: deny)
     try await phone.send(try phone.decision(challenge, approval: approval, box: box), deny: deny)
 }
 
@@ -144,6 +144,50 @@ do {
         try await decide(w.request, seconds: w.request.times.last)
         out("say approved \(w.request.id) for \(w.request.times.last!)")
     }
+
+    // Fewer servers. The signed text lists them in the order Go sorts them, by their bytes.
+    var named = w.request
+    named.hosts = ["web1", "Web1", "web-1", "web.1", "web_1", "9web", "web10", "web2"]
+    guard let order = try named.fewer(["web2", "web10", "web_1", "web.1", "web-1", "Web1", "9web", "web2"]),
+          try named.fewer(named.hosts.reversed()) == nil, try named.fewer([]) == nil, try named.fewer(nil) == nil,
+          named.intent(only: ["9web", "web1"]).hasSuffix("\nonly\n9web,web1"), named.intent(only: nil) == named.intent()
+    else { fail("fewer servers are read wrongly") }
+    out("say order " + order.joined(separator: ","))
+
+    wait("fewer")
+    w = try await waiting()
+    // A server the request does not name: refused before anything is asked or signed.
+    for chosen in [["pve1"], [w.request.hosts[0], "pve1"], [w.request.hosts[0] + "x"]] {
+        do {
+            try await decide(w.request, servers: chosen)
+            out("say APPROVED-A-SERVER-NOT-ASKED")
+        } catch PhoneError.notServersAsked {}
+    }
+    do {
+        try await decide(w.request, servers: [w.request.hosts[0]], deny: true)
+        out("say DENIED-SOME-SERVERS")
+    } catch PhoneError.notServersAsked {}
+    out("say refused-servers-not-asked \(w.request.id)")
+    // The test now hands over the text for all the servers when one was chosen: nothing is
+    // signed.
+    wait("widen")
+    do {
+        try await decide(w.request, servers: [w.request.hosts[0]])
+        out("say SIGNED-FOR-MORE-SERVERS-THAN-CHOSEN")
+    } catch PhoneError.notTheRequestShown {
+        out("say signed-nothing-for-more")
+    }
+    // A Mac from before a phone could choose servers: the app is told to update it.
+    wait("old")
+    do {
+        try await decide(w.request, servers: [w.request.hosts[0]])
+        out("say APPROVED-FEWER-AT-AN-OLD-MAC")
+    } catch PhoneError.macTooOld {
+        out("say mac-too-old")
+    }
+    wait("honest")
+    try await decide(w.request, servers: [w.request.hosts[0]])
+    out("say approved-only \(w.request.id) \(w.request.hosts[0])")
 
     wait("deny")
     w = try await waiting()

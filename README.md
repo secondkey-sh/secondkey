@@ -77,7 +77,8 @@ It is in testing on TestFlight and not in the App Store. To get it:
    those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
 
 The app also opens the Mac's approval site, in Safari's sheet, for what it does not do itself:
-a passkey approval, fewer servers, keys, servers, passkeys and what happened. With the app the
+a passkey approval, keys, servers, passkeys and what happened. Fewer servers the app approves
+itself, with Face ID: the Mac reads them from the signed text and refuses any it did not ask for. With the app the
 site need not be on the phone's Home Screen. The site needs the Mac's network or Tailscale on
 the phone; only the app's own Face ID approvals work without. The app says how many new keys,
 certificate requests and logins without an unlock wait for the site, and notifies you of each;
@@ -231,7 +232,8 @@ app's Settings and allow it once with your passkey on the Passkeys page, after c
 A request that waits then opens a window, and one touch approves it as asked, or for a shorter
 time picked in the window. A key kept only
 with your passkeys needs the phone once more, at its next unlock, which gives Touch ID a copy of
-its half that only the Mac's chip opens; approving fewer servers always needs the phone.
+its half that only the Mac's chip opens; approving fewer servers needs the iPhone app or the
+approval pages.
 While you use the Mac, the phone hears of a request only if Touch ID has not answered it within
 30 seconds, and a notification it did get is replaced once the request ends on the Mac. Being at another Mac of yours that can approve the request holds the phone back the same way. Anyone at the Mac with an enrolled finger can approve, so it is
 off by default (see docs/enclave-keys.md, "Approving on the Mac with Touch ID").
@@ -382,7 +384,9 @@ from the Mac's console. A notification's link opens the request it is about.
   in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
   app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
   on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
-  as asked, or for a shorter time, and can deny one; nothing else. A key kept only with your
+  as asked, or for a shorter time, or on fewer of the servers asked, and can deny one; nothing
+  else. Fewer servers are in the text Face ID signs, and the Mac takes them from there; a Mac
+  with an older SecondKey refuses them, and the app says to update it. A key kept only with your
   passkeys needs one unlock approved with a passkey before the phone can approve it:
   `secondkey phone ready` asks for those, one minute each. A key that is unlocked when the
   phone is added needs none, and neither does a key handed to the passkeys after the phone was

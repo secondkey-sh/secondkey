@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,11 +83,7 @@ func TestFaceIDOnAPhoneUnlocksOnlyFromTheListAndWhileAPasskeyOnTheListAllowsIt(t
 	_, err = u.check(moved)
 	wantRefused(t, "a signature under another nonce", err, wire.RefusedSignature)
 
-	// What a passkey can do and a phone cannot: narrow an unlock, or start one. And a denial
-	// unlocks nothing.
-	only := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, []string{"web1"})
-	_, err = u.check(faceID(t, p, only))
-	wantRefused(t, "a narrowed approval", err, wire.RefusedOther)
+	// What a passkey can do and a phone cannot: start an unlock. And a denial unlocks nothing.
 	_, err = u.check(faceID(t, p, wire.OpenKeyIntent(u.opened())))
 	wantRefused(t, "an unlock started from the broker's side", err, wire.RefusedOther)
 	_, err = u.check(faceID(t, p, wire.ApproveIntent("deny", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, nil)))
@@ -368,4 +365,71 @@ func TestAnUnlockedKeyGetsItsCopyForAPhoneThatComesOntoTheListWithNoNewApproval(
 	if b.asked("POST /v1/requests") {
 		t.Error("an approval was asked for")
 	}
+}
+
+func TestFaceIDOnAPhoneMayNarrowAnUnlockToServersThatWereAskedFor(t *testing.T) {
+	u := newUnlock()
+	p := newPhone(t, "iphone")
+	u.list.Phones = []wire.TrustedPhone{onList(p, u.phone)}
+
+	// The servers come from the text Face ID signed, as they do from a passkey's.
+	only := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), 5*time.Minute, []string{"web2"})
+	got, err := u.check(faceID(t, p, only))
+	if err != nil {
+		t.Fatalf("Face ID on a phone approving one of the two servers asked: %v", err)
+	}
+	if got.Phone == nil || !slices.Equal(got.Only, []string{"web2"}) || !slices.Equal(got.Servers, []string{"web2"}) || got.For != 5*time.Minute {
+		t.Errorf("approved as %+v, want only web2 for five minutes", got)
+	}
+	// On all of them it is not narrowed at all.
+	all := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, nil)
+	if got, err := u.check(faceID(t, p, all)); err != nil || got.Only != nil || !slices.Equal(got.Servers, u.asked.Servers) {
+		t.Errorf("on every server asked: %+v %v", got, err)
+	}
+}
+
+func TestFaceIDOnAPhoneCannotNarrowToAServerThatWasNotAsked(t *testing.T) {
+	u := newUnlock()
+	p := newPhone(t, "iphone")
+	u.list.Phones = []wire.TrustedPhone{onList(p, u.phone)}
+	for what, only := range map[string][]string{
+		"another server":                  {"db1"},
+		"one asked and one not":           {"web1", "db1"},
+		"a server whose name only begins": {"web"},
+	} {
+		intent := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, only)
+		_, err := u.check(faceID(t, p, intent))
+		wantRefused(t, "Face ID approving "+what, err, wire.RefusedMore)
+	}
+	// Nor can the broker say the request asked for more than this agent did: the hash is of
+	// the request as this agent made it.
+	more := *u.facts()
+	more.Hosts = []string{"web1", "web2", "db1"}
+	intent := wire.ApproveIntent("approve", more.ID, wire.RequestHash(&more), more.Duration, []string{"db1"})
+	_, err := u.check(faceID(t, p, intent))
+	wantRefused(t, "Face ID approving a server of a request this agent did not make", err, wire.RefusedOther)
+}
+
+func TestTouchIDStillApprovesOnlyOnTheServersAsked(t *testing.T) {
+	u := newUnlock()
+	only := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, []string{"web1"})
+	all := wire.ApproveIntent("approve", u.asked.Request, wire.RequestHash(u.facts()), u.asked.Granted, nil)
+
+	// This Mac's own Touch ID: its prompt shows no list of servers.
+	here := newTouchKey(t)
+	u.list.Local = here.local()
+	if _, err := u.check(here.sign(all)); err != nil {
+		t.Fatalf("this Mac's Touch ID on every server asked: %v", err)
+	}
+	_, err := u.check(here.sign(only))
+	wantRefused(t, "this Mac's Touch ID for fewer servers", err, wire.RefusedOther)
+
+	// Another Mac's Touch ID: the same.
+	air := newTouchKey(t)
+	u.list.Macs = []wire.TrustedMac{air.mac("air", u.phone)}
+	if _, err := u.check(air.sign(all)); err != nil {
+		t.Fatalf("another Mac's Touch ID on every server asked: %v", err)
+	}
+	_, err = u.check(air.sign(only))
+	wantRefused(t, "another Mac's Touch ID for fewer servers", err, wire.RefusedOther)
 }

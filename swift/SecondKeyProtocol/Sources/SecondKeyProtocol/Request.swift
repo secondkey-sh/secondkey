@@ -98,11 +98,30 @@ public struct PhoneRequest: Codable, Equatable, Identifiable {
         return out
     }
 
+    /// The servers an approval is for, out of those asked (`wire.FewerServers`): `nil` for all
+    /// of them, which is what `nil`, an empty choice or every one of them means. Otherwise the
+    /// ones chosen, each once, in the order the signed text writes them: by their bytes, as Go
+    /// sorts. A server this request does not name is refused, never dropped.
+    public func fewer(_ chosen: [String]?) throws -> [String]? {
+        guard let chosen, !chosen.isEmpty else { return nil }
+        var only: [String] = []
+        for h in chosen.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) where only.last != h {
+            guard hosts.contains(h) else { throw PhoneError.notServersAsked }
+            only.append(h)
+        }
+        return only.count == hosts.count ? nil : only
+    }
+
     /// The text Face ID signs to approve this request for `seconds`, or to deny it: the same
-    /// text a passkey signs (`wire.ApproveIntent`).
-    public func intent(deny: Bool = false, seconds: Int64? = nil) -> String {
+    /// text a passkey signs (`wire.ApproveIntent`). `only`: fewer servers than were asked, as
+    /// `fewer` gives them; `nil` for all.
+    public func intent(deny: Bool = false, seconds: Int64? = nil, only: [String]? = nil) -> String {
         let hex = hash.map { String(format: "%02x", $0) }.joined()
-        return "secondkey-intent-v1\n\(deny ? "deny" : "approve")\n\(id)\n\(hex)\n\(seconds ?? self.seconds)"
+        var text = "secondkey-intent-v1\n\(deny ? "deny" : "approve")\n\(id)\n\(hex)\n\(seconds ?? self.seconds)"
+        if let only, !only.isEmpty {
+            text += "\nonly\n" + only.joined(separator: ",")
+        }
+        return text
     }
 
     /// What the chip's answer for this phone's copy is for: the Mac that asked, the key and
@@ -182,6 +201,9 @@ public struct CheckedChallenge {
     public let deny: Bool
     /// The time the approval is for, in seconds.
     public let seconds: Int64
+    /// The servers the approval is for, when fewer than the request asked; `nil` for all of
+    /// them. Show these as what is approved: they are in the signed text.
+    public let only: [String]?
     public let intent: String
     let nonce: Data
     let ephemeral: Data?

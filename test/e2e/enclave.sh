@@ -772,6 +772,20 @@ if [ -z "${TK_NOBOX:-}" ]; then
   says  "a second run finds nothing to do" "Nothing to do" "$SK" phone ready
   "$SK" admin phone remove ipad >/dev/null; "$SK" admin phone remove iphone2 >/dev/null; accept_all
 fi
+# Fewer servers with Face ID: the Mac reads them from the text the phone signed, as from a passkey.
+approved_hosts() { python3 -c "import json
+for l in open('$W/state/audit.log'):
+    e = json.loads(l)['entry']
+    if e['event'] == 'approved' and e['data'].get('request') == '$1': print(','.join(e['data'].get('hosts', [])))"; }
+unlock fleet --for 1m --reason "Face ID on one server" || exit 1
+refused "the phone cannot approve a server that was not asked" tp --hosts box,vm9 approve "$ID"
+works   "the phone approves with Face ID for box only"     tp --hosts box approve "$ID"
+wait "$REQ_PID"
+prints  "ssh to the server the phone approved works"       "$ME" login id -un
+says    "ssh to the key's other server is refused"         "Permission denied" "${SSH[@]}" box2 true
+prints  "the audit log names only the server granted"      "box" approved_hosts "$ID"
+says    "status names the limit"                           "only for box" "$SK" status
+"$SK" lock fleet >/dev/null
 # For any program, so that no other request here is one that was denied before.
 unlock fleet --scope any --for 1m --reason "denied with Face ID" || exit 1
 works   "the phone denies with Face ID"                    tp deny "$ID"

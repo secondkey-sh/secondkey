@@ -3,9 +3,9 @@ import Foundation
 
 /// The phone's calls to the signer, and the checks the app makes before Face ID signs.
 ///
-/// What a phone can do is less than a passkey can: read the unlocks that wait, approve one on
-/// all its servers for the time asked or a shorter one, and deny one. It starts no unlock and
-/// changes nothing. The signer checks every call, and the Mac that asked checks every approval
+/// What a phone can do is no more than a passkey can: read the unlocks that wait, approve one
+/// on all the servers asked or fewer of them, for the time asked or a shorter one, and deny
+/// one. It starts no unlock and changes nothing. The signer checks every call, and the Mac that asked checks every approval
 /// again against the request it made, so this code can refuse an unlock and cannot cause one.
 public struct PhoneClient {
     public let name: String
@@ -97,21 +97,36 @@ public struct PhoneClient {
     struct ChallengeAsk: Encodable {
         var id: String
         var seconds: Int64?
+        var hosts: [String]?
         var deny: Bool?
     }
 
     /// Asks what Face ID is to sign for the request on the screen, and takes the answer only if
     /// it is the text this phone writes itself for what it shows: the request's hash worked out
-    /// again, the action and the time chosen. The signer's word for the text is not enough,
-    /// since the text is all that a signature says.
-    public func challenge(for request: PhoneRequest, seconds: Int64? = nil, deny: Bool = false) async throws -> CheckedChallenge {
+    /// again, the action, the time and the servers chosen. The signer's word for the text is
+    /// not enough, since the text is all that a signature says.
+    ///
+    /// `servers`: approve on these only, which must be among `request.hosts`; `nil`, or every
+    /// one of them, is all. A server the request does not name throws `notServersAsked` before
+    /// anything is asked. A denial is for the whole request and takes none. A Mac whose
+    /// SecondKey is from before a phone could choose servers throws `macTooOld`.
+    public func challenge(for request: PhoneRequest, seconds: Int64? = nil, servers: [String]? = nil, deny: Bool = false) async throws -> CheckedChallenge {
         let time = deny ? request.seconds : (seconds ?? request.seconds)
         guard deny || request.times.contains(time) else { throw PhoneError.notATimeOffered }
-        let ask = ChallengeAsk(id: request.id, seconds: (deny || time == request.seconds) ? nil : time, deny: deny ? true : nil)
-        let got = try await call("challenge", ask, as: WireChallenge.self)
-        let want = request.intent(deny: deny, seconds: time)
+        if deny, let servers, !servers.isEmpty { throw PhoneError.notServersAsked }
+        let only = deny ? nil : try request.fewer(servers)
+        let ask = ChallengeAsk(id: request.id, seconds: (deny || time == request.seconds) ? nil : time, hosts: only, deny: deny ? true : nil)
+        let got: WireChallenge
+        do {
+            got = try await call("challenge", ask, as: WireChallenge.self)
+        } catch PhoneError.refused(status: 400, text: let text) where only != nil && text.contains("unknown field \"hosts\"") {
+            // A signer from before refuses every field it does not know, and says which.
+            throw PhoneError.macTooOld
+        }
+        let want = request.intent(deny: deny, seconds: time, only: only)
         guard got.intent == want, got.nonce.count == 32 else { throw PhoneError.notTheRequestShown }
-        return CheckedChallenge(request: request, deny: deny, seconds: time, intent: want, nonce: got.nonce, ephemeral: deny ? nil : got.ephemeral)
+        return CheckedChallenge(
+            request: request, deny: deny, seconds: time, only: only, intent: want, nonce: got.nonce, ephemeral: deny ? nil : got.ephemeral)
     }
 
     /// Face ID: the approval key signs the checked text, and for a key kept only with passkeys

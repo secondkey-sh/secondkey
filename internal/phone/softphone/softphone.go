@@ -313,28 +313,54 @@ func (p *Phone) Push(address, env string) error {
 // Remove unpairs the phone.
 func (p *Phone) Remove() error { return p.Call("remove", nil, nil) }
 
-// Challenge asks what Face ID is to sign for a request, and takes the answer only if it is the
-// text this phone would write for what it showed: the request's hash worked out again from the
-// facts on the screen, the action and the time chosen. The signer's word for the text is not
-// enough, since the text is all that a signature says.
+// Challenge asks what Face ID is to sign for a request on all its servers.
 func (p *Phone) Challenge(r *wire.PhoneRequest, seconds int64, deny bool) (*wire.TouchIDChallenge, error) {
+	return p.ChallengeFor(r, seconds, nil, deny)
+}
+
+// ErrNotServersAsked: a choice of servers that are not among the request's own. Nothing was
+// asked or signed.
+var ErrNotServersAsked = errors.New("you may approve fewer servers than were asked for, not others")
+
+// ErrMacTooOld: the Mac's SecondKey is from before a phone could approve fewer servers.
+var ErrMacTooOld = errors.New("to approve fewer servers from the phone, update SecondKey on the Mac; approve on all of them, or on the approval site")
+
+// ChallengeFor asks what Face ID is to sign for a request, and takes the answer only if it is
+// the text this phone would write for what it showed: the request's hash worked out again from
+// the facts on the screen, the action, the time and the servers chosen. The signer's word for
+// the text is not enough, since the text is all that a signature says. hosts are the servers
+// chosen, of those the request names; none, or all of them, is all.
+func (p *Phone) ChallengeFor(r *wire.PhoneRequest, seconds int64, hosts []string, deny bool) (*wire.TouchIDChallenge, error) {
 	facts := r.Facts()
 	dur := facts.Duration
 	action := "approve"
+	var only []string
 	switch {
 	case deny:
 		action, seconds = "deny", 0
+		if len(hosts) > 0 {
+			return nil, errors.New("a denial is for the whole request")
+		}
 	case seconds != 0:
 		dur = time.Duration(seconds) * time.Second
 		if !slices.Contains(wire.ShorterTimes(facts.Duration), dur) {
 			return nil, fmt.Errorf("%s is not a time this request can be approved for", dur)
 		}
 	}
+	if !deny {
+		var err error
+		if only, err = wire.FewerServers(r.Hosts, hosts); err != nil {
+			return nil, ErrNotServersAsked
+		}
+	}
 	var ch wire.TouchIDChallenge
-	if err := p.Call("challenge", wire.PhoneChallengeAsk{ID: r.ID, Seconds: seconds, Deny: deny}, &ch); err != nil {
+	if err := p.Call("challenge", wire.PhoneChallengeAsk{ID: r.ID, Seconds: seconds, Hosts: only, Deny: deny}, &ch); err != nil {
+		if only != nil && StatusOf(err) == 400 && strings.Contains(err.Error(), `unknown field "hosts"`) {
+			return nil, ErrMacTooOld
+		}
 		return nil, err
 	}
-	if ch.Intent != wire.ApproveIntent(action, r.ID, wire.RequestHash(facts), dur, nil) {
+	if ch.Intent != wire.ApproveIntent(action, r.ID, wire.RequestHash(facts), dur, only) {
 		return nil, errors.New("the Mac asked this phone to sign something other than the request it shows; nothing was signed")
 	}
 	return &ch, nil
@@ -382,7 +408,13 @@ func (p *Phone) Decision(r *wire.PhoneRequest, ch *wire.TouchIDChallenge) (*wire
 
 // Approve approves a waiting unlock for seconds, or for the time asked when seconds is 0.
 func (p *Phone) Approve(r *wire.PhoneRequest, seconds int64) error {
-	ch, err := p.Challenge(r, seconds, false)
+	return p.ApproveFor(r, seconds, nil)
+}
+
+// ApproveFor approves a waiting unlock on hosts only, which must be among the servers asked;
+// none is all of them.
+func (p *Phone) ApproveFor(r *wire.PhoneRequest, seconds int64, hosts []string) error {
+	ch, err := p.ChallengeFor(r, seconds, hosts, false)
 	if err != nil {
 		return err
 	}

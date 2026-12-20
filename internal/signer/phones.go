@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"time"
 
@@ -35,9 +36,9 @@ import (
 // over the same text a passkey signs, with a nonce issued here for that request and taken back
 // at first use.
 //
-// What a phone can do is less than a passkey can: approve a waiting unlock on all its servers,
-// for the time asked or a shorter one, and deny one. It starts no unlock, approves no
-// certificate, confirms no key and changes nothing.
+// What a phone can do is no more than a passkey can: approve a waiting unlock on all the
+// servers asked or fewer of them, for the time asked or a shorter one, and deny one. It starts
+// no unlock, approves no certificate, confirms no key and changes nothing.
 
 // Phone is one paired iPhone.
 type Phone struct {
@@ -649,9 +650,11 @@ func (c *Core) phoneList(ctx context.Context, name, have string, wait time.Durat
 	}
 }
 
-// phoneChallenge issues the nonce for Face ID to approve one waiting unlock on all its servers,
-// for the time asked or a shorter one, or to deny it. A new challenge for a request replaces the
-// one this phone had before, so a face spent on the old text decides nothing.
+// phoneChallenge issues the nonce for Face ID to approve one waiting unlock on all its servers
+// or fewer of them, for the time asked or a shorter one, or to deny it. A new challenge for a
+// request replaces the one this phone had before, so a face spent on the old text decides
+// nothing. Fewer servers are written into the text as the approval pages write them, so the
+// Mac that asked reads them from what Face ID signed, never from the broker.
 func (c *Core) phoneChallenge(name string, body []byte) (int, any) {
 	var in wire.PhoneChallengeAsk
 	if err := decodeStrict(body, &in); err != nil {
@@ -671,12 +674,18 @@ func (c *Core) phoneChallenge(name string, body []byte) (int, any) {
 	}
 	n := &touchIDNonce{nonce: nonce, expires: c.now().Add(2 * time.Minute), dur: r.Duration, deny: in.Deny}
 	if in.Deny {
+		if len(in.Hosts) > 0 {
+			return 400, errBody("a denial is for the whole request, not for some of its servers")
+		}
 		n.intent = wire.ApproveIntent("deny", r.ID, requestHash(r), r.Duration, nil)
 	} else {
 		if n.dur, err = shorterTime(r, in.Seconds); err != nil {
 			return 400, errBody("%v", err)
 		}
-		n.intent = wire.ApproveIntent("approve", r.ID, requestHash(r), n.dur, nil)
+		if n.hosts, err = wire.FewerServers(r.Hosts, in.Hosts); err != nil {
+			return 400, errBody("%v", err)
+		}
+		n.intent = wire.ApproveIntent("approve", r.ID, requestHash(r), n.dur, n.hosts)
 		if held, _ := c.phoneCopyLocked(c.st.Keys[r.Key], name, p); held != nil {
 			if n.ephemeral, err = sealbox.P256Ephemeral(held); err != nil {
 				return 500, errBody("this phone's copy of key %q is damaged; approve with your passkey", r.Key)
@@ -706,7 +715,7 @@ func (c *Core) phoneSignedLocked(name string, in *wire.PhoneDecision, deny bool)
 		action = "deny"
 	}
 	// The request cannot have changed since, but the signature counts only for this record.
-	if proof.Intent != n.intent || n.dur > r.Duration || n.intent != wire.ApproveIntent(action, r.ID, requestHash(r), n.dur, nil) {
+	if proof.Intent != n.intent || n.dur > r.Duration || n.intent != wire.ApproveIntent(action, r.ID, requestHash(r), n.dur, n.hosts) {
 		return nil, nil, nil, 409, errors.New("the request changed; open it again")
 	}
 	if proof.Local == nil || !bytes.Equal(proof.Local.PublicKey, p.PublicKey) {
@@ -755,6 +764,10 @@ func (c *Core) phoneApprove(name string, body []byte) (int, any) {
 		r.sealed, r.answer = bytes.Clone(held), bytes.Clone(in.Answer)
 	}
 	kept := &wire.Proof{Intent: in.Proof.Intent, Nonce: in.Proof.Nonce, Local: &wire.LocalAssertion{PublicKey: p.PublicKey, Signature: in.Proof.Local.Signature}}
+	if len(n.hosts) > 0 {
+		// The narrower choice Face ID signed: the grant and the audit log name only these.
+		r.Hosts = slices.Clone(n.hosts)
+	}
 	if _, err := c.grantLocked(r, wire.PhoneApprover(name), n.dur, "", evidence, kept); err != nil {
 		return 500, errBody("%v", err)
 	}

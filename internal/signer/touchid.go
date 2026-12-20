@@ -55,6 +55,9 @@ type touchIDNonce struct {
 	dur time.Duration
 	// deny: a phone's challenge to deny the request, not to approve it.
 	deny bool
+	// hosts: the fewer servers a phone's approval is for, which intent names; nil for all.
+	// Touch ID on a Mac shows no list of servers, so its challenges never have any.
+	hosts []string
 }
 
 // touchIDDuration is the time a Touch ID challenge is asked for: the request's own with no body,
@@ -216,7 +219,8 @@ func (c *Core) touchIDRequestLocked(agent, id string) (*Req, *TouchID, int, erro
 }
 
 // touchIDChallenge issues the nonce for Touch ID to approve one request on all its servers, for
-// the time asked or a shorter one (body). Fewer servers is for the phone. It replaces any
+// the time asked or a shorter one (body). Fewer servers is for the iPhone app or the pages,
+// which list the servers to untick; the Touch ID window does not. It replaces any
 // challenge issued before for the request, whatever its time.
 func (c *Core) touchIDChallenge(agent, id string, body []byte) (int, any) {
 	c.mu.Lock()

@@ -71,7 +71,7 @@ struct KeyRow: View {
         .onTapGesture { store.selection = key.name }
     }
 
-    // Unlocked: Lock. Waiting: Withdraw. Locked and ready: Connect. Each fills the column, so
+    // Unlocked: Lock. Waiting: Withdraw. New: Confirm…. Locked and ready: Connect. Each fills the column, so
     // the buttons are one size down the list.
     @ViewBuilder private var action: some View {
         if key.isUnlocked {
@@ -84,6 +84,10 @@ struct KeyRow: View {
         } else if key.isPending {
             Button { Task { await store.lock(key: key.name) } } label: { Text("Withdraw").frame(maxWidth: .infinity) }
                 .disabled(store.busy.contains(key.name))
+        } else if key.status == "unconfirmed" {
+            // The key's page leads through confirming it with a passkey in Safari.
+            Button { store.selection = key.name } label: { Text("Confirm…").frame(maxWidth: .infinity) }
+                .help("Opens the key's page, which leads you through confirming it with your passkey")
         } else if key.status == "ready" && key.isSign {
             SignFilesButton(key: key, fill: true)
         } else if key.status == "ready" {
@@ -541,7 +545,7 @@ struct RotateKeyButton: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("The old key stops working at once. You confirm the new one on your phone, then put it on \(server) with your own ssh, "
+                Text("The old key stops working at once. You confirm the new one with your passkey, then put it on \(server) with your own ssh, "
                     + "which is checked first.")
             }
     }

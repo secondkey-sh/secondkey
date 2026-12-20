@@ -139,9 +139,14 @@ final class Store: ObservableObject {
     // that is not live (the tests in test/app) does only what it is asked.
     let isLive: Bool
     private var refreshing = false
-    private var nextRead = Date.distantPast
+    var nextRead = Date.distantPast
+    // Keys whose confirmation was opened in Safari from here, until when the status is read
+    // faster for them (ConfirmKey.swift).
+    var confirmWatch: [String: Date] = [:]
+    // Opens the main window when none is open; set by a view, which alone can.
+    var openMain: (() -> Void)?
 
-    private let notifier = Notifier()
+    let notifier = Notifier()
 
     // How Touch ID signs a prompt, and how a command runs as root. The app keeps these; the tests
     // put in their own, so they need no finger and show no administrator dialog.
@@ -152,6 +157,7 @@ final class Store: ObservableObject {
         fixedClient = client
         isLive = live
         Prefs.register()
+        notifier.onOpen = { [weak self] name in self?.showKey(name) }
         guard live else { return }
 #if !PROBE
         notifier.askIfNeeded()
@@ -264,6 +270,8 @@ final class Store: ObservableObject {
                 problem = e
             } else {
                 problem = nil
+                var before: [String: String] = [:]
+                for k in keys { before[k.name] = k.status ?? "" }
                 keys = (rep.keys ?? []).sorted { $0.name < $1.name }
                 accepts = rep.accepts ?? []
                 others = rep.others ?? []
@@ -274,6 +282,7 @@ final class Store: ObservableObject {
                 touchID = rep.touchId
                 readAt = Date()
                 notifier.update(keys) { self.secondsLeft($0) }
+                confirmedSince(before)
                 for (k, server) in installWhenReady where keys.contains(where: { $0.name == k && $0.status == "ready" }) {
                     installWhenReady[k] = nil
                     Task { await runOnServers(k, install: true, only: server) }
@@ -292,8 +301,19 @@ final class Store: ObservableObject {
         loaded = true
         // Also when the agent does not answer: that may be because it is stopped.
         Task { await readServices() }
-        // Faster while a request waits for the phone, so the approval shows soon after the tap.
-        nextRead = Date().addingTimeInterval(pendingKeys.isEmpty ? 10 : 3)
+        nextRead = Date().addingTimeInterval(readEvery)
+    }
+
+    // Faster while a request waits for the phone, or a confirmation was opened in Safari from
+    // here, so the approval or the confirmation shows soon after the tap.
+    var readEvery: TimeInterval {
+        pendingKeys.isEmpty && !confirmWatch.keys.contains(where: watchingConfirm) ? 10 : 3
+    }
+
+    // A key the app itself is about to make: its page or sheet already says to confirm it, so it
+    // gets no notification.
+    func makingKeys(_ names: [String]) {
+        for n in names { notifier.madeHere.insert(n) }
     }
 
     private func readInfo() async {

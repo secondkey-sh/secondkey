@@ -253,7 +253,7 @@ struct AddSignSheet: View {
             }
             SignCaution(namespaces: [namespace.isEmpty ? "what you name above" : namespace]).font(.callout)
             Text("Adding it asks for an administrator, once, to put the key in the policy. Then the local agent makes the key "
-                + "in the chip, and your phone confirms it. The key cannot be copied or backed up.")
+                + "in the chip, and you confirm it with your passkey. The key cannot be copied or backed up.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
@@ -263,22 +263,8 @@ struct AddSignSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Made in this Mac's chip: key \(name), to sign files as \(namespace).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
-            Text("Confirm the new key on your phone").font(.headline)
-            Text("Open the approval pages, check that the key shows the code below, and tap Confirm. Until then it cannot be unlocked.")
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 20) {
-                HStack {
-                    Image(systemName: "circle.dotted").foregroundStyle(.secondary)
-                    Text(name).fontWeight(.medium)
-                    Spacer()
-                    Text(keyCode(key?.fingerprint) ?? "…").font(.system(.body, design: .monospaced))
-                }
-                .frame(maxWidth: 320)
-                Spacer()
-                if let site = store.site { QRCode(text: site + "/") }
-            }
+            ConfirmGuide(name: name)
             HStack {
-                if store.site != nil { Button("Open the approval pages on this Mac") { store.openSite() } }
                 Spacer()
                 Button("Go on without waiting") { s.phase = .done }
             }
@@ -291,7 +277,7 @@ struct AddSignSheet: View {
             Label("Key \(name) signs files as \(namespace).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             if key?.status != "ready" {
-                Label("The key is not confirmed on your phone yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
+                Label("The key is not confirmed with your passkey yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Text("To sign: Sign files… on the key's page, or in a terminal: secondkey sign file \(name) FILE. "
@@ -340,6 +326,7 @@ struct AddSignSheet: View {
         }
         if key?.status == nil || key?.status == "missing" {
             s.doing = "Making the key in this Mac's chip…"
+            store.makingKeys([name])
             let r = await Program.run(["key", "create", name], socket: store.client.path, timeout: 60)
             if !r.ok { s.error = r.output; return }
             await store.refresh()

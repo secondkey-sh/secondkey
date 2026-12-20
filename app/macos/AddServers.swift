@@ -1,7 +1,7 @@
 // Adding servers to SecondKey: the one way in. Servers come from an ssh config (what `secondkey
 // import --list` says, ssh's own reading of it) or are typed in by hand; each gets a key, new or
 // existing; the plan goes into the policy through the administrator dialog; the agent makes the
-// new keys; the phone confirms them; then each server from a config has its entry renamed
+// new keys; a passkey confirms them; then each server from a config has its entry renamed
 // NAME-old and the key put on through it, and each typed in gets the key directly. These are the
 // steps of `secondkey import --plan`, which the app runs.
 
@@ -288,7 +288,12 @@ final class AddState: ObservableObject {
 struct AddServersSheet: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var s = AddState()
+    @StateObject private var s: AddState
+
+    // A state is given only to draw a later step (.claude/skills/app-ui).
+    init(state: AddState? = nil) {
+        _s = StateObject(wrappedValue: state ?? AddState())
+    }
 
     private var known: [HostAddr] { store.keys.flatMap { $0.hosts ?? [] } }
 
@@ -374,7 +379,7 @@ struct AddServersSheet: View {
     // key of its own, as git.
     private var gitHost: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A key in this Mac's chip for git push and pull. After your phone confirms it, SecondKey copies its public key "
+            Text("A key in this Mac's chip for git push and pull. After you confirm it with your passkey, SecondKey copies its public key "
                 + "and opens the site's page for a new SSH key: you paste it there. From then on git to that host goes through "
                 + "SecondKey. The first time an app uses it, you approve with Touch ID or your phone, and that app can push and pull "
                 + "until the time is up or it quits.")
@@ -557,30 +562,31 @@ struct AddServersSheet: View {
     }
 
     private var confirm: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Confirm each new key on your phone").font(.headline)
-            Text("Open the approval pages, check that each key shows the code below, and tap Confirm. "
-                + "The servers come next, by themselves.")
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
+        // One key at a time: the guide is for the first that still waits, and the list shows them all.
+        let next = s.planKeys.first { n in store.keys.first { $0.name == n }?.status != "ready" }
+        return VStack(alignment: .leading, spacing: 12) {
+            if s.planKeys.count > 1 {
+                Text("Confirm each new key with your passkey. The servers come next, by themselves.")
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(s.planKeys, id: \.self) { n in
                         let k = store.keys.first { $0.name == n }
                         HStack {
                             Image(systemName: k?.status == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                                 .foregroundStyle(k?.status == "ready" ? .green : .secondary)
-                            Text(n).fontWeight(.medium)
+                            Text(n).fontWeight(n == next ? .semibold : .regular)
                             Spacer()
                             Text(keyCode(k?.fingerprint) ?? "…").font(.system(.body, design: .monospaced))
                         }
                     }
                 }
-                .frame(maxWidth: 320)
-                Spacer()
-                if let site = store.site { QRCode(text: site + "/") }
+                .frame(maxWidth: 360)
             }
+            if let next { ConfirmGuide(name: next) }
             HStack {
-                if store.site != nil { Button("Open the approval pages on this Mac") { store.openSite() } }
+                if s.planKeys.count == 1 {
+                    Text("The servers come next, by themselves.").font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Go on without waiting") { Task { await runInstall() } }
             }
@@ -657,7 +663,7 @@ struct AddServersSheet: View {
     }
 
     // The plan into the policy through the administrator dialog, then the new keys, then the
-    // phone, then the servers.
+    // passkey, then the servers.
     private func run(_ plan: Plan, groups: [(name: String, user: String, servers: [Pick], new: Bool)], prompt: String) {
         do {
             let dir = (s.planPath as NSString).deletingLastPathComponent
@@ -672,6 +678,7 @@ struct AddServersSheet: View {
         }
         s.planKeys = groups.filter(\.new).map(\.name)
         s.planServers = groups.flatMap { g in g.servers.map { PlannedServer(name: $0.name, key: g.name, git: g.user == "git") } }
+        store.makingKeys(s.planKeys)
         Task {
             await store.refresh()
             let r = await Program.run(["import", "--plan", s.planPath, "--keys"], socket: store.client.path, timeout: 120)
@@ -720,7 +727,7 @@ struct PlannedServer: Identifiable, Hashable {
             return String(l) + ": add its public key to your account there, then Try again"
         }
         if mine.contains(where: { $0.hasPrefix("done;") }) { return nil }
-        if text.contains("key \(key) is not confirmed yet") { return "its key \(key) is not confirmed on your phone yet" }
+        if text.contains("key \(key) is not confirmed yet") { return "its key \(key) is not confirmed with your passkey yet" }
         return "not done"
     }
 }

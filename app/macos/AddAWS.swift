@@ -1,6 +1,6 @@
 // Adding an AWS account, as `secondkey aws add` does it: AWS is asked which account the access
 // key is for, the key goes into the policy through the administrator dialog, the local agent
-// makes it and stores the access key encrypted to the chip, and the phone confirms the key.
+// makes it and stores the access key encrypted to the chip, and you confirm the key with your passkey.
 //
 // The access key is typed here, so the app has it for as long as that takes: from the field to
 // the local agent's socket, twice (who is it, then keep it), never in a command's arguments, a
@@ -186,22 +186,8 @@ struct AddAWSSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Stored: \(s.identity), AWS account \(s.account).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
-            Text("Confirm the new key on your phone").font(.headline)
-            Text("Open the approval pages, check that the key shows the code below, and tap Confirm. Until then it cannot be unlocked.")
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 20) {
-                HStack {
-                    Image(systemName: "circle.dotted").foregroundStyle(.secondary)
-                    Text(s.name).fontWeight(.medium)
-                    Spacer()
-                    Text(keyCode(key?.fingerprint) ?? "…").font(.system(.body, design: .monospaced))
-                }
-                .frame(maxWidth: 320)
-                Spacer()
-                if let site = store.site { QRCode(text: site + "/") }
-            }
+            ConfirmGuide(name: s.name)
             HStack {
-                if store.site != nil { Button("Open the approval pages on this Mac") { store.openSite() } }
                 Spacer()
                 Button("Go on without waiting") { s.phase = .done }
             }
@@ -216,7 +202,7 @@ struct AddAWSSheet: View {
                 + "It is encrypted to this Mac's chip and opens only while the key is unlocked.", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             if key?.status != "ready" {
-                Label("The key is not confirmed on your phone yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
+                Label("The key is not confirmed with your passkey yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Text("Put this in ~/.aws/config").font(.headline)
@@ -304,6 +290,7 @@ struct AddAWSSheet: View {
             }
             if key?.status == nil || key?.status == "missing" {
                 s.doing = "Making the key in this Mac's chip…"
+                store.makingKeys([s.name])
                 let r = await Program.run(["import", "--plan", s.planPath, "--keys"], socket: store.client.path, timeout: 120)
                 if !r.ok { s.error = r.output; return }
             }

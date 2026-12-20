@@ -172,7 +172,7 @@
   {{/* A key is one row: what it is, one line about it, and its state on the right. A locked one
        opens on a tap, since unlocking from here is the rare case; agents ask, and you approve. */}}
   {{$locked := and (eq .Status "ready") (not .Unlocked) (not .Waiting)}}
-  <article class="card key{{if .Unlocked}} is-unlocked{{else if .Waiting}} is-waiting{{else if $locked}} is-locked{{end}}" data-card data-key="{{.Name}}">
+  <article class="card key{{if .Unlocked}} is-unlocked{{else if .Waiting}} is-waiting{{else if $locked}} is-locked{{end}}" data-card data-key="{{.Name}}" id="k-{{.Name}}">
     {{if $locked}}<details class="keyfold" data-fold><summary>{{end}}
     <header class="head">
       <span class="ico{{if or .Unlocked .Waiting}} amber{{else if ne .Status "unconfirmed"}} grey{{end}}">{{if .Unlocked}}{{template "i" "unlock"}}{{else if .Waiting}}{{template "i" "clock"}}{{else if ne .Status "ready"}}{{template "i" "key"}}{{else if cloudKey .Users .Hosts}}{{template "i" "cloud"}}{{else if signKey .Users .Hosts}}{{template "i" "sign"}}{{else if gitKey .Users}}{{template "i" "git"}}{{else}}{{template "i" "lock"}}{{end}}</span>

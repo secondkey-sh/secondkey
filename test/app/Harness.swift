@@ -14,12 +14,21 @@ enum TestRecord {
     nonisolated(unsafe) static var touchIDWindows: [TouchIDWindow] = []
     nonisolated(unsafe) static var notifications: [String] = []
     nonisolated(unsafe) static var opened: [URL] = []
+    // What was opened in Safari itself, not the default browser.
+    nonisolated(unsafe) static var inSafari: [URL] = []
+    // The key a notification's tap would open, for each notification that has one.
+    nonisolated(unsafe) static var notificationKeys: [String] = []
+    // How many times the main window was brought forward.
+    nonisolated(unsafe) static var forward = 0
 
     static func clear() {
         terminalScripts = []
         touchIDWindows = []
         notifications = []
         opened = []
+        inSafari = []
+        notificationKeys = []
+        forward = 0
     }
 }
 

@@ -686,7 +686,11 @@ settings show and test the same.
 - **Activity** is the audit log told as one story per request, with each login the Mac reported.
   An unlock the Mac refused says so, and why. Each line says, without being opened, which
   program the unlock was for, which servers, for how long and who approved.
-- **The first page** puts what waits for you at the top: requests, then keys just made. Below
+- **The first page** puts what waits for you at the top: requests, then keys just made. Each key's
+  card can be opened by its name in the address, `/#k-NAME`, as the menu bar app does to lead
+  you through confirming a new key in Safari on the Mac; the page marks that card and brings it
+  into view. A link that names a card (`#k-NAME`, or `#r-ID` for a request) still points at it
+  after a sign-in, also when the page finds its sign-in has ended while it is open. Below
   them the keys in use come first: unlocked now, then the ones unlocked most recently. A locked
   key is one short line (what it opens, when it was last unlocked) that opens to unlock it from
   the phone. Whether the Mac answers is said once, at the top.
@@ -765,8 +769,26 @@ and the front end serves that page. A page that was tampered with could copy tha
 useless without the agent's half. There is no way back in: if every passkey that holds a key's
 copy is lost, the key has to be replaced on its servers.
 
-Which passkeys can do it: one created with a SecondKey that asks for the ability. Tested with an
-iPhone on Safari. A passkey created earlier cannot be given the ability; add a new one.
+Which passkeys can do it: one created with a SecondKey that asks for the ability. A passkey
+created earlier cannot be given the ability; add a new one.
+
+What was tried, on 2026-12-20, on the owner's devices (macOS 27.2.1 with Safari 27.2, an iPhone
+17 Pro, a passkey made on the iPhone and kept in iCloud Keychain): a throwaway key was
+confirmed in Safari on the Mac with **Only my passkeys**; an unlock of it was then approved with
+that passkey in Safari on the iPhone, and another in Safari on the Mac. All three worked, and the
+Mac opened its own site by its Tailscale name. So that passkey gave the same secret on both
+devices.
+
+Not tested: a passkey that lives only on the phone, used in Safari on the Mac through the QR
+code Safari shows for a passkey on another device; and password managers other than iCloud
+Keychain. There are reports on Apple's developer forums that a passkey's secret came out
+differently on another device, or over that QR code way, on some system versions. They were not
+checked here. If it happens, an approval on the other device fails: the page says the passkey
+"does not hold the password of this key", or the browser cannot open the copy and the page shows
+its error. The key is not lost: it still unlocks where it
+was confirmed, in the same browser on the same device, and with Face ID in the iPhone app once
+that phone is allowed. To approve it elsewhere, replace the key (Rotate on its page) and confirm
+the new one on the device you will use.
 
 ### Keys from before the split
 
@@ -857,7 +879,7 @@ secondkey git add github          # or gitlab, or git.example.com[:PORT]; --key 
 
 That makes a key `github` for `github.com` as `git`, unlocked for at most eight hours at a time,
 in the same steps as `secondkey import`: the policy (with `sudo`), the key made by the local
-agent and confirmed on your phone, and then the one step that differs. Nobody logs in to GitHub
+agent and confirmed with your passkey, and then the one step that differs. Nobody logs in to GitHub
 to put a key there, so SecondKey puts the public key on the clipboard, opens GitHub's page for a
 new SSH key, and waits while you paste it. It checks that GitHub accepts the key with the same
 question it asks servers, which needs no unlock. `secondkey import` offers the `Host github.com`
@@ -940,7 +962,7 @@ It asks for the access key (the id, then the secret, which is not shown; or both
 standard input, never as arguments) and then does the usual steps. It asks AWS which account and
 user the access key is, so nobody types the account number. The policy (with `sudo`) gets a key
 whose one user is `aws` and whose one "server" is the account, named `aws-123456789012`. The
-local agent makes the key and you confirm it on your phone. Then the local agent stores the
+local agent makes the key and you confirm it with your passkey. Then the local agent stores the
 access key, and the command prints the lines for `~/.aws/config`:
 
 ```
@@ -977,7 +999,7 @@ than the key is declared for is not stored.
 
 - **In the app**, **Add** then **AWS account…** does the same steps: you type the access key,
   the local agent asks AWS which account it is for, the administrator dialog puts the key in
-  the policy, the local agent makes the key and stores the access key, and the phone confirms
+  the policy, the local agent makes the key and stores the access key, and your passkey confirms
   the key. The access key goes from the app to the local agent's socket and nowhere else; the
   app clears it as soon as it is stored. The key's page has **Replace…**, for another access
   key of the same account, and **Forget**.
@@ -1028,7 +1050,7 @@ secondkey sign add release --as secondkey-release
 `--as` is the namespace: what the signatures are for, as `ssh-keygen`'s `-n`. A signature made
 for one namespace does not check for another. The steps are the usual ones. The policy (with
 `sudo`) gets a key whose one user is `sign` and whose one "server" is the namespace, named
-`sign-secondkey-release`. The local agent makes the key and you confirm it on your phone. The
+`sign-secondkey-release`. The local agent makes the key and you confirm it with your passkey. The
 command then prints the line for whoever checks the signatures, which
 `secondkey sign signers release` prints again:
 
@@ -1284,6 +1306,13 @@ Known limits:
 - **Anyone at the Mac, an agent included, can send a test notification**: `secondkey notify
   test`. Its text is fixed, the signer allows one per half minute for each way, and each is in
   the audit log with who asked. A notification approves nothing.
+- **Comparing a key's code on the Mac that made it checks less than on the phone.** The
+  comparison checks that the broker holds the key this Mac's chip made, and not one of its own.
+  When you confirm in Safari on that same Mac, the code in the app (or `secondkey status`) and
+  the page in Safari are both on it, so a program running as you there could show you a matching
+  pair of codes in both. Confirming on the phone checks the Mac's word on a second device: the
+  page comes to the phone from the broker, not through the Mac's screen. Malware running as you
+  is already a risk recorded above; this is one more thing it could do.
 - **One redirected tap can still do other things than unlock.** A tampered page can turn a tap
   into handing a key over, confirming a new key for the broker when you chose the passkeys (the
   audit log shows which was signed), adding or removing a server, removing a key that was never made,
@@ -1335,9 +1364,11 @@ The script asks a few questions and then:
    cannot read their files.
 5. Shows a **QR code** in the terminal. Scan it with the phone's camera, create the passkey, and
    confirm the short code the page shows. That confirmation also puts the passkey on the Mac's
-   own list of passkeys.
+   own list of passkeys. The link under the code also opens in Safari on the Mac, to make the
+   passkey there.
 6. Has the local agent make the key in the chip, shows a second QR code for the first page, and
-   waits while you confirm the key with the passkey.
+   waits while you confirm the key with the passkey: on the phone, or by opening the link under
+   the code in Safari on the Mac.
 7. Prints the one line to add to your hosts.
 
 Later: `sudo packaging/macos/setup.sh add-phone` enrols another passkey from the terminal (or use
@@ -1432,7 +1463,7 @@ With no value, `open-only` and `users` show the setting.
   `remove-server`, with the same refusal and `--force`; then root moves the server in the policy
   in one change (`admin key move-server FROM SERVER TO`): a new key gets the old key's users on
   that server, its times and its open-only, and an existing one gets the server as those users;
-  then the local agent makes the new key, you confirm it on your phone, and its line goes on the
+  then the local agent makes the new key, you confirm it with your passkey, and its line goes on the
   server with your own ssh. Stopped at any point, the same command goes on from there. It
   refuses what `remove-server` refuses, a key for git hosts or AWS (rotate that key instead), a
   new key for a key's only server (`key rotate` replaces the key itself), and a target key for
@@ -1465,7 +1496,7 @@ Then:
 0. Let the Mac accept your passkeys. On the broker: `secondkey admin approver export >
    passkeys.json`. Bring the file to the Mac and run `sudo secondkey trust add < passkeys.json`,
    comparing each code with the Passkeys page on the phone. Until then the Mac unlocks nothing.
-1. On the phone, open the first page, compare the key's short code with the one `secondkey
+1. On the phone, or in Safari on the Mac, open the first page, compare the key's short code with the one `secondkey
    status` shows, choose who keeps the other half of its password (**Only my passkeys**, as
    the page opens, or **The broker**), and **Confirm**. A new key can do nothing
    until an approver confirms it. It is at the top of the page, under **Waiting for you**, after any unlock
@@ -1551,6 +1582,24 @@ every build.
   same, and says how a key gets unlocked.
 - **Touch ID**, if you turned it on in Settings: a request that starts waiting opens a window to
   approve it with one touch (see "Approving on the Mac with Touch ID").
+- **Confirming a new key, in Safari on this Mac.** A key that waits to be confirmed has a row in
+  the menu and in the Keys list with **Confirm…**, which opens its page. There, and in the last
+  step of each sheet that adds a key, a guide leads you through it: **Open in Safari** opens the
+  approval site at that key's card (`/#k-NAME`), you sign in with your passkey if it asks, check
+  that the site shows the code the app shows, choose who keeps the other half of its password and
+  click **Confirm**; your passkey signs it. For a passkey that is only on your iPhone, Safari
+  offers to use a passkey from another device and shows a code to scan with the iPhone's camera;
+  the iPhone then needs Bluetooth and the internet, not Tailscale (see "Which passkeys can do it"
+  for what was and was not tried). A smaller QR code still opens the site on the iPhone, which
+  needs Tailscale for it. The link is built only from this Mac's own site address (http or https)
+  and a key name the app checks, and opens in Safari, or the default browser when there is no
+  Safari. For ten minutes after **Open in Safari** the app reads the status every 3 seconds; when
+  the key is confirmed the guide says "Confirmed. It can now be unlocked." and the window comes
+  forward. **The app cannot confirm a key itself**: it opens a link and reads the status, and the
+  confirmation is a passkey signature on the site, as before. A key made outside the app, by
+  `secondkey key create` in a terminal for example, is told once in a notification ("NAME waits
+  to be confirmed"), whose tap opens the key's page. Confirming on the Mac that made the key
+  checks less than on the phone (see "What it protects against").
 - **The same words and rows on every page.** A key's state reads the same in the Keys list, on
   its page and on the Map. **Lock** ends one unlock, **Lock key** every unlock of one key, **Lock
   all** everything. A server is one line everywhere: name, address, Connect. The Servers page
@@ -1725,15 +1774,15 @@ key in a file, whoever has the file and its passphrase.
   ask for it; **Change…** beside each changes it through an administrator dialog, and the minus
   beside a server takes it out of the key (`key uninstall` as you, then `admin key
   remove-server`); the arrow beside it gives it a key of its own, or moves it to another key
-  (`key uninstall`, `admin key move-server`, `key create`, your phone, `key install`). It also shows each key's fingerprint and the code to compare when confirming
+  (`key uninstall`, `admin key move-server`, `key create`, your passkey, `key install`). It also shows each key's fingerprint and the code to compare when confirming
   it, the passkeys this Mac accepts, and who the agent is to the broker.
 - **Servers…** (also **Add from your ssh config…** on the Servers page, and
   **Add servers to this key…** on a key's page) brings servers in: first which
   servers, typed in (name, address, port, user) or from your ssh config; then which key opens
   each, new or existing, proposed by name prefix, one per server, or all to an existing key, with
   the longest unlock for new keys. A key is never made on its own: a key exists to open servers.
-  Then the policy (one administrator dialog), the new keys made and confirmed on the phone (codes
-  and a QR code of the approval pages), and the keys put on the servers: through your renamed
+  Then the policy (one administrator dialog), the new keys made and confirmed with your passkey
+  (the guide below, one key at a time), and the keys put on the servers: through your renamed
   `NAME-old` entry for a server from your config, directly for one typed in. **Make the key** does
   the same for a key the policy names that was never made. **Check** and **Put the key on its servers** run `secondkey key
   check` and `key install` for a confirmed key.
@@ -1811,7 +1860,7 @@ steps, each of which can be run again with `secondkey import --plan FILE`:
 1. The policy, once, as root: `secondkey admin key import FILE` adds the new keys and the new
    servers of existing keys in one change of the policy file, which is written only if all of it
    holds. The terminal runs it with `sudo`; the app through the administrator dialog.
-2. The keys (`--keys`): the local agent makes each new key, and you confirm each on your phone.
+2. The keys (`--keys`): the local agent makes each new key, and you confirm each with your passkey.
 3. The servers (`--install`): your own entry for each server is renamed `NAME-old` (a copy of the
    file as it was is kept beside it; a file that is a link is left alone), `~/.ssh/config` gets
    the `Include` of SecondKey's file if it lacks it, and the key is put on the server through

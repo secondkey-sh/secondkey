@@ -465,3 +465,59 @@ func dump(t *testing.T, name string, page []byte) {
 		}
 	}
 }
+
+// The Mac app opens the site at a new key's card (#k-NAME) for confirming it in Safari on the
+// Mac. The card carries that id, the page marks the card a link names, and the way through the
+// sign-in keeps the name: the page's own redirect on a lapsed sign-in, and the sign-in itself.
+func TestANewKeysCardOpensByItsNameInTheAddressAndTheLinkSurvivesTheSignIn(t *testing.T) {
+	u := newUI("", &settings{})
+	now := time.Now()
+	fresh := wire.UIKey{KeyView: wire.KeyView{Name: "web-new.1", Agent: "mac", Status: "unconfirmed", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA", Created: now}}
+	fresh.Code = wire.KeyCode(fresh.Fingerprint)
+	old := wire.UIKey{KeyView: wire.KeyView{Name: "fleet", Agent: "mac", Status: "ready"}}
+	var b bytes.Buffer
+	data := map[string]any{"V": wire.UIHome{Approver: "admin", Keys: []wire.UIKey{fresh, old}}, "State": "x", "Title": "Home", "SignedIn": true, "Page": "home"}
+	if err := u.pages["home"].Execute(&b, data); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	at := strings.Index(out, `id="k-web-new.1"`)
+	confirm := strings.Index(out, `data-act="confirm_key" data-id="web-new.1"`)
+	next := strings.Index(out[max(at, 0):], "</article>")
+	if at < 0 || strings.Count(out, `id="k-web-new.1"`) != 1 || confirm < at || next < 0 || confirm > at+next {
+		t.Errorf("the new key's card is not k-web-new.1, once, around its Confirm button (id at %d, Confirm at %d)", at, confirm)
+	}
+	if !strings.Contains(out, `id="k-fleet"`) {
+		t.Error("a confirmed key's card has no id either")
+	}
+
+	js, err := files.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		// The card the address names is marked and brought into view.
+		`/^#[rk]-/.test(location.hash)`, `decodeURIComponent(location.hash.slice(1))`, `card.classList.add('focus')`,
+		// The sign-in goes back to the page with the card's name.
+		`location.href = (signin.dataset.next || '/') + location.hash`,
+		// The page that finds its sign-in over goes to the sign-in with its query and the card's name.
+		`'/signin?next=' + encodeURIComponent(location.pathname + location.search) + location.hash; return;`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Errorf("app.js: %q is missing", want)
+		}
+	}
+	if strings.Contains(string(js), `encodeURIComponent(location.pathname); return;`) {
+		t.Error("app.js: a lapsed sign-in still drops the page's query and the card it named")
+	}
+
+	// The sign-in page carries where to go back to; the browser keeps the #k-NAME of the
+	// address through the redirect to it and on that page.
+	mux := http.NewServeMux()
+	u.routes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/signin?next=%2F", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `data-next="/"`) {
+		t.Errorf("GET /signin?next=/: %d, no data-next", rec.Code)
+	}
+}

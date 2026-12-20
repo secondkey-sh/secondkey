@@ -159,7 +159,7 @@ that puts the programs and the set-up script in `/Library/SecondKey` and the men
 `packaging/macos/setup.sh` installs the broker and the local agent as three services under their
 own hidden accounts, publishes the pages on your tailnet, shows a QR code in the terminal to enrol
 your phone's passkey, has the agent make a first key in the chip, and waits while you confirm it
-on the phone. `add-phone` enrols another passkey the same way; the Passkeys page can also add one,
+with that passkey, on the phone or in Safari on the Mac. `add-phone` enrols another passkey the same way; the Passkeys page can also add one,
 with a code from `sudo secondkey admin approver code NAME` and a passkey signature. To keep the broker on another
 machine instead, `packaging/macos/service.sh` installs only the local agent. A quickstart and set-up
 instructions for an AI agent are in `site/` (published at https://secondkey.secondstack.ai).
@@ -452,7 +452,11 @@ from the Mac's console. A notification's link opens the request it is about.
   Map, Passkeys, Agent, Settings) list each unlock with the program it is for, lock it, lock all,
   withdraw a request, and **Connect** in the terminal you choose, whose window asks for its own
   unlock. **+ Add** brings servers in, typed in or from your ssh config,
-  with new or existing keys, through one administrator dialog, then the phone, then the servers.
+  with new or existing keys, through one administrator dialog, then your passkey, then the servers.
+  A new key is confirmed with a passkey in Safari on the Mac or on the phone: the app's guide opens
+  the approval site at the key's card and sees when it is done, a menu row and **Confirm…** in
+  the Keys list lead to it, and a key made in a terminal is told once in a notification. The app
+  itself cannot confirm a key.
   It also takes keys off servers, rotates and deletes them (checking you keep a way in), shows
   where each server is written down, starts and stops the services, notifies on the Mac, and
   updates SecondKey from the release site after checking the signature. It talks to the local

@@ -39,17 +39,22 @@ struct SecondKeyApp: App {
 // The icon says at a glance whether anything can use a key right now.
 struct MenuLabel: View {
     @EnvironmentObject var store: Store
+    // The label is drawn from the start, so a notification's tap can open the window through it.
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if store.problem != nil && store.keys.isEmpty {
-            Image(systemName: "exclamationmark.lock")
-        } else if !store.unlockedKeys.isEmpty {
-            Image(systemName: "lock.open.fill")
-        } else if !store.pendingKeys.isEmpty {
-            Image(systemName: "lock.badge.clock")
-        } else {
-            Image(systemName: "lock.fill")
+        Group {
+            if store.problem != nil && store.keys.isEmpty {
+                Image(systemName: "exclamationmark.lock")
+            } else if !store.unlockedKeys.isEmpty {
+                Image(systemName: "lock.open.fill")
+            } else if !store.pendingKeys.isEmpty {
+                Image(systemName: "lock.badge.clock")
+            } else {
+                Image(systemName: "lock.fill")
+            }
         }
+        .onAppear { if store.openMain == nil { store.openMain = { showMainWindow(openWindow) } } }
     }
 }
 
@@ -104,6 +109,13 @@ struct MenuPanel: View {
                 }
             }
             ForEach(store.others) { MenuOtherRow(request: $0) }
+            // A new key can do nothing until it is confirmed: its page leads you through that.
+            ForEach(store.unconfirmedKeys, id: \.name) { k in
+                MenuConfirmRow(key: k) {
+                    store.selection = k.name
+                    showMainWindow(openWindow)
+                }
+            }
             Divider()
             if store.touchID?.allowed == true {
                 Picker("Approve first on", selection: Binding(get: { store.approveOn }, set: { store.setApproveOn($0) })) {
@@ -131,6 +143,7 @@ struct MenuPanel: View {
         .padding(12)
         .frame(width: 320)
         .task { await store.refresh() }
+        .onAppear { store.openMain = { showMainWindow(openWindow) } }
     }
 
 }
@@ -547,27 +560,11 @@ struct KeyPane: View {
                        : " The iPhone \(key.phonesNext!.joined(separator: ", ")) can approve it after your next approval of it with a passkey."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if key.status == "unconfirmed" {
-                Panel(title: "Confirm it on your phone") {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("The key can do nothing until an approver confirms it. Open the approval pages on the phone, "
-                                + "check that the key shows this code, and tap Confirm with your passkey.")
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let c = keyCode(key.fingerprint) {
-                                Text(c).font(.system(.title2, design: .monospaced).weight(.medium)).textSelection(.enabled)
-                            }
-                            if store.site != nil {
-                                Button("Open the approval pages on this Mac") { store.openSite() }
-                            }
-                        }
-                        Spacer()
-                        if let site = store.site { QRCode(text: site + "/") }
-                    }
-                }
+                Panel(title: ConfirmGuide.title(key.name)) { ConfirmGuide(name: key.name, showsTitle: false) }
             } else if key.status == "mismatch" {
                 Panel(title: "This Mac and the broker disagree") {
                     Text("This Mac has a key called \(key.name), but the broker has another key under that name, or none. "
-                        + "It cannot be unlocked until they agree. Rotate makes a new key here, which you then confirm on your phone "
+                        + "It cannot be unlocked until they agree. Rotate makes a new key here, which you then confirm with your passkey "
                         + "and put on its servers.")
                         .fixedSize(horizontal: false, vertical: true)
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
@@ -585,7 +582,7 @@ struct KeyPane: View {
             } else if key.status == "missing" {
                 Panel(title: "Make the key") {
                     Text("The policy names this key, but the Mac has not made it yet. The local agent makes it in the "
-                        + "chip, where it cannot be copied off this Mac; then you confirm it on your phone.")
+                        + "chip, where it cannot be copied off this Mac; then you confirm it with your passkey.")
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()

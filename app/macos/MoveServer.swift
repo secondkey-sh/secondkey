@@ -1,7 +1,7 @@
 // Gives one server of a key a key of its own, or moves it to another key, as
 // `secondkey key move-server` does: the old key's line comes off the server with your own ssh,
 // the server moves in the policy through the system's administrator dialog, the local agent
-// makes the new key, you confirm it on your phone, and its line goes on the server with your
+// makes the new key, you confirm it with your passkey, and its line goes on the server with your
 // own ssh. Nothing here unlocks anything: every unlock of either key is still approved, and the
 // text that is signed names the servers it is for.
 
@@ -152,7 +152,7 @@ struct MoveServerSheet: View {
         }
         out.append("\(server) moves to \(s.target.isEmpty ? "the new key" : "key \(s.target)") in the policy, which asks for an administrator.")
         if alone { out.append("\(key.name) has no other server, so it leaves the policy with it, and this Mac deletes it, here and on the broker.") }
-        if s.target.isEmpty { out.append("This Mac makes the new key in its chip, and you confirm it on your phone.") }
+        if s.target.isEmpty { out.append("This Mac makes the new key in its chip, and you confirm it with your passkey.") }
         out.append((s.target.isEmpty ? "The new key's" : "Key \(s.target)'s") + " line goes on \(server), with your own ssh.")
         return out.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
     }

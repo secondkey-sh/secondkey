@@ -93,6 +93,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var last: [String: AgentKey] = [:]
     private var warned: Set<String> = []  // grants already warned about
     private var first = true
+    // Keys the app itself made, which its own page or sheet already leads through confirming.
+    var madeHere: Set<String> = []
+    // Keys, by name and fingerprint, already told as waiting to be confirmed: each once.
+    private var toldNew: Set<String> = []
+    // A tap on a notification about a key opens the key's page.
+    var onOpen: ((String) -> Void)?
 
     override init() {
         super.init()
@@ -126,6 +132,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 if before?.touchId == "next", k.touchId == "ready" {
                     post("Touch ID can now approve \(k.name)", "From its next unlock on, approve it here with one touch.")
                 }
+                // A key made elsewhere, `secondkey key create` in a terminal for one: nothing on
+                // screen says it waits. Always, once per key: it can do nothing until confirmed.
+                if k.status == "unconfirmed", before?.status != "unconfirmed" {
+                    let id = k.name + " " + (k.fingerprint ?? "")
+                    if madeHere.remove(k.name) == nil, !toldNew.contains(id) {
+                        post("\(k.name) waits to be confirmed",
+                             "Open SecondKey to compare its code and confirm it with your passkey.", key: k.name)
+                    }
+                    toldNew.insert(id)
+                }
             }
         }
         defer { first = false }
@@ -155,17 +171,35 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func post(_ title: String, _ body: String) {
+    // With a key, a tap opens that key's page.
+    private func post(_ title: String, _ body: String, key: String? = nil) {
 #if TESTS
         // The tests show no notification: they read what would have been shown.
         TestRecord.notifications.append(title + ": " + body)
+        if let key { TestRecord.notificationKeys.append(key) }
         return
 #endif
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
+        if let key { c.userInfo = ["key": key] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
+
+    // The key's name is checked again before its page opens (Store.showKey).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
+        let key = response.notification.request.content.userInfo["key"] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let key { self.onOpen?(key) }
+            }
+            done()
+        }
+    }
+
+    // For the tests: a tap on the notification of this key.
+    func open(_ key: String) { onOpen?(key) }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {

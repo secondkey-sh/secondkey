@@ -417,11 +417,15 @@
   window.addEventListener('scroll', scrolled, { passive: true });
   scrolled();
 
-  // ---- a notification's link names one request: bring it into view ----
-  const focus = document.body.dataset.focus;
-  if (focus) {
-    const card = document.getElementById('r-' + focus);
-    if (card) {
+  // ---- a link names one card: a notification's a request (?r=ID), the iPhone app's a request
+  // (#r-ID), the Mac app's a new key to confirm (#k-NAME). Bring it into view ----
+  let focusId = document.body.dataset.focus ? 'r-' + document.body.dataset.focus : '';
+  if (!focusId && /^#[rk]-/.test(location.hash)) {
+    try { focusId = decodeURIComponent(location.hash.slice(1)); } catch (e) { focusId = ''; }
+  }
+  if (focusId) {
+    const card = document.getElementById(focusId);
+    if (card && card.matches('[data-card]')) {
       card.classList.add('focus');
       card.scrollIntoView({ block: 'center' });
     }
@@ -480,7 +484,8 @@
       if (document.querySelector('details[data-fold][open]')) return;
       try {
         const res = await fetch('/ui/state?page=' + encodeURIComponent(page), { credentials: 'same-origin' });
-        if (res.status === 401) { location.href = '/signin?next=' + encodeURIComponent(location.pathname); return; }
+        // The sign-in brings the page back as it was: its query, and the card its link named.
+        if (res.status === 401) { location.href = '/signin?next=' + encodeURIComponent(location.pathname + location.search) + location.hash; return; }
         if (!res.ok) return;
         const data = await res.json();
         if (data.state !== document.body.dataset.state) location.reload();

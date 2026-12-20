@@ -1393,7 +1393,7 @@ func cmdKey(args []string) error {
 		}
 		_, _ = f.Sync()
 		fmt.Fprintf(os.Stderr, "Key %q was created in this Mac's Secure Enclave by the local agent. Its unlock secret went to the broker and is no longer on this machine.\n", name)
-		fmt.Fprintf(os.Stderr, "An approver must now confirm it on the first page. The code to compare:\n\n  %s\n\n", wire.KeyCode(rep.Fingerprint))
+		fmt.Fprintf(os.Stderr, "An approver must now confirm it on the first page, with a passkey: on the phone, or in Safari on this Mac. The code to compare:\n\n  %s\n\n", wire.KeyCode(rep.Fingerprint))
 		if keys, err := f.Sync(); err == nil {
 			if i := slices.IndexFunc(keys, func(k client.AgentKey) bool { return k.Name == name && k.Cloud != nil }); i >= 0 {
 				// Nothing of a key for a cloud account goes anywhere: its public key is of no use.

@@ -117,7 +117,7 @@
   {
    "name": "staging",
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEstaging",
-   "fingerprint": "SHA256:sTaGiNgFiXtUrE000000000000000000000000000",
+   "fingerprint": "SHA256:sTaGiNgFiXtUrE00000000000000000000000000000",
    "hosts": [
     {
      "name": "staging-1",

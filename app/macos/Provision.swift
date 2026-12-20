@@ -246,11 +246,12 @@ extension Program {
 extension Store {
     // Step two, as you: the local agent makes the key in the chip.
     func createKey(_ name: String) async {
+        makingKeys([name])
         busy.insert(name)
         defer { busy.remove(name) }
         let r = await Program.run(["key", "create", name], socket: client.path, timeout: 60)
         if r.ok {
-            note(name, "Made in this Mac's Secure Enclave. Now confirm it on your phone.", .done)
+            note(name, "Made in this Mac's Secure Enclave. Now confirm it with your passkey.", .done)
         } else {
             note(name, r.output, .problem)
         }
@@ -292,6 +293,7 @@ extension Store {
     // line off, or checks access, with your own ssh first, and refuses when that ssh cannot
     // log in to a server, since SecondKey may be your only way in.
     func removeAction(_ name: String, _ args: [String], doing: String, forceLabel: String?, then: (() async -> Void)? = nil) async {
+        if args.starts(with: ["key", "rotate"]) { makingKeys([name]) }
         busy.insert(name)
         defer { busy.remove(name) }
         outputs[name] = Output(text: doing, ok: true, running: true, commands: [], kind: .remove)
@@ -388,10 +390,11 @@ struct Output: Equatable {
 // The approval site's address as a QR code, to open it on the phone for confirming a key.
 struct QRCode: View {
     let text: String
+    var side: CGFloat = 132
 
     var body: some View {
         if let img = make() {
-            Image(nsImage: img).interpolation(.none).resizable().frame(width: 132, height: 132)
+            Image(nsImage: img).interpolation(.none).resizable().frame(width: side, height: side)
                 .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 6))
         }
     }
@@ -568,13 +571,13 @@ struct KeyActions: View {
             return "The key is deleted from the chip and the broker; it cannot be undone. What it signed still checks wherever its line is kept. "
                 + "Removing it from the policy as well asks for an administrator."
         case .rotate where key.isSign:
-            return "The old key stops working at once, and nothing new can be signed with it. You confirm the new one on your phone, "
+            return "The old key stops working at once, and nothing new can be signed with it. You confirm the new one with your passkey, "
                 + "then give its line to whoever checks the signatures."
         case .delete:
             return "Its line comes off \(servers) first, with your own ssh. Then the key is deleted from the chip and the broker; it cannot be undone. "
                 + "Removing it from the policy as well asks for an administrator."
         case .rotate:
-            return "The old key stops working at once. You confirm the new one on your phone, then put it on \(servers) with your own ssh, "
+            return "The old key stops working at once. You confirm the new one with your passkey, then put it on \(servers) with your own ssh, "
                 + "which is checked first."
         case .policy:
             return "Nothing of the key is in the chip or on a server. This asks for an administrator."

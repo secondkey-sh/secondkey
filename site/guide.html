@@ -88,7 +88,7 @@
   <li><strong>Users.</strong> Who the key logs in as. Afterwards put the key on its servers again, so they accept it as the new users. A key for GitHub, GitLab or AWS keeps its one user. A user you take away loses the key: every unlock names its users. Its line stays on the servers until you take it off.</li>
   <li><strong>Open only.</strong> On: the key is unlocked only when you open it on the approval site. Nothing on the Mac can ask for it, not an agent, not git or aws, and Touch ID is not asked. Off: programs may ask again, and you approve each unlock.</li>
   <li><strong>Remove a server.</strong> First the key's line comes off the server, with your own ssh. If that ssh cannot log in, nothing changes, because SecondKey may be your only way in; <code>--force</code> goes on and leaves the line. A key keeps at least one server: to stop using it, delete the key. A server you added on the approval site is taken out there.</li>
-  <li><strong>A key of its own.</strong> To stop using a shared key on one server, give the server a new key: the old key's line comes off it with your own ssh, the new key is made on this Mac, you confirm it on your phone, and its line goes on the server. It logs in as the same users, with the same times. <code>--to KEY</code> moves the server to a key you already have instead. A server that is its key's only one can go to a key you have, and the old key is then deleted; to give it a new key instead, rotate the key. On the server's page in the app: <strong>Put it on another key…</strong> or <strong>Rotate</strong>. If it stops halfway, run the same command again.</li>
+  <li><strong>A key of its own.</strong> To stop using a shared key on one server, give the server a new key: the old key's line comes off it with your own ssh, the new key is made on this Mac, you confirm it with your passkey, and its line goes on the server. It logs in as the same users, with the same times. <code>--to KEY</code> moves the server to a key you already have instead. A server that is its key's only one can go to a key you have, and the old key is then deleted; to give it a new key instead, rotate the key. On the server's page in the app: <strong>Put it on another key…</strong> or <strong>Rotate</strong>. If it stops halfway, run the same command again.</li>
 </ul>
 <p>Only an administrator of the Mac can change these, as with the rest of the settings. Turning open only off and adding a user let the key do more, so approve the administrator dialog only right after you clicked <strong>Change…</strong>.</p>
 
@@ -98,7 +98,7 @@
 <ol>
   <li>Type the servers in (name, address, port, user), or pick them from your ssh config.</li>
   <li>Choose the key for each: a new one, or one you have. The app proposes one key per name prefix and user, or one per server.</li>
-  <li>Approve the administrator dialog, then confirm each new key on your phone: the app shows its short code and a QR code to the approval site.</li>
+  <li>Approve the administrator dialog, then confirm each new key with your passkey (see <a href="#confirm-mac">Confirm a new key on the Mac</a>): click <strong>Open in Safari</strong>, or scan the app's QR code with the iPhone.</li>
   <li>The app puts the keys on the servers with your usual SSH.</li>
 </ol>
 <p>Or in a terminal, with the guided command below, or with <a href="#import"><code>secondkey import</code></a> for servers in your ssh config.</p>
@@ -114,11 +114,22 @@
 <p>Then:</p>
 <ol>
   <li><span class="place">Mac</span> It makes the key in the Mac's chip and shows a QR code and a short code, like <code>5099-b5bc-5ef7</code>.</li>
-  <li><span class="place">iPhone</span> Scan the QR code with the Camera app. Check that the page shows the same short code. Choose who keeps the other half of its password (see <a href="#keep">Who keeps the other half</a>), and tap <strong>Confirm</strong>. A key you have not confirmed can do nothing.</li>
+  <li><span class="place">iPhone</span> Scan the QR code with the Camera app. Check that the page shows the same short code. Choose who keeps the other half of its password (see <a href="#keep">Who keeps the other half</a>), and tap <strong>Confirm</strong>. A key you have not confirmed can do nothing. Or, on the Mac, open the link under the QR code in Safari and confirm there (see <a href="#confirm-mac">Confirm a new key on the Mac</a>).</li>
   <li><span class="place">Mac</span> It offers to put the key on the servers over your usual SSH. If it cannot, it prints the command to run (see <a href="#install">Put a key on its servers</a>).</li>
 </ol>
 <p>You can also give all three answers in one command. This makes a key called <code>prod</code> for two new servers, <code>web1</code> and <code>db1</code>, logging in as <code>root</code>:</p>
 <div class="code"><pre><code><span class="cmd">sudo /Library/SecondKey/setup.sh add-key --key prod --servers "web1=203.0.113.10 db1=203.0.113.20:2222" --users root</span></code></pre></div>
+
+<h3 id="confirm-mac">Confirm a new key on the Mac</h3>
+<p>You can confirm a new key in Safari on the Mac itself, with the same passkey. Then the iPhone does not need Tailscale for it.</p>
+<ol>
+  <li><span class="place">App</span> On the key's page (in the menu, <strong>Confirm…</strong> beside the key), click <strong>Open in Safari</strong>. The approval site opens at the new key.</li>
+  <li><span class="place">Safari</span> Sign in with your passkey if it asks. Check that the site shows the same short code as the app. Choose who keeps the other half of its password, and click <strong>Confirm</strong>. Your passkey signs it.</li>
+  <li><span class="place">App</span> The app sees when it is done and says "Confirmed. It can now be unlocked."</li>
+</ol>
+<p>If your passkey is only on your iPhone, Safari offers to use a passkey from another device and shows a code: scan it with the iPhone's camera. The iPhone needs Bluetooth and the internet for that, not Tailscale. This way was not tested with a key kept only with your passkeys; if an approval on another device later says the passkey does not hold the password of this key, approve on the device where you confirmed it, or replace the key.</p>
+<p>Comparing the code on the Mac that made the key checks less than on the iPhone: a program running as you on that Mac could show you matching codes in both places. On the iPhone, the code comes to a second device.</p>
+<p>The app never confirms a key by itself. A key made in a terminal (<code>secondkey key create</code>) is announced once in a notification on the Mac; click it to open the key's page.</p>
 
 <h3>See your keys</h3>
 <p><span class="place">Mac</span></p>
@@ -232,7 +243,7 @@
 <p>Then, in order:</p>
 <ol>
   <li>The policy, with <code>sudo</code> once (the administrator dialog in the app).</li>
-  <li>The new keys are made in the chip, and you confirm each on your phone.</li>
+  <li>The new keys are made in the chip, and you confirm each with your passkey: in Safari on the Mac, or on your iPhone.</li>
   <li>For each server, your entry is renamed <code>NAME-old</code> (a copy of the file as it was is kept beside it), and the key is put on the server through it. From then on <code>ssh NAME</code> goes through SecondKey, and <code>NAME-old</code> still reaches the server your old way, until you remove that way yourself.</li>
 </ol>
 <p>The choices are saved as a plan in <code>~/.secondkey/import-plan.json</code>; <code>secondkey import --plan ~/.secondkey/import-plan.json</code> finishes it if you stopped half way.</p>
@@ -335,7 +346,7 @@
 
 <h2 id="aws">AWS: the aws command</h2>
 <p>With version 0.8.11 or later, a key can be for an AWS account instead of for servers. It keeps an access key of an IAM user, and the <code>aws</code> command gets credentials only while the key is unlocked.</p>
-<p><span class="place">Mac</span> In the app (version 0.8.12 or later), click <strong>Add</strong>, then <strong>AWS account…</strong>. Type the access key id and the secret, and click <strong>Add the key…</strong>. The app asks AWS which account the access key belongs to, so there is no account number to type. It asks for an administrator once, to add the key to the policy, and you confirm the new key on your iPhone like any other. Then it shows lines for <code>~/.aws/config</code>, with a button to copy them:</p>
+<p><span class="place">Mac</span> In the app (version 0.8.12 or later), click <strong>Add</strong>, then <strong>AWS account…</strong>. Type the access key id and the secret, and click <strong>Add the key…</strong>. The app asks AWS which account the access key belongs to, so there is no account number to type. It asks for an administrator once, to add the key to the policy, and you confirm the new key with your passkey like any other. Then it shows lines for <code>~/.aws/config</code>, with a button to copy them:</p>
 <div class="code text"><pre><code><span class="cmd">[profile aws]
 credential_process = /Library/SecondKey/bin/secondkey aws credentials aws
 region = eu-central-1</span></code></pre></div>
@@ -354,7 +365,7 @@ region = eu-central-1</span></code></pre></div>
 
 <h2 id="sign">Signing files</h2>
 <p>With version 0.10.0 or later, a key can sign files instead of logging in to servers: a release, a manifest, anything whose reader should know it came from you. The signature is the one <code>ssh-keygen -Y sign</code> makes, so anyone checks it with <code>ssh-keygen -Y verify</code> and no SecondKey.</p>
-<p><span class="place">Mac</span> In the app, click <strong>Add</strong>, then <strong>Key that signs files…</strong>. Give the key a name and say what it <strong>signs as</strong>: a short word for what the signatures are for, such as <code>myapp-release</code>. A signature made for one such word does not check for another. The app asks for an administrator once, to add the key to the policy, and you confirm the new key on your iPhone like any other. Then it shows a line for whoever checks your signatures, with a button to copy it.</p>
+<p><span class="place">Mac</span> In the app, click <strong>Add</strong>, then <strong>Key that signs files…</strong>. Give the key a name and say what it <strong>signs as</strong>: a short word for what the signatures are for, such as <code>myapp-release</code>. A signature made for one such word does not check for another. The app asks for an administrator once, to add the key to the policy, and you confirm the new key with your passkey like any other. Then it shows a line for whoever checks your signatures, with a button to copy it.</p>
 <p>Or in a terminal:</p>
 <div class="code"><pre><code><span class="cmd">secondkey sign add release --as myapp-release</span></code></pre></div>
 <p>To sign, click <strong>Sign files…</strong> on the key's page and pick the files, or in a terminal:</p>

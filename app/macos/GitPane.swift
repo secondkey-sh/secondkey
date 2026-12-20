@@ -130,7 +130,7 @@ struct GitCard: View {
     private var lockedText: String {
         switch key.status {
         case "missing": return "Not made yet. Details makes it."
-        case "unconfirmed": return "Not confirmed yet: confirm it on your phone."
+        case "unconfirmed": return "Not confirmed yet: confirm it with your passkey."
         case "mismatch": return "This Mac's key is not the one the broker has. Details says what to do."
         default: return "Locked. git asks you when an app next needs it."
         }

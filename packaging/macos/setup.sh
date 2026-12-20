@@ -166,6 +166,7 @@ add_phone() {
   say "for Face ID each time. More phones can be added later: sudo $SELF add-phone"
   phone
   say "Scan the QR code below with the Camera app, open the link, and create the passkey."
+  say "The link under the code also opens in Safari on this Mac, if you would rather make it there."
   echo
   # The same command puts the passkey on the Mac's own list, once you have compared its code.
   "$SK" admin approver add "$name" </dev/tty || die "the passkey was not enrolled; run: sudo $SELF add-phone"
@@ -427,7 +428,8 @@ key_finish() {
     echo; say "    ${C_B}$CODE${C_0}"; echo
     "$SK" qr "$PUBLIC/"
     say "$PUBLIC/"
-    printf '\n  waiting for you to confirm on the phone (Ctrl-C to do it later)...'
+    say "Or open that link in Safari on this Mac, sign in with your passkey, and confirm there."
+    printf '\n  waiting for you to confirm with your passkey (Ctrl-C to do it later)...'
     for _ in $(seq 300); do as_user "$SK" key list 2>/dev/null | grep -q "^key $KEY  locked" && break; sleep 2; done
     echo
     as_user "$SK" key list 2>/dev/null | grep -q "^key $KEY  locked" && ok "confirmed" || warn "not confirmed yet; it stays waiting on the first page"

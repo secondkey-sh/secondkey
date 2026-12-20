@@ -255,6 +255,7 @@ func storeTests() async {
         expect(TestRecord.notifications.contains("home was not unlocked: The request was denied, withdrawn or ran out."), "home not unlocked")
     }
 
+    await confirmTests()
     await touchIDTests()
     await rootTests()
     await programTests()
@@ -721,7 +722,7 @@ func programTests() async {
         expectContains(r.output, "SecondKey is not installed in /Library/SecondKey")
     }
 
-    await Tests.run("making a key runs key create with its name and says to confirm it on the phone") {
+    await Tests.run("making a key runs key create with its name and says to confirm it with your passkey") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }
         let (dir, log) = try fakeProgram("made")
@@ -729,7 +730,7 @@ func programTests() async {
         let s = store(agent)
         await s.createKey("prod")
         expectContains(try String(contentsOfFile: log, encoding: .utf8), "key|create|prod|")
-        expectEqual(s.notes["prod"]?.text, "Made in this Mac's Secure Enclave. Now confirm it on your phone.")
+        expectEqual(s.notes["prod"]?.text, "Made in this Mac's Secure Enclave. Now confirm it with your passkey.")
     }
 
     await Tests.run("a key create that fails shows what the program said") {
@@ -764,4 +765,168 @@ func programTests() async {
         defer { try? FileManager.default.removeItem(atPath: old) }
         expect(!(await Program.guardsRemoval(socket: "/x.sock")), "an old program")
     }
+}
+
+// MARK: Confirming a new key, in Safari on this Mac
+
+@MainActor
+func confirmTests() async {
+    await Tests.run("a key that waits to be confirmed opens Safari at its own card on the approval site") {
+        let agent = try FakeAgent(["status": ["site": "https://mac.example.ts.net", "keys": [agentKey("staging", status: "unconfirmed"), agentKey("prod")]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        s.openConfirm("staging")
+        expectEqual(TestRecord.inSafari.map(\.absoluteString), ["https://mac.example.ts.net/#k-staging"])
+        expectEqual(TestRecord.opened.count, 1, "opened once, in Safari")
+        // Opening the site is all the app does: the agent was only asked how things are.
+        expect(Set(agent.ops).isSubset(of: ["status", "info"]), "the agent was asked \(agent.ops)")
+    }
+
+    await Tests.run("the confirm link is built only from an http or https site and a checked key name") {
+        expectEqual(Store.confirmURL(site: "https://mac.example.ts.net:8443", key: "web-1.prod_a")?.absoluteString,
+                    "https://mac.example.ts.net:8443/#k-web-1.prod_a")
+        expectEqual(Store.confirmURL(site: "http://localhost:8446/", key: "staging")?.absoluteString, "http://localhost:8446/#k-staging")
+        expectEqual(Store.confirmURL(site: "https://mac.example.ts.net/?x=1#old", key: "staging")?.absoluteString,
+                    "https://mac.example.ts.net/#k-staging", "the site's own query and fragment go")
+        for site in ["file:///etc/passwd", "javascript:alert(1)", "https://", "", "mac.example.ts.net"] {
+            expect(Store.confirmURL(site: site, key: "staging") == nil, "a link from \(site)")
+        }
+        expect(Store.confirmURL(site: nil, key: "staging") == nil, "a link with no site")
+        for name in ["", "../x", "a b", "a#b", "a?b", "-x", "a/b", "k%2Fx", String(repeating: "a", count: 65)] {
+            expect(Store.confirmURL(site: "https://mac.example.ts.net", key: name) == nil, "a link for the name \(name)")
+        }
+        // The iPhone needs Tailscale for the site on the tailnet; on localhost it is not said at all.
+        expectContains(ConfirmGuide.phoneWords(site: "https://mac.example.ts.net"), "needs Tailscale")
+        for local in ["http://localhost:8446", "http://127.0.0.1:8446", "http://[::1]:8446"] {
+            expect(!ConfirmGuide.phoneWords(site: local).contains("Tailscale"), "Tailscale said for \(local)")
+        }
+        // A bad site or name opens nothing and watches nothing.
+        let agent = try FakeAgent(["status": ["site": "file:///etc/passwd", "keys": [agentKey("staging", status: "unconfirmed")]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        s.openConfirm("staging")
+        expectEqual(TestRecord.opened, [])
+        expect(!s.watchingConfirm("staging"), "watching after nothing was opened")
+    }
+
+    await Tests.run("a key made in a terminal is told once in a notification, and its tap opens the key's page") {
+        let reads = Counter()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            switch reads.next() {
+            case 1: return .json(["keys": [agentKey("prod")]])
+            case 2: return .json(["keys": [agentKey("prod"), agentKey("cli", status: "missing")]])
+            default: return .json(["keys": [agentKey("prod"), agentKey("cli", status: "unconfirmed")]])
+            }
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        await s.refresh()
+        expectEqual(TestRecord.notifications, [], "nothing while the key is not made")
+        await s.refresh()
+        await s.refresh()
+        await s.refresh()
+        expectEqual(TestRecord.notifications, ["cli waits to be confirmed: Open SecondKey to compare its code and confirm it with your passkey."])
+        expectEqual(TestRecord.notificationKeys, ["cli"])
+        s.notifier.open("cli")
+        expectEqual(s.selection, "cli")
+        expectEqual(TestRecord.forward, 1, "the window came forward")
+        s.notifier.open("../nothing")
+        expectEqual(s.selection, "cli", "a name that is no key opens nothing")
+    }
+
+    await Tests.run("a key made in the app is not told in a notification: its own page or sheet leads the way") {
+        let reads = Counter()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            return .json(["keys": reads.next() == 1 ? [agentKey("prod")] : [agentKey("prod"), agentKey("made", status: "unconfirmed")]])
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        s.makingKeys(["made"])
+        await s.refresh()
+        expectEqual(TestRecord.notifications, [])
+    }
+
+    await Tests.run("the app reads the status faster while a confirmation was opened and stops once the key is confirmed") {
+        let confirmed = Flag()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            return .json(["site": "https://mac.example.ts.net", "keys": [agentKey("staging", status: confirmed.isSet ? "ready" : "unconfirmed")]])
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectEqual(s.readEvery, 10, "the usual pace before anything was opened")
+        s.openConfirm("staging")
+        expectEqual(s.readEvery, 3, "faster while the confirmation is open")
+        await s.refresh()
+        expectEqual(s.readEvery, 3, "still faster while the key waits")
+        confirmed.set()
+        await s.refresh()
+        expectEqual(s.readEvery, 10, "the usual pace once it is confirmed")
+        expect(!s.watchingConfirm("staging"), "still watching a confirmed key")
+    }
+
+    await Tests.run("a confirmed key closes the guide and says so, and the window comes forward only if the watch was set") {
+        let confirmed = Flag()
+        let agent = try FakeAgent { op, _ in
+            guard op == "status" else { return .json(["status": "ok"]) }
+            let st = confirmed.isSet ? "ready" : "unconfirmed"
+            return .json(["site": "https://mac.example.ts.net", "keys": [agentKey("watched", status: st), agentKey("other", status: st)]])
+        }
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        s.openConfirm("watched")
+        confirmed.set()
+        await s.refresh()
+        expectEqual(s.notes["watched"]?.text, "Confirmed. It can now be unlocked.")
+        expectEqual(s.notes["other"]?.text, "Confirmed. It can now be unlocked.")
+        expectEqual(TestRecord.forward, 1, "forward once, for the key whose confirmation was opened here")
+        expectEqual(s.unconfirmedKeys.map(\.name), [], "the menu has nothing left to confirm")
+    }
+
+    await Tests.run("the menu lists a key that waits to be confirmed") {
+        let agent = try FakeAgent(["status": ["keys": [agentKey("staging", status: "unconfirmed"), agentKey("prod"), agentKey("gone", status: "missing")]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        expectEqual(s.unconfirmedKeys.map(\.name), ["staging"])
+    }
+
+    await Tests.run("the app has no way to confirm a key: no agent call of that kind") {
+        // Every op the app sends the local agent, read from its source: none confirms a key,
+        // and a new one has to be added here on purpose.
+        let dir = "app/macos"
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasSuffix(".swift") }
+        var ops = Set<String>()
+        for f in files {
+            let text = try String(contentsOfFile: dir + "/" + f, encoding: .utf8)
+            let re = try NSRegularExpression(pattern: #"op: "([a-z.]+)""#)
+            for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                ops.insert(String(text[Range(m.range(at: 1), in: text)!]))
+            }
+        }
+        expect(!ops.isEmpty, "no op found in \(dir)")
+        expect(!ops.contains { $0.contains("confirm") }, "an op that confirms: \(ops.sorted())")
+        let known: Set<String> = ["cloud.remove", "info", "key.delete", "lock", "lock.all", "name.set", "notify.status", "notify.test",
+                                  "presence", "status", "touchid.approve", "touchid.offer", "touchid.prompt", "touchid.remove", "touchid.test", "watch"]
+        expectEqual(ops.subtracting(known).sorted(), [], "an op the app did not send before")
+        let confirmSource = try String(contentsOfFile: dir + "/ConfirmKey.swift", encoding: .utf8)
+        expect(!confirmSource.contains("AgentRequest") && !confirmSource.contains("Program.run") && !confirmSource.contains("runAsAdmin"),
+               "ConfirmKey.swift talks to the agent or runs secondkey")
+    }
+}
+
+// Set from the test, read on the fake agent's thread.
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    func set() { lock.lock(); on = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
 }

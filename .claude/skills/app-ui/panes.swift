@@ -12,7 +12,7 @@ let probePaneNames = [
     "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign",
     "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add", "phone:add",
-    "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups",
+    "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups", "add:confirm", "add:confirm:one", "key:staging", "guide:open",
     "backup", "backup:start", "backup:found", "backup:several",
     "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
     "server", "server:web-1", "servers:search",
@@ -242,7 +242,8 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
     } else if name == "add:sign:confirm" || name == "add:sign:done" {
         // After the key is made: the phone confirms it, then the line for those who check.
         let st = AddSignState()
-        (st.name, st.namespace) = ("release", "secondkey-release")
+        // The confirm step is drawn for the made-up key that waits to be confirmed.
+        (st.name, st.namespace) = (name == "add:sign:done" ? "release" : "staging", "secondkey-release")
         st.phase = name == "add:sign:done" ? .done : .confirm
         await draw(AnyView(AddSignSheet(state: st).environmentObject(store)), CGSize(width: 640, height: 500), wait)
     } else if name == "add:aws" || name == "add:aws:key" {
@@ -255,6 +256,20 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         (st.name, st.region, st.account, st.identity) = ("staging", "eu-central-1", "111122223333", "arn:aws:iam::111122223333:user/deploy")
         st.phase = name == "add:aws:done" ? .done : .confirm
         await draw(AnyView(AddAWSSheet(state: st).environmentObject(store)), CGSize(width: 640, height: 560), wait)
+    } else if name == "guide:open" {
+        // The confirm guide of the first key that waits to be confirmed, with its fold open.
+        guard let k = store.keys.first(where: { $0.status == "unconfirmed" }) else { return "no key waits to be confirmed" }
+        probeGuideOpen = true
+        defer { probeGuideOpen = false }
+        store.selection = k.name
+        await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
+    } else if name == "add:confirm" || name == "add:confirm:one" {
+        // The Add servers sheet's confirm step: add:confirm, two new keys, one confirmed and one
+        // that waits; add:confirm:one, one new key.
+        let st = AddState()
+        st.planKeys = name == "add:confirm" ? ["netbird", "staging"] : ["staging"]
+        st.phase = .confirm
+        await draw(AnyView(AddServersSheet(state: st).environmentObject(store)), CGSize(width: 780, height: 600), wait)
     } else if name == "add" || name == "add:git" {
         // The sheet reads the ssh configs when it opens, which takes longer than a pane.
         // add:git opens it on GitHub or GitLab.
@@ -283,7 +298,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

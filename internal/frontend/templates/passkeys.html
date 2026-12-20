@@ -85,6 +85,7 @@
   <h2 class="section">Notifications on this phone</h2>
   <article class="card" data-card data-push-key="{{.V.PushKey}}">
     <p class="hint">With SecondKey on your Home Screen, it can notify this phone itself: a tap on a notification opens it here, not in Safari. It carries the same fixed text and link as ntfy, encrypted on its way through Apple.</p>
+    {{if .V.Phones}}<p class="hint">An iPhone with the SecondKey app needs none of this: the app is told itself, and opens these pages from its own screen.</p>{{end}}
     <div data-push-install hidden>
       <p class="hint">First put it on the Home Screen: in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Open SecondKey from there, sign in, and come back to this page.</p>
     </div>

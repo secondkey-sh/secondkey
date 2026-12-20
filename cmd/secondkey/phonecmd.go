@@ -370,9 +370,16 @@ func phoneReady(f *client.Front) error {
 			failed++
 			continue
 		}
+		// Another unlock of the key, approved with a passkey meanwhile, gave the phone its copy.
+		if now, err := waits(); err == nil && !slices.ContainsFunc(now, func(o client.AgentKey) bool { return o.Name == key }) {
+			fmt.Printf("%s (%d of %d): the iPhone has its copy by now. Nothing to approve.\n", showName(key), i+1, len(keys))
+			continue
+		}
 		fmt.Printf("%s (%d of %d), for the iPhone %s:\n", showName(key), i+1, len(keys), showName(strings.Join(k.PhonesNext, ", ")))
 		rep, err := f.Call(&client.AgentRequest{Op: "unlock", Key: key, Duration: "1m", Scope: client.ScopeProcess,
-			Reason: "secondkey phone ready: so that the iPhone can approve this key"}, false)
+			// The count is in the reason, which the approver is shown: a request of this walk
+			// is told from one that another program makes meanwhile.
+			Reason: fmt.Sprintf("secondkey phone ready, %d of %d: so that the iPhone can approve this key", i+1, len(keys))}, false)
 		if err == nil {
 			rep, err = waitApproval(f, rep)
 		}

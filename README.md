@@ -76,6 +76,11 @@ It is in testing on TestFlight and not in the App Store. To get it:
    one-minute unlock of each, which you approve with your passkey, and the phone can approve
    those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
 
+The app also opens the Mac's approval site, in Safari's sheet, for what it does not do itself:
+a passkey approval, fewer servers, keys, servers, passkeys and what happened. With the app the
+site need not be on the phone's Home Screen. The site needs the Mac's network or Tailscale on
+the phone; only the app's own Face ID approvals work without.
+
 Problems and questions go in a new issue, not in that one, so that it stays quiet for those
 who wait for the link. The app is not open source. What it speaks and signs is: see
 [Approving on an iPhone with Face ID](docs/enclave-keys.md#approving-on-an-iphone-with-face-id).

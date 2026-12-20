@@ -410,6 +410,17 @@ longer. It can deny one. It starts no unlock, approves no certificate, confirms 
 changes nothing. Fewer servers still need a passkey. A phone that no passkey has allowed is
 told of no request.
 
+**The approval site, from the app.** For everything else the app opens the Mac's approval site
+in Safari's own sheet: **Approve with passkey** on a request the phone cannot approve yet,
+**Approve for fewer servers** under a request's details, and the whole site from the row
+**Keys, servers and passkeys** under the requests, which asks which Mac where the phone is
+paired with several. So a phone with the app need not keep the site on its Home Screen. The sheet is Safari
+and not a view of the app's: the passkey belongs to the site, an app's own web view would be
+offered none, and the app is told nothing of what happens there. It learns that a request was
+answered as it learns anything, from the Mac's list, and closes the sheet then. The site is at
+the Mac's own address, so the sheet needs the Mac's network or Tailscale on the phone: the
+pages do not go through the relay. The sheet keeps its own sign-in, apart from Safari's.
+
 **An approval.** The app asks the signer what to sign for the request on its screen. Before
 Face ID, it works the request's hash out again from what it shows and takes the text only if
 it is the one it would write itself: the same text a passkey signs. The signer issues a nonce

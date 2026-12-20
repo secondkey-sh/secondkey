@@ -24,7 +24,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      location.href = '/signin?next=' + encodeURIComponent(location.pathname + location.search);
+      location.href = '/signin?next=' + encodeURIComponent(location.pathname + location.search) + location.hash;
       throw new Error('Your sign-in has ended.');
     }
     if (!res.ok) throw new Error(data.error || res.statusText);
@@ -148,7 +148,8 @@
       const ch = await post('/ui/signin/begin');
       const signed = await sign({ challenge: ch.challenge, rp_id: ch.rp_id, signin: true });
       await post('/ui/signin/finish', { challenge_id: ch.challenge_id, assertion: signed.assertion });
-      location.href = signin.dataset.next || '/';
+      // A link to one request (#r-ID, as the iPhone app opens) still points at it after the sign-in.
+      location.href = (signin.dataset.next || '/') + location.hash;
     }));
   }
 

@@ -102,10 +102,10 @@ own terminal. The third command must say `Good "secondkey-release" signature`; i
 stop there:
 
 ```sh
-cd ~/Downloads && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg.sig
+cd ~/Downloads && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.12.0/SecondKey-0.12.0.pkg && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.12.0/SecondKey-0.12.0.pkg.sig
 curl -fL -o secondkey-signers https://secondkey.secondstack.ai/release-signers
-ssh-keygen -Y verify -f secondkey-signers -I secondkey-release -n secondkey-release -s SecondKey-0.11.0.pkg.sig < SecondKey-0.11.0.pkg
-sudo installer -pkg SecondKey-0.11.0.pkg -target /
+ssh-keygen -Y verify -f secondkey-signers -I secondkey-release -n secondkey-release -s SecondKey-0.12.0.pkg.sig < SecondKey-0.12.0.pkg
+sudo installer -pkg SecondKey-0.12.0.pkg -target /
 ```
 
 Then step 4 is only its second half, from `sudo /Library/SecondKey/setup.sh`.

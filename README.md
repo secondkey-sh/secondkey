@@ -107,6 +107,7 @@ secondkey git add github                  # a key for git push and pull on GitHu
 secondkey aws add                         # a key for an AWS account: the aws command gets credentials while it is unlocked
 secondkey sign add release --as NAMESPACE # a key that signs files and logs in nowhere
 secondkey sign file release FILE          # sign a file as ssh-keygen -Y sign does: FILE.sig, after you approve an unlock
+secondkey sign add commits --as git       # a key that signs git commits and tags; it says how to set git up
 secondkey servers                         # each server, its keys, and where it is written down
 secondkey trust list | trust hosts        # the passkeys and the server host keys this Mac trusts
 packaging/macos/build-app.sh              # the menu bar app, dist/SecondKey.app (below)
@@ -188,7 +189,10 @@ writes `FILE.sig`, the signature `ssh-keygen -Y sign` makes, which `ssh-keygen -
 anywhere. Each unlock needs an approval like any other, and is for a time, not for a file:
 while the key is unlocked, the program it is unlocked for can sign any file in that namespace,
 you are not shown which, and a signature cannot be taken back. SecondKey's own releases are
-signed with such a key, approved with Touch ID.
+signed with such a key, approved with Touch ID. A key made `--as git` signs **git commits and
+tags**: git runs `secondkey` where it would run `ssh-keygen`, and when the key is locked the Mac
+asks you to unlock it for the app git runs in. While it is unlocked, any program in that app
+can sign any commit or tag as you.
 
 When you work at the Mac you can approve there instead: turn on **Touch ID** in the menu bar
 app's Settings and allow it once with your passkey on the Passkeys page, after comparing a code.

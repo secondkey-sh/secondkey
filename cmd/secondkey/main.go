@@ -89,6 +89,7 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
   secondkey sign add NAME --as NAMESPACE           a key that signs files and logs in nowhere
   secondkey sign file NAME FILE...                 sign files with it, as ssh-keygen -Y sign does: writes
                                                    FILE.sig, after you approve an unlock (secondkey sign help)
+  secondkey sign git NAME                          have git sign commits and tags with a key made --as git
   secondkey servers [--json]                       each server, its keys, and where it is written
                                                    down: the broker, SecondKey's and your ssh config
   secondkey key rotate NAME [--force]              a new key; first checks your own ssh reaches
@@ -204,6 +205,9 @@ func main() {
 		err = cmdAWS(args)
 	case "sign":
 		err = cmdSign(args)
+	case "-Y":
+		// git runs this program as its ssh-keygen, to sign a commit or a tag (gitsign.go).
+		err = cmdSSHKeygen(os.Args[1:])
 	case "notify":
 		err = cmdNotify(args)
 	case "import":
@@ -621,7 +625,7 @@ func cmdAdmin(args []string) error {
 			}
 			ttl := *maxTTL
 			if !flagSet(fs, "max-ttl") {
-				ttl = signMaxTTL
+				ttl = signTTL(*signAs)
 			}
 			nk := policy.NewKey{Name: pos[1], Agent: *agentName, Users: []string{wire.SignUser}, MaxTTL: ttl, DefaultTTL: *defaultTTL,
 				Servers: []policy.NewServer{{Name: wire.SignServer(*signAs), Address: wire.SignAddress, Port: wire.SignPort}}}

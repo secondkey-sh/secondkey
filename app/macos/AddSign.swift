@@ -7,6 +7,11 @@
 // administrator dialog, with the name and the namespace each checked first, and has the local
 // agent make the key. Signing opens a terminal that runs the installed `secondkey sign file`,
 // which asks for an unlock only that command can use.
+//
+// A key that signs as git is the one git signs commits and tags with, once git is told to run
+// the installed secondkey as its ssh-keygen (cmd/secondkey/gitsign.go). The app shows the lines
+// `secondkey sign git NAME` prints and copies them: it runs no git command and changes nothing
+// in git's settings.
 
 import AppKit
 import SwiftUI
@@ -15,8 +20,64 @@ extension AgentKey {
     // What one unlock of the key signs as: all its namespaces, or the ones the unlock is for.
     func signWords(_ only: [String]?) -> String {
         let some = (only ?? []).map(Sign.namespace).filter { !$0.isEmpty }
-        return "signs files as " + (some.isEmpty ? signNamespaces : some).joined(separator: ", ")
+        return Sign.words(some.isEmpty ? signNamespaces : some)
     }
+
+    // The key as git and a git host's settings take it; nil until the key is made.
+    var gitKey: String? { signsGit ? Sign.gitKey(publicKey ?? "") : nil }
+}
+
+// What `secondkey sign git NAME` prints (gitSetup in cmd/secondkey/gitsign.go), for the app to
+// show and copy. The two must change together.
+extension Sign {
+    // The longest unlock a new key gets from the installed program: as a key for a git host
+    // for git, minutes for anything else (signTTL in cmd/secondkey/signcmd.go).
+    static func longest(_ namespace: String) -> String { namespace == git ? "8 hours" : "30 minutes" }
+
+    // A chip key's type and the key itself, with nothing after them; nil for anything else. It
+    // goes inside quotes in a command the person pastes into a shell, so its shape is checked.
+    static func gitKey(_ publicKey: String) -> String? {
+        let parts = publicKey.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count >= 2, parts[0] == "ecdsa-sha2-nistp256",
+              parts[1].range(of: "^[A-Za-z0-9+/]{16,}={0,2}$", options: .regularExpression) != nil
+        else { return nil }
+        return parts[0] + " " + parts[1]
+    }
+
+    // The three settings with which git signs with the key.
+    static func gitConfig(publicKey: String, program: String = Program.installed) -> [String]? {
+        guard let key = gitKey(publicKey) else { return nil }
+        return [
+            "git config --global gpg.format ssh",
+            "git config --global gpg.ssh.program \(program)",
+            "git config --global user.signingkey 'key::\(key)'",
+        ]
+    }
+
+    // The two with which every commit and tag is signed, without -S.
+    static let gitAlways = ["git config --global commit.gpgsign true", "git config --global tag.gpgsign true"]
+
+    // The two with which git on this Mac checks signatures; nil for what is no key name.
+    static func gitCheck(name: String) -> [String]? {
+        guard Check.name(name) else { return nil }
+        return [
+            "secondkey sign signers \(name) --principal \"$(git config user.email)\" >> ~/.ssh/allowed_signers",
+            "git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers",
+        ]
+    }
+
+    static let gitSite = "For GitHub or GitLab to show the commits as verified, add this in the site's settings as a signing key "
+        + "(GitHub: Settings, SSH and GPG keys, New SSH key, Key type: Signing Key)."
+    static let gitAsks = "When git signs and the key is locked, this Mac asks by itself to unlock it for the app git runs in, "
+        + "and git waits up to two minutes."
+    // What is not protected with a key git signs with (rules 11 and 14), as the command says it.
+    static let gitNot = [
+        "It does not show you the commits. While the key is unlocked, any program in the app it is unlocked for "
+            + "can sign any commit or tag as you, an AI agent in that app too.",
+        "A signature cannot be taken back. If one was made that should not have been, take the key off the site.",
+        "A signed commit says this key signed it. It does not say anybody read the change.",
+        "The key cannot be copied or backed up. On another Mac you make another key and add it to the site too.",
+    ]
 }
 
 extension Store {
@@ -106,10 +167,61 @@ struct SignCaution: View {
     let namespaces: [String]
 
     var body: some View {
-        Callout(systemImage: "exclamationmark.triangle", tint: .orange,
-                text: "Not like a key for servers: an unlock does not choose what is signed. While the key is unlocked, the program "
+        Callout(systemImage: "exclamationmark.triangle", tint: .orange, text: namespaces == [Sign.git] ? Self.gitText
+                : "Not like a key for servers: an unlock does not choose what is signed. While the key is unlocked, the program "
                     + "it is unlocked for can sign any file as \(namespaces.joined(separator: ", ")), and you are not shown the files. "
-                    + "A signature cannot be taken back: locking only stops new ones.")
+                    + "A signature cannot be taken back: locking only stops new ones."
+                    + (namespaces.contains(Sign.git) ? " As git, that is any commit or tag as you. " + Self.gitMeans : ""))
+    }
+
+    // For a key that signs as git and nothing else.
+    static let gitText = "Not like a key for servers: an unlock does not choose what is signed. While the key is unlocked, any program "
+        + "in the app it is unlocked for can sign any commit or tag as you, an AI agent in that app too, and you are not shown them. "
+        + "A signature cannot be taken back: locking only stops new ones. " + gitMeans
+    static let gitMeans = "If one was made that should not have been, take the key off the site. "
+        + "A signed commit says this key signed it, not that anybody read the change."
+}
+
+// Lines for a terminal, with one button that copies them all.
+struct CopyLines: View {
+    let lines: [String]
+    let button: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(lines, id: \.self) { line in
+                    Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { copyToPasteboard(lines.joined(separator: "\n") + "\n") } label: { Label(button, systemImage: "doc.on.doc") }
+                .controlSize(.small)
+        }
+    }
+}
+
+// What `secondkey sign git NAME` prints: the settings with which git signs with the key, and
+// the key for the git host's settings. Everything here is copied, nothing is run.
+struct GitSetupBox: View {
+    let publicKey: String
+
+    var body: some View {
+        if let config = Sign.gitConfig(publicKey: publicKey), let key = Sign.gitKey(publicKey) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("To have git sign with this key, run these three in a terminal. The app copies them and runs nothing.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                CopyLines(lines: config, button: "Copy the three commands")
+                Text("Then git commit -S and git tag -s sign. To sign every commit and tag without -S:")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                CopyLines(lines: Sign.gitAlways, button: "Copy these two")
+                Text(Sign.gitSite).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                CopyLines(lines: [key], button: "Copy the key")
+            }
+        } else {
+            Text("The key is not made yet. Its page has the commands for git once it is.").font(.callout).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -118,7 +230,7 @@ struct SignPanel: View {
     let key: AgentKey
 
     var body: some View {
-        Panel(title: "Signs files") {
+        Panel(title: Sign.title(key.signNamespaces)) {
             ForEach(key.signNamespaces, id: \.self) { ns in
                 HStack(spacing: 10) {
                     Image(systemName: "signature").foregroundStyle(.secondary).frame(width: 18)
@@ -126,8 +238,12 @@ struct SignPanel: View {
                     Spacer()
                 }
             }
-            Text("Signs files as \(key.signNamespaces.joined(separator: ", ")). It is on no server and logs in nowhere. "
-                + "A signature is a FILE.sig beside the file, as ssh-keygen -Y sign writes it.")
+            Text(key.signNamespaces == [Sign.git]
+                 ? "Signs commits and tags, which git signs as git. It is on no server and logs in nowhere. "
+                   + "git signs with it once it is set up to, below."
+                 : "Signs files as \(key.signNamespaces.joined(separator: ", ")). It is on no server and logs in nowhere. "
+                   + "A signature is a FILE.sig beside the file, as ssh-keygen -Y sign writes it."
+                   + (key.signsGit ? " As git it signs commits and tags, once git is set up to, below." : ""))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             SignCaution(namespaces: key.signNamespaces).font(.callout)
             KeySettingsLines(key: key).font(.caption).foregroundStyle(.secondary)
@@ -161,7 +277,21 @@ struct SignCheckPanel: View {
     let key: AgentKey
 
     var body: some View {
-        if let line = key.signersLine {
+        if key.signsGit, let p = key.publicKey {
+            Panel(title: "Set up git") {
+                GitSetupBox(publicKey: p)
+                if let check = Sign.gitCheck(name: key.name) {
+                    Text("For git on this Mac to check signatures (git log --show-signature), give it a file of signers:")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    CopyLines(lines: check, button: "Copy these two")
+                }
+                Text("The key cannot be copied or backed up: it works only in this Mac's chip. "
+                    + "On another Mac you make another key and add it to the site too.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        // A key that signs only as git is checked by git and by the site, not with a line of its own.
+        if key.signNamespaces != [Sign.git], let line = key.signersLine {
             Panel(title: "For whoever checks the signatures") {
                 SignersBox(line: line, namespace: key.signNamespaces.first ?? "")
                 Text("The key cannot be copied or backed up: it works only in this Mac's chip. If this Mac is lost, so is the key. "
@@ -178,6 +308,8 @@ final class AddSignState: ObservableObject {
     @Published var phase = Phase.form
     @Published var name = ""
     @Published var namespace = ""
+    // Git commits and tags: what it signs as is git, and nothing is typed.
+    @Published var git = false
     @Published var error: String?
     // What is being done, while it is.
     @Published var doing: String?
@@ -194,12 +326,16 @@ struct AddSignSheet: View {
     }
 
     private var name: String { s.name.trimmingCharacters(in: .whitespaces) }
-    private var namespace: String { s.namespace.trimmingCharacters(in: .whitespaces) }
+    private var namespace: String { s.git ? Sign.git : s.namespace.trimmingCharacters(in: .whitespaces) }
+    // Typed or chosen, git is git.
+    private var forGit: Bool { namespace == Sign.git }
     private var key: AgentKey? { store.keys.first { $0.name == name } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a key that signs files").font(.title2.weight(.semibold))
+            // Not while a name that starts with git is being typed: the title would jump.
+            Text(s.git || (forGit && s.phase != .form) ? "Add a key that signs commits and tags" : "Add a key that signs files")
+                .font(.title2.weight(.semibold))
             switch s.phase {
             case .form: form
             case .confirm: confirm
@@ -222,7 +358,7 @@ struct AddSignSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 640, height: 500)
+        .frame(width: 640, height: forGit && s.phase == .done ? 660 : 500)
         .onChange(of: key?.status) { _, status in
             if s.phase == .confirm && status == "ready" { s.phase = .done }
         }
@@ -230,30 +366,51 @@ struct AddSignSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A key in this Mac's chip that signs files and logs in nowhere: releases, backups, anything a file is. "
-                + "It signs only while it is unlocked, with Touch ID or your phone. A signature checks anywhere with "
-                + "ssh-keygen -Y verify, with no SecondKey.")
+            Text(s.git
+                 ? "A key in this Mac's chip that signs your commits and tags and logs in nowhere. It signs only while it is "
+                   + "unlocked, with Touch ID or your phone. GitHub and GitLab show what it signs as verified, once the key is "
+                   + "on your account there as a signing key."
+                 : "A key in this Mac's chip that signs files and logs in nowhere: releases, backups, anything a file is. "
+                   + "It signs only while it is unlocked, with Touch ID or your phone. A signature checks anywhere with "
+                   + "ssh-keygen -Y verify, with no SecondKey.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
+                    Text("It signs").foregroundStyle(.secondary)
+                    Picker("", selection: $s.git) {
+                        Text("Files").tag(false)
+                        Text("Git commits and tags").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+                }
+                GridRow {
                     Text("Key").foregroundStyle(.secondary)
-                    TextField("release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 220).autocorrectionDisabled()
+                    TextField(s.git ? "commits" : "release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 220).autocorrectionDisabled()
                 }
                 GridRow {
                     Text("Signs as").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
-                        TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 280)
-                            .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
-                        Text("What the signatures are for, as in ssh-keygen -Y sign -n. A signature made as one thing does not "
-                            + "check as another, so name what you sign: my-app-release, or file for files in general.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            .frame(width: 460, alignment: .leading)
+                        if s.git {
+                            Text(Sign.git).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            Text("What git signs commits and tags as. It is not yours to choose: git checks for nothing else.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .frame(width: 460, alignment: .leading)
+                        } else {
+                            TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 280)
+                                .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
+                            Text("What the signatures are for, as in ssh-keygen -Y sign -n. A signature made as one thing does not "
+                                + "check as another, so name what you sign: my-app-release, or file for files in general.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .frame(width: 460, alignment: .leading)
+                        }
                     }
                 }
             }
             SignCaution(namespaces: [namespace.isEmpty ? "what you name above" : namespace]).font(.callout)
-            Text("Adding it asks for an administrator, once, to put the key in the policy. Then the local agent makes the key "
-                + "in the chip, and your phone confirms it. The key cannot be copied or backed up.")
+            Text("Adding it asks for an administrator, once, to put the key in the policy, unlocked for at most \(Sign.longest(namespace)) "
+                + "at a time. Then the local agent makes the key in the chip, and your phone confirms it. "
+                + (forGit ? "After that you set git up to use it, with three commands the app gives you. " : "")
+                + "The key cannot be copied or backed up.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
@@ -261,7 +418,8 @@ struct AddSignSheet: View {
 
     private var confirm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Made in this Mac's chip: key \(name), to sign files as \(namespace).", systemImage: "checkmark.circle.fill")
+            Label("Made in this Mac's chip: key \(name), to sign \(forGit ? "commits and tags, as git" : "files as " + namespace).",
+                  systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             Text("Confirm the new key on your phone").font(.headline)
             Text("Open the approval pages, check that the key shows the code below, and tap Confirm. Until then it cannot be unlocked.")
@@ -286,7 +444,35 @@ struct AddSignSheet: View {
         }
     }
 
-    private var done: some View {
+    // For git: the settings with which git signs with the key, in the place of the signers line.
+    private var doneGit: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Key \(name) signs commits and tags, as git.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+            if key?.status != "ready" {
+                Label("The key is not confirmed on your phone yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Text("Set up git").font(.headline)
+            GitSetupBox(publicKey: key?.publicKey ?? "")
+                .padding(10)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+            Text(Sign.gitAsks + " The key's page keeps these commands.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text("What this does not do").font(.headline)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Sign.gitNot, id: \.self) { Text("• " + $0) }
+            }
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+    }
+
+    @ViewBuilder private var done: some View {
+        if forGit { doneGit } else { doneFiles }
+    }
+
+    private var doneFiles: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Key \(name) signs files as \(namespace).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)

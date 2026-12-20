@@ -26,6 +26,11 @@ import (
 // SignUser is the one user of a key that signs files.
 const SignUser = "sign"
 
+// GitNamespace is the namespace git has a commit or a tag signed in (gpg.format = ssh). A key
+// that signs in it is the one kind of signing key the local agent asks about by itself when
+// it is used locked, as it does for a key for git hosts.
+const GitNamespace = "git"
+
 // SignAddress is what a namespace has for an address in the policy file, which wants one for
 // every server. Nothing connects to it.
 const (

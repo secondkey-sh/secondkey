@@ -68,10 +68,12 @@ func newUI(socket string, cfg *settings) *ui {
 		"cloudRow":  cloudRow,
 		// A key that signs files, from its user and the names of its servers (wire/signing.go):
 		// signText reads an approval's signed text, signKey a key's, signRow a row of Servers.
-		"signText":       wire.SignOfText,
-		"signKey":        wire.SignOfKey,
-		"signRow":        signRow,
-		"namespaces":     namespaces,
+		"signText":   wire.SignOfText,
+		"signKey":    wire.SignOfKey,
+		"signRow":    signRow,
+		"namespaces": namespaces,
+		// signsGit: one of the namespaces is git's, so what is signed is commits and tags.
+		"signsGit":       func(servers []string) bool { return slices.Contains(wire.SignNamespaces(servers), wire.GitNamespace) },
 		"hostNamespaces": func(hosts []wire.HostAddr) string { return namespaces(strings.Split(hostNames(hosts), ", ")) },
 		"accounts":       accounts,
 		"list":           func(s ...string) []string { return s },

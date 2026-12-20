@@ -10,9 +10,10 @@ import SwiftUI
 let probePaneNames = [
     "menu", "keys", "servers", "git", "map", "passkeys", "agent", "settings", "settings:offered", "settings:approver",
     "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign",
-    "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
+    "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign", "touchid:sign:git",
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add",
     "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups",
+    "add:sign:git", "add:sign:git:confirm", "add:sign:git:done", "key:commits",
     "backup", "backup:start", "backup:found", "backup:several",
     "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
     "server", "server:web-1", "servers:search",
@@ -47,12 +48,17 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         var picked: TouchIDPrompt?
         if name == "touchid:shorter" { picked = prompt; picked?.duration = "30m0s" }
         await draw(AnyView(TouchIDPromptView(prompt: prompt, picked: picked).environmentObject(store)), nil, wait)
-    } else if name == "touchid:sign" {
+    } else if name == "touchid:sign" || name == "touchid:sign:git" {
         // The window for a key that signs files: what it may sign as, and that nobody sees which files.
+        // touchid:sign:git: git asked, to sign a commit, and the Mac wrote the reason itself.
+        let git = name == "touchid:sign:git"
         let prompt = TouchIDPrompt(
-            id: "0123456789b0", key: "release", for: "secondkey (process 5120) in Terminal",
-            program: "secondkey", reason: "sign SecondKey-0.10.0.pkg, SHA256SUMS, from the SecondKey app", duration: "5m0s",
-            servers: ["sign-secondkey-release"], users: "sign",
+            id: "0123456789b0", key: git ? "commits" : "release", for: git ? "the app T3 Code" : "secondkey (process 5120) in Terminal",
+            program: git ? "git" : "secondkey",
+            reason: git ? "git needed this key to sign a commit or a tag while it was locked. This Mac asked by itself, not an agent, so there is no reason from one."
+                : "sign SecondKey-0.10.0.pkg, SHA256SUMS, from the SecondKey app",
+            duration: git ? "8h0m0s" : "5m0s",
+            servers: [git ? "sign-git" : "sign-secondkey-release"], users: "sign",
             intent: "", nonce: Data(), blob: Data(), times: nil)
         await draw(AnyView(TouchIDPromptView(prompt: prompt).environmentObject(store)), nil, wait)
     } else if ["touchid:many", "touchid:all", "touchid:aws"].contains(name) {
@@ -243,6 +249,13 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         (st.name, st.namespace) = ("release", "secondkey-release")
         st.phase = name == "add:sign:done" ? .done : .confirm
         await draw(AnyView(AddSignSheet(state: st).environmentObject(store)), CGSize(width: 640, height: 500), wait)
+    } else if name.hasPrefix("add:sign:git") {
+        // The same sheet with Git commits and tags chosen: the form, the confirmation, and the
+        // last step, which is taller: the commands for git in the place of the signers line.
+        let st = AddSignState()
+        (st.name, st.git) = ("commits", true)
+        st.phase = name == "add:sign:git:done" ? .done : name == "add:sign:git:confirm" ? .confirm : .form
+        await draw(AnyView(AddSignSheet(state: st).environmentObject(store)), CGSize(width: 640, height: st.phase == .done ? 660 : 500), wait)
     } else if name == "add:aws" || name == "add:aws:key" {
         // The sheet for an AWS account; add:aws:key, to replace the access key of aws-prod.
         store.addAWSKey = name == "add:aws:key" ? "aws-prod" : nil
@@ -281,7 +294,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done mac:add:sign add:result add:many passkey:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:sign:git add:sign:git:confirm add:sign:git:done touchid:sign:git mac:add:sign add:result add:many passkey:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

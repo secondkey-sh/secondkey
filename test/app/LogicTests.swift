@@ -332,6 +332,66 @@ func logicTests() async {
         expectEqual(Sign.verifyCommand("backups"), "ssh-keygen -Y verify -f SIGNERS -I backups -n backups -s FILE.sig < FILE")
     }
 
+    await Tests.run("a key that signs as git is one git signs commits and tags with, and the lines say so") {
+        let k = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [
+            agentKey("commits", hosts: ["sign-git"], users: ["sign"], ["public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA= secondkey-key-commits\n"]),
+            agentKey("two", hosts: ["sign-notes", "sign-git"], users: ["sign"], ["public_key": ""]),
+            agentKey("release", hosts: ["sign-github"], users: ["sign"], ["public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA="]),
+            agentKey("github", hosts: ["github.com"], users: ["git"], ["public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA="]),
+        ]])).keys, "keys")
+        expect(k[0].signsGit && k[1].signsGit, "git among what it signs as")
+        expect(!k[2].signsGit, "a namespace that only starts with git is not git's")
+        expect(!k[3].signsGit && k[3].gitKey == nil, "a key for a git host signs no commit")
+        expectEqual(k[0].signWords, "signs files as git (commits and tags)")
+        expectEqual(k[1].signWords(nil), "signs files as notes, git (commits and tags)")
+        expectEqual(k[1].signWords(["sign-notes"]), "signs files as notes", "an unlock that is not for git does not name it")
+        expectEqual(k[2].signWords, "signs files as github")
+        expectEqual(AgentMacKey(name: "c", servers: ["sign-git"], users: ["sign"]).signWords, "signs files as git (commits and tags)")
+        expectEqual(k[0].gitKey, "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA=", "the key without its comment")
+        expectEqual(k[1].gitKey, nil, "a key not made yet has none")
+        expectEqual(k[2].gitKey, nil, "a key that does not sign as git has none")
+        expectContains(Sign.allows(["git"]), "As git it signs commits and tags: any commit or tag, as yours.")
+        expect(!Sign.allows(["notes"]).contains("commits"), "a key for files says nothing of commits")
+        expectEqual(Sign.title(["git"]), "Signs commits and tags")
+        expectEqual(Sign.title(["notes", "git"]), "Signs files", "with anything else beside git, files")
+        expectEqual(Sign.title(["notes"]), "Signs files")
+        expectEqual(Sign.longest("git"), "8 hours")
+        expectEqual(Sign.longest("notes"), "30 minutes")
+    }
+
+    await Tests.run("the commands for git are the ones secondkey sign git prints, with the installed program and the key in quotes") {
+        let key = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTY+/x=="
+        // The program is the installed one, which root owns; in a test build that is a path that is not there.
+        expectEqual(Sign.gitConfig(publicKey: key + " secondkey-key-commits\n") ?? [], [
+            "git config --global gpg.format ssh",
+            "git config --global gpg.ssh.program \(Program.installed)",
+            "git config --global user.signingkey 'key::\(key)'",
+        ])
+        expectEqual(Sign.gitConfig(publicKey: key, program: "/Library/SecondKey/bin/secondkey")?[1],
+                    "git config --global gpg.ssh.program /Library/SecondKey/bin/secondkey")
+        expectEqual(Sign.gitAlways, ["git config --global commit.gpgsign true", "git config --global tag.gpgsign true"])
+        expectEqual(Sign.gitCheck(name: "commits") ?? [], [
+            "secondkey sign signers commits --principal \"$(git config user.email)\" >> ~/.ssh/allowed_signers",
+            "git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers",
+        ])
+        expectEqual(Sign.gitCheck(name: "x; rm -rf ~").map { _ in "made" }, nil, "a name that is none makes no command")
+        // The key goes inside quotes in a shell command: nothing that is not a chip key's shape gets there.
+        for bad in ["", "ecdsa-sha2-nistp256", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINyMMJ5n", "ecdsa-sha2-nistp256 AAAA'; rm -rf ~; echo '",
+                    "ecdsa-sha2-nistp256 $(id)AAAAAAAAAAAAAAAAAAAA", "ecdsa-sha2-nistp256 AAAA", "'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA=",
+                    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHA=`id`"] {
+            expectEqual(Sign.gitKey(bad), nil, String(reflecting: bad))
+            expectEqual(Sign.gitConfig(publicKey: bad).map { _ in "made" }, nil, String(reflecting: bad))
+        }
+        // What is not protected is said, as the command says it (rules 11 and 14).
+        expectEqual(Sign.gitNot.count, 4)
+        expectContains(Sign.gitNot[0], "can sign any commit or tag as you, an AI agent in that app too")
+        expectContains(Sign.gitNot[1], "cannot be taken back")
+        expectContains(Sign.gitNot[2], "does not say anybody read the change")
+        expectContains(Sign.gitNot[3], "cannot be copied or backed up")
+        expectContains(Sign.gitAsks, "this Mac asks by itself to unlock it for the app git runs in, and git waits up to two minutes")
+        expectContains(SignCaution.gitText, "you are not shown them")
+    }
+
     await Tests.run("Sign files runs secondkey sign file for that one command, with each path one word whatever is in it") {
         let files = ["/Users/me/My Releases/SecondKey 0.10.pkg", "/tmp/it's here/$(id) `id`;x"]
         let s = try Program.signFilesScript(key: "release", namespace: "secondkey-release", files: files)

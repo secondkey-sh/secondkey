@@ -985,8 +985,56 @@ says    "the activity page says files were signed, not logins" "Signed files" pa
 works   "the key is locked"                                "$SK" lock relkey
 says    "locked, nothing more is signed without asking"    "needs a reason" "$SK" sign file relkey "$W/rel2.txt"
 works   "what was signed still checks: a signature is not taken back" sh -c "ssh-keygen -Y verify -f '$W/signers' -I releases -n e2e-release -s '$W/rel.txt.sig' <'$W/rel.txt'"
+says    "a key for another namespace is not one for git"   "git signs as git" "$SK" sign git relkey
 works   "the key is deleted with no server to visit"       "$SK" key delete relkey
 works   "and taken out of the policy"                      "$SK" admin key remove relkey
+
+section "A key that signs commits and tags for git"
+# git runs the program in gpg.ssh.program as its ssh-keygen. Here that is secondkey, with
+# nothing of the owner's own git configuration.
+G=$W/repo
+gitr() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$G" "$@"; }
+works   "a key that signs as git goes in the policy"       "$SK" admin key add commits --sign git
+"$SK" sign add commits --as git >"$W/git-add.out" 2>&1 & ADD=$!
+until_ok 10 sh -c "'$SK' key list | grep -q '^key commits  waiting'"
+works   "the approver confirms the key"                    tk confirm commits
+if wait "$ADD"; then ok "the local agent made the key"; else bad "the key was not made"; sed 's/^/          /' "$W/git-add.out"; fi
+says    "it may stay unlocked as long as a key for a git host" "for up to 8h per unlock" "$SK" key list
+says    "the person is told how to set git up"             "git config --global gpg.ssh.program" cat "$W/git-add.out"
+says    "and what that does not do"                        "can sign any commit or tag as you" cat "$W/git-add.out"
+says    "sign git says it again, with the key for the site" "user.signingkey 'key::ecdsa-sha2-nistp256 " "$SK" sign git commits
+GITPUB=$("$SK" sign git commits | sed -n "s/.*user.signingkey 'key::\(.*\)'/\1/p")
+git init -q "$G"
+gitr config user.name Tester; gitr config user.email tester@example.com
+gitr config gpg.format ssh; gitr config gpg.ssh.program "$SK"; gitr config user.signingkey "key::$GITPUB"
+"$SK" sign signers commits --principal tester@example.com >"$W/git-signers"
+gitr config gpg.ssh.allowedSignersFile "$W/git-signers"
+gitr commit -q -S --allow-empty -m one >"$W/commit1.out" 2>&1 </dev/null & C1=$!
+ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+says    "git signing with the key locked asks, and says the Mac asked" "git needed this key to sign a commit or a tag" "$SK" admin pending
+says    "the request on the phone says commits and tags"   "As <b>git</b> it signs commits and tags" page /
+works   "the approver approves with the passkey"           tk approve "$ID"
+if wait "$C1"; then ok "the commit is made once the key is unlocked"; else bad "the commit was not made"; sed 's/^/          /' "$W/commit1.out"; fi
+says    "git checks the commit's signature, through the same program" "Good \"git\" signature for tester@example.com" gitr verify-commit HEAD
+works   "a second commit is signed"                        gitr commit -q -S --allow-empty -m two
+prints  "with nobody asked again"                          "" pending_id
+works   "and a tag"                                        gitr tag -s -m "a release" v1
+says    "which git checks too"                             "Good \"git\" signature for tester@example.com" gitr verify-tag v1
+refused "the key signs no file as another namespace"       sh -c "printf '%s\n' '$GITPUB' >'$W/git.pub'; '$SK' -Y sign -n file -f '$W/git.pub' '$W/rel.txt'"
+until_ok 5 grep -q '"host":"sign-git"' "$W/state/audit.log"
+says    "the audit log says what was signed as"            '"host":"sign-git"' cat "$W/state/audit.log"
+ssh-keygen -q -t ed25519 -N '' -C filekey -f "$W/filekey"
+works   "a commit signed with a key in a file goes to ssh-keygen as before" gitr -c user.signingkey="$W/filekey" commit -q -S --allow-empty -m three
+works   "the key is locked"                                "$SK" lock commits
+gitr commit -q -S --allow-empty -m four >"$W/commit4.out" 2>&1 </dev/null & C4=$!
+ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+works   "locked again, the next commit asks, and is denied" tk deny "$ID"
+if wait "$C4"; then bad "a commit was signed after a denial"; else ok "and no commit is made"; fi
+says    "git says the key stayed locked, and what to do"   "secondkey unlock commits" cat "$W/commit4.out"
+says    "and why it waited"                                "SecondKey asks you to unlock it for this app, to sign as git" cat "$W/commit4.out"
+prints  "the three commits before it are all there are"    "3" gitr rev-list --count HEAD
+works   "the key is deleted with no server to visit"       "$SK" key delete commits
+works   "and taken out of the policy"                      "$SK" admin key remove commits
 
 section "How the person hears of a request"
 # No test is sent while ntfy is on here: the topic would be on the real ntfy.sh.

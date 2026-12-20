@@ -40,6 +40,8 @@ AWS: a key whose user is aws (scopes shows it) is for an AWS account, not for se
 
 Signing files: a key whose user is sign (scopes shows it, with hosts named sign-NAMESPACE) logs in nowhere: it signs files, as ssh-keygen -Y sign does. Unlock it with request_access, then run: secondkey sign file KEY FILE... which writes FILE.sig beside each file; ssh_run is not for it. While it is unlocked you could sign any file as that namespace, and a signature cannot be taken back: sign only the files you named in the reason, and call give_back_access as soon as they are signed.
 
+Signed commits: a key with the host sign-git signs git commits and tags, when the user's git is set up to use it. Before git commit or git tag in a repository that signs (git config commit.gpgsign, or -S), unlock that key with request_access and say in the reason which repository and what you will commit. If you commit without, git asks the human by itself and waits up to two minutes, with no reason of yours shown. While it is unlocked you could sign any commit as the user: commit only what you said you would. Never turn signing off (--no-gpg-sign, commit.gpgsign false) to get around a locked key or a denial.
+
 A denied request is an answer, not an error to retry: tell the user and stop.`
 
 // server has two ways to the broker. c is this account's own enrolment, used for certificates;
@@ -270,6 +272,10 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 		if ns := k.Signs(); k.Grant == rep.ID && ns != nil {
 			if len(k.Only) > 0 {
 				ns = wire.SignNamespaces(k.Only)
+			}
+			if slices.Equal(ns, []string{wire.GitNamespace}) {
+				return text("Granted (%s): key %q is unlocked for the next %s, to sign git commits and tags.\nUse git as usual: git commit and git tag sign where the user's git is set up to (commit.gpgsign, or -S and -s). Commit only what you said you would.\nCall give_back_access with id %q when you are done; that locks the key again.",
+					rep.ID, k.Name, time.Duration(rep.Left)*time.Second, rep.ID)
 			}
 			return text("Granted (%s): key %q is unlocked for the next %s, to sign files as %s.\nSign with: secondkey sign file %s FILE... It writes FILE.sig beside each file, in ssh-keygen's format. Sign only what you said you would.\nCall give_back_access with id %q as soon as the files are signed; that locks the key again.",
 				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, strings.Join(ns, ", "), k.Name, rep.ID)

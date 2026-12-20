@@ -342,7 +342,7 @@ struct TouchIDPromptView: View {
             // A key that signs files: what the signed users and servers mean, in words.
             Flow {
                 time
-                ForEach(namespaces, id: \.self) { Chip(icon: "signature", text: "sign files as \($0)", bold: true) }
+                ForEach(namespaces, id: \.self) { Chip(icon: "signature", text: "sign files as \(Sign.shown($0))", bold: true) }
             }
             Label(Sign.allows(namespaces), systemImage: "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.orange)

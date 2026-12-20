@@ -106,7 +106,7 @@ struct KeyRow: View {
 
     private var serversText: String {
         if key.isCloud { return key.cloudWords }
-        if key.isSign { return "Signs files" }
+        if key.isSign { return Sign.title(key.signNamespaces) }
         let names = key.hostNames
         if names.count <= 2 { return names.joined(separator: ", ") }
         return "\(names[0]), \(names[1]) and \(names.count - 2) more"

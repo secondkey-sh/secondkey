@@ -534,8 +534,12 @@ struct KeyPane: View {
                     + (store.touchIDCan(key) ? " here with Touch ID, or on your phone" : " on your phone")
                     + (key.isCloud
                        ? ": an AI agent through MCP, secondkey unlock \(key.name) in a terminal, or the aws command itself when it needs credentials."
+                       : key.signNamespaces == [Sign.git]
+                       ? ": an AI agent through MCP, secondkey unlock \(key.name) in a terminal, or git itself when it signs a commit or a tag: "
+                         + "this Mac then asks by itself, for the app git runs in, and git waits up to two minutes."
                        : key.isSign
                        ? ": an AI agent through MCP, or Sign files, for the terminal window it opens. In a terminal: secondkey sign file \(key.name) FILE"
+                         + (key.signsGit ? ". When git signs a commit or a tag with it, this Mac asks by itself, for the app git runs in." : "")
                        : key.isGit
                        ? ": an AI agent through MCP, or secondkey unlock \(key.name) in a terminal. Then git push and pull work for that program alone."
                        : ": an AI agent through MCP, or Connect, for the terminal window it opens.")
@@ -789,7 +793,7 @@ struct UnlocksPanel: View {
             ForEach(key.allUnlocks) { u in UnlockCard(key: key, unlock: u) }
             Text(key.isSign
                  ? "Only the program named, and what it starts, can use each unlock. Not protected: anything that program runs, "
-                   + "for example an AI agent's commands, can sign any file as \(key.signNamespaces.joined(separator: ", ")) until it locks, "
+                   + "for example an AI agent's commands, can sign any file as \(key.signNamespaces.map(Sign.shown).joined(separator: ", ")) until it locks, "
                    + "and you are not shown the files. Locking stops new signatures. It does not take back one that was made."
                  : "Only the program named, and what it starts, can use each unlock. Not protected: anything that "
                    + "program runs, for example an AI agent's commands, can use the key on these servers until it locks.")

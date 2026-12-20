@@ -495,6 +495,26 @@ func rootTests() async {
         expectContains(c.script, "with prompt \"SecondKey wants to add a key that signs files as notes to its policy, called notes-key.\" with administrator privileges")
     }
 
+    await Tests.run("a key for git commits and tags goes into the policy as one that signs as git, and one key signs as git on a Mac") {
+        let agent = try FakeAgent(["status": ["keys": [agentKey("prod")]]])
+        defer { agent.stop() }
+        let s = store(agent)
+        await s.refresh()
+        let calls = recording(s)
+        expectEqual(s.signProblem(name: "commits", namespace: Sign.git), nil)
+        try s.addSignToPolicy(name: "commits", namespace: Sign.git)
+        let c = try require(calls().first, "one command as root")
+        expectEqual(c.program, Program.installed)
+        expectContains(c.script, "'admin' 'key' 'add' 'commits' '--sign' 'git' 2>&1")
+        expectContains(c.script, "with prompt \"SecondKey wants to add a key that signs files as git to its policy, called commits.\" with administrator privileges")
+        let two = try FakeAgent(["status": ["keys": [agentKey("commits", hosts: ["sign-git"], users: ["sign"])]]])
+        defer { two.stop() }
+        let t = store(two)
+        await t.refresh()
+        expectContains(t.signProblem(name: "more", namespace: Sign.git), "Key commits signs as git already")
+        expectEqual(t.signProblem(name: "commits", namespace: Sign.git), nil, "the same key again, to finish it")
+    }
+
     await Tests.run("a key added where the policy has several agents is named for this Mac's agent, and a bad agent name is left out") {
         for (agentName, want) in [("mac", "'--sign' 'notes' '--agent' 'mac' 2>&1"), ("ma;c", "'--sign' 'notes' 2>&1")] {
             let agent = try FakeAgent(["status": ["keys": [agentKey("prod")]], "info": ["agent": agentName]])

@@ -18,7 +18,7 @@ func macKeyState(_ k: AgentMacKey, _ store: Store) -> String {
 
 func macKeyServers(_ k: AgentMacKey) -> String {
     if k.isGit { return k.servers.joined(separator: ", ") }
-    if k.isSign { return "Signs files" }
+    if k.isSign { return Sign.title(k.signNamespaces) }
     return k.servers.count == 1 ? k.servers[0] : "\(k.servers.count) servers"
 }
 
@@ -208,7 +208,7 @@ struct OtherKeyRow: View {
     }
 
     private var opens: String {
-        if key.isSign { return "Signs files" }
+        if key.isSign { return Sign.title(key.signNamespaces) }
         if key.isUnlocked, let only = key.limited, !only.isEmpty {
             return "\(only.count) of " + macKeyServers(key)
         }

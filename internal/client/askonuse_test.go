@@ -64,6 +64,64 @@ func TestOnlyALoginAsGitWithAKeyForGitHostsIsAskedForWhenLocked(t *testing.T) {
 	}
 }
 
+// describeSignKey writes the test agent's key "fleet" as a key that signs files as namespaces.
+func describeSignKey(t *testing.T, a *KeyAgent, namespaces ...string) {
+	t.Helper()
+	m := KeyMeta{Name: "fleet", Users: []string{wire.SignUser}}
+	for _, ns := range namespaces {
+		m.Hosts = append(m.Hosts, wire.HostAddr{Name: wire.SignServer(ns), Address: wire.SignAddress, Port: wire.SignPort})
+	}
+	j, _ := json.Marshal(m)
+	if err := os.WriteFile(a.c.keyPath("fleet", "json"), j, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOfKeysThatSignFilesOnlyOneForGitIsAskedForWhenLockedAndOnlyForAFileSignedAsGit(t *testing.T) {
+	a, _, _ := testAgent(t)
+	pub := describeKey(t, a, []string{"git"}, nil)
+	sum := make([]byte, 64)
+	commit, release := FileSignatureBlob(wire.GitNamespace, sum), FileSignatureBlob("release", sum)
+	if a.askable(pub, commit) != nil {
+		t.Error("a file signed as git is asked of a key for git hosts, which signs no file")
+	}
+	describeSignKey(t, a, "release", wire.GitNamespace)
+	if m := a.askable(pub, commit); m == nil || m.Name != "fleet" {
+		t.Fatalf("a commit for a key that signs as git is not asked for: %v", m)
+	}
+	if a.askable(pub, release) != nil {
+		t.Error("a file signed as release is asked for: only git is")
+	}
+	if a.askable(pub, loginData("git")) != nil {
+		t.Error("a login as git is asked of a key that signs files")
+	}
+	describeSignKey(t, a, "release")
+	if a.askable(pub, commit) != nil {
+		t.Error("a commit is asked of a key that does not sign as git")
+	}
+}
+
+func TestGitAskingForAKeyThatAlsoSignsOtherThingsUnlocksItForGitOnlyAndSaysTheMacAsked(t *testing.T) {
+	a, b, _ := testAgent(t)
+	describeSignKey(t, a, "release", wire.GitNamespace)
+	now := time.Now()
+	denied := wire.RequestView{ID: "0123456789ab", Status: "denied", Mode: "key", Key: "fleet", Hosts: []string{"sign-git"}, User: wire.SignUser, Duration: "1h0m0s", Created: now}
+	b.mu.Lock()
+	b.answers["POST /v1/requests"] = denied
+	b.mu.Unlock()
+	from := []proc{{pid: os.Getpid(), uid: uint32(os.Getuid()), start: 7, name: "git", path: "/usr/bin/git"}}
+	if err := a.askOnUse(a.c.LocalKeys()[0], from); err == nil {
+		t.Fatal("a denied request unlocked the key")
+	}
+	body := string(b.waitFor(t, "POST /v1/requests"))
+	if !strings.Contains(body, `"sign-git"`) || strings.Contains(body, "sign-release") {
+		t.Errorf("the request is not for git alone: %s", body)
+	}
+	if !strings.Contains(body, "to sign a commit or a tag") || !strings.Contains(body, "This Mac asked by itself") {
+		t.Errorf("the request does not say the Mac asked, and for what: %s", body)
+	}
+}
+
 func TestALockedGitKeyIsAskedForOnceAndNotAgainSoonAfterADenial(t *testing.T) {
 	a, b, _ := testAgent(t)
 	describeKey(t, a, []string{"git"}, nil)

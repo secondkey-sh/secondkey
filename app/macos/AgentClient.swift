@@ -115,7 +115,9 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     var isSign: Bool { users == ["sign"] && !usersDiffer && Sign.places(hostNames) }
     // What it signs as: OpenSSH's namespaces, as in ssh-keygen -Y sign -n.
     var signNamespaces: [String] { isSign ? hostNames.map(Sign.namespace) : [] }
-    var signWords: String { "signs files as " + signNamespaces.joined(separator: ", ") }
+    var signWords: String { Sign.words(signNamespaces) }
+    // git signs commits and tags as git, so a key that signs as git is one git can use.
+    var signsGit: Bool { signNamespaces.contains(Sign.git) }
     // The line for an allowed-signers file, as `secondkey sign signers NAME` prints it.
     var signersLine: String? {
         guard isSign, let p = publicKey?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty else { return nil }
@@ -298,7 +300,7 @@ struct AgentMacKey: Decodable, Hashable, Identifiable {
     // As AgentKey.isSign, from what that Mac's broker says.
     var isSign: Bool { users == ["sign"] && Sign.places(servers) }
     var signNamespaces: [String] { isSign ? servers.map(Sign.namespace) : [] }
-    var signWords: String { "signs files as " + signNamespaces.joined(separator: ", ") }
+    var signWords: String { Sign.words(signNamespaces) }
 }
 
 // An approval this Mac's Touch ID gave another Mac since its agent started. Mirrors
@@ -589,6 +591,13 @@ func placeIcon(_ server: String) -> String { isAWSAccount(server) ? "cloud" : "s
 // called sign-in under the user root is a server, so ask the key (isSign) where there is one.
 enum Sign {
     static let user = "sign"
+    // What git has a commit or a tag signed as (wire.GitNamespace).
+    static let git = "git"
+    // A namespace as a line names it: git says what is signed as git.
+    static func shown(_ namespace: String) -> String { namespace == git ? "git (commits and tags)" : namespace }
+    // A key in two words, where a list names it: one that signs only as git signs commits and tags.
+    static func title(_ namespaces: [String]) -> String { namespaces == [git] ? "Signs commits and tags" : "Signs files" }
+    static func words(_ namespaces: [String]) -> String { "signs files as " + namespaces.map(shown).joined(separator: ", ") }
     static func validNamespace(_ s: String) -> Bool {
         s.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,58}$", options: .regularExpression) != nil
     }
@@ -616,5 +625,6 @@ enum Sign {
     static func allows(_ namespaces: [String]) -> String {
         "Sign files as \(namespaces.joined(separator: ", ")): any file, and as many as it likes, until the time is up. "
             + "You are not shown the files. A signature cannot be taken back, also if you lock the key afterwards."
+            + (namespaces.contains(git) ? " As git it signs commits and tags: any commit or tag, as yours." : "")
     }
 }

@@ -267,6 +267,15 @@ approval already signs: the one user `sign`, and servers named `sign-<namespace>
 - **E-S7.** The pages, the app, the command and the docs must say that an unlock is for a time
   and not for a file, that the approver is not shown the files, that a signature cannot be
   taken back, and that the key cannot be backed up.
+- **E-S8.** git must be able to sign commits and tags with such a key for the namespace `git`,
+  through the program it runs as `ssh-keygen` (`gpg.ssh.program`), with the key still listed
+  to no program. That program must hand every other action, and every key that is not such a
+  key of this Mac, to `ssh-keygen` unchanged.
+- **E-S9.** The local agent may ask for an unlock by itself when a locked key is asked to sign
+  a file, only for the namespace `git`, read from the bytes to sign, and only of a key that
+  signs as `git`; the request is for `git` alone, for the app the program runs in, with the
+  Mac's own fixed reason, and within the limits a key for a git host has when it is used
+  locked: one request at a time for a key and app, and none for ten minutes after a denial.
 
 ## 6. Threat model: what changes
 

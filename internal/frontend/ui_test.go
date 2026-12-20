@@ -425,6 +425,9 @@ func TestAKeyThatSignsFilesSaysAnyFileAsItsNamespaceAndThatASignatureCannotBeTak
 			t.Errorf("home: %q is missing", want)
 		}
 	}
+	if n := strings.Count(out, "As <b>git</b> it signs commits and tags: any commit or tag, as yours."); n != 1 {
+		t.Errorf("home: %d requests say that git signs commits and tags; the one that names git should", n)
+	}
 	if strings.Contains(out, "as <b>sign</b>") || strings.Contains(out, "<b>Any command</b>") || strings.Contains(out, "1 server") || strings.Contains(out, "Untick servers") {
 		t.Error("home: a key that signs files is described as a login to a server")
 	}

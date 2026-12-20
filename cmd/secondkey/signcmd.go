@@ -22,6 +22,7 @@ import (
 const signUsage = `usage: secondkey sign add NAME --as NAMESPACE
        secondkey sign file NAME [--for 5m] [--reason WHY] [--scope process] FILE...
        secondkey sign signers NAME [--principal WHO]
+       secondkey sign git NAME
 
 add makes a key in this Mac's chip that signs files and logs in nowhere. NAMESPACE is what the
 signatures are for, as in ssh-keygen -Y sign -n NAMESPACE: a signature made for one namespace
@@ -34,11 +35,28 @@ for the time approved; lock it sooner with: secondkey lock NAME
 With --scope process the unlock is for this one command, and ends with it.
 
 signers prints the line for an allowed-signers file, which ssh-keygen -Y verify -f FILE reads.
-WHO is the name the signer has in that file (ssh-keygen's -I); without it, the namespace.`
+WHO is the name the signer has in that file (ssh-keygen's -I); without it, the namespace.
+
+git says how to have git sign commits and tags with a key made with --as git, which is the
+namespace git signs in: three git config lines, and the key to paste into GitHub or GitLab.
+git then runs this program as its ssh-keygen (secondkey -Y sign). When the key is locked, this
+Mac asks you to unlock it for the app git runs in, and git waits up to two minutes.`
 
 // signMaxTTL is the longest unlock of a key that signs, unless the policy says otherwise:
 // signing takes seconds, and everything signed in that time is good for as long as the key is.
 const signMaxTTL = 30 * time.Minute
+
+// signGitMaxTTL is the same for a key that signs as git: as long as a key for a git host,
+// which it is used beside. Commits come through a working day, not in one go.
+const signGitMaxTTL = 8 * time.Hour
+
+// signTTL is the longest unlock a new key that signs as namespace gets.
+func signTTL(namespace string) time.Duration {
+	if namespace == wire.GitNamespace {
+		return signGitMaxTTL
+	}
+	return signMaxTTL
+}
 
 // signDefaultFor is how long an unlock asked for by `secondkey sign file` lasts, unless --for
 // or the key's own usual time says otherwise.
@@ -94,6 +112,23 @@ func cmdSign(args []string) error {
 			return errors.New(signUsage)
 		}
 		return signFiles(f, pos[0], as, dur, reason, scope, pos[1:])
+	case "git":
+		if len(pos) != 1 {
+			return errors.New(signUsage)
+		}
+		k, err := signKey(f, pos[0])
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(k.Signs(), wire.GitNamespace) {
+			return fmt.Errorf("key %s signs as %s, and git signs as git. Make one for git: secondkey sign add NAME --as git", k.Name, strings.Join(k.Signs(), ", "))
+		}
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
+		if err != nil {
+			return fmt.Errorf("key %s is not made yet. Run: secondkey key create %s", k.Name, k.Name)
+		}
+		fmt.Print(gitSetup(k.Name, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))))
+		return nil
 	case "signers":
 		if len(pos) != 1 {
 			return errors.New(signUsage)
@@ -170,7 +205,7 @@ func signAdd(f *client.Front, name, namespace string) error {
 			return fmt.Errorf("there is a key called %s already, and it does not sign as %s; give this one another name", name, namespace)
 		}
 	}
-	plan := &wire.ImportPlan{Keys: []wire.ImportKey{{Name: name, Users: []string{wire.SignUser}, MaxTTL: signMaxTTL.String(),
+	plan := &wire.ImportPlan{Keys: []wire.ImportKey{{Name: name, Users: []string{wire.SignUser}, MaxTTL: signTTL(namespace).String(),
 		Servers: []wire.ImportServer{{Name: server, Address: wire.SignAddress, Port: wire.SignPort}}}}}
 	if err := plan.Check(); err != nil {
 		return err
@@ -186,7 +221,7 @@ func signAdd(f *client.Front, name, namespace string) error {
 		if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
 			return err
 		}
-		fmt.Printf("Key %s, to sign files as %s, unlocked for at most %s at a time.\n\n", name, namespace, shortDuration(signMaxTTL))
+		fmt.Printf("Key %s, to sign files as %s, unlocked for at most %s at a time.\n\n", name, namespace, shortDuration(signTTL(namespace)))
 		if err := importPolicy(f, path); err != nil {
 			return err
 		}
@@ -204,6 +239,14 @@ func signAdd(f *client.Front, name, namespace string) error {
 	line, err := signersLine(k, "")
 	if err != nil {
 		return err
+	}
+	if namespace == wire.GitNamespace {
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\nKey %s is ready.\n\n%s", name, gitSetup(name, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))))
+		return nil
 	}
 	fmt.Printf("\nKey %s is ready. To sign: secondkey sign file %s FILE   (it writes FILE.sig, after you approve an unlock)\n", name, name)
 	fmt.Printf("\nWhoever checks the signatures needs this line in a signers file:\n\n%s\n\n", line)

@@ -347,7 +347,26 @@ region = eu-central-1</span></code></pre></div>
   <li><strong>You approve a time, not a file.</strong> While the key is unlocked, the program it is unlocked for can sign any file as <code>myapp-release</code>, and you are not shown which. Unlock it for minutes.</li>
   <li><strong>A signature cannot be taken back.</strong> Locking stops new ones. One that was made stays good for as long as the key's line is in somebody's signers file.</li>
   <li><strong>The key cannot be copied or backed up.</strong> It works only in this Mac's chip. If the Mac is lost, so is the key. For anything that must outlive this Mac, have a second key accepted as well, kept somewhere else.</li>
-  <li><strong>It is on no server</strong>, and signs no login. Plain <code>ssh-keygen -Y sign</code> and git's commit signing cannot use it; <code>secondkey sign file</code> does the signing.</li>
+  <li><strong>It is on no server</strong>, and signs no login. Plain <code>ssh-keygen -Y sign</code> cannot use it; <code>secondkey sign file</code> does the signing.</li>
+</ul>
+
+<h3 id="sign-git">Signing git commits and tags</h3>
+<p>With version 0.10.2 or later, a key can sign your commits and tags, so GitHub and GitLab show them as verified. The key signs only while you have unlocked it.</p>
+<p><span class="place">Mac</span> In the app, click <strong>Add</strong>, then <strong>Key that signs files…</strong>, and choose <strong>Git commits and tags</strong>. Or in a terminal:</p>
+<div class="code"><pre><code><span class="cmd">secondkey sign add commits --as git</span></code></pre></div>
+<p>Both end with three commands that tell git to use the key. Run them in a terminal; the app has a button to copy them, and <code>secondkey sign git commits</code> prints them again:</p>
+<div class="code"><pre><code><span class="cmd">git config --global gpg.format ssh</span>
+<span class="cmd">git config --global gpg.ssh.program /Library/SecondKey/bin/secondkey</span>
+<span class="cmd">git config --global user.signingkey 'key::ecdsa-sha2-nistp256 AAAA…'</span></code></pre></div>
+<p>Then <code>git commit -S</code> and <code>git tag -s</code> sign. To sign every commit and tag, also run <code>git config --global commit.gpgsign true</code> and <code>git config --global tag.gpgsign true</code>.</p>
+<p>For the site to show the commits as verified, paste the key into its settings as a signing key. On GitHub: <strong>Settings</strong>, <strong>SSH and GPG keys</strong>, <strong>New SSH key</strong>, key type <strong>Signing Key</strong>.</p>
+<p>When git signs and the key is locked, the Mac asks you by itself, with Touch ID or on the iPhone, and git waits up to two minutes. The unlock is for the app git runs in, for up to eight hours.</p>
+<ul>
+  <li><strong>You are not shown the commits.</strong> While the key is unlocked, any program in that app can sign any commit or tag as you, an AI agent in that app too.</li>
+  <li><strong>A signature cannot be taken back.</strong> If one was made that should not have been, take the key off the site.</li>
+  <li><strong>A signed commit says this key signed it.</strong> It does not say anybody read the change.</li>
+  <li><strong>With every commit signed, every commit asks</strong> when the key is locked, also one an AI agent makes. That request carries no reason from the agent.</li>
+  <li><strong>The key cannot be copied.</strong> On another Mac you make another key and add it to the site too.</li>
 </ul>
 
 <h2 id="agents">AI agents</h2>
@@ -513,6 +532,7 @@ region = eu-central-1</span></code></pre></div>
   <tr><td><code>secondkey sign add <var>NAME</var> --as <var>NAMESPACE</var></code></td><td>Make a key that signs files and logs in nowhere</td></tr>
   <tr><td><code>secondkey sign file <var>KEY</var> [--for <var>TIME</var>] [--reason <var>WHY</var>] <var>FILE</var>…</code></td><td>Sign files, as <code>ssh-keygen -Y sign</code> does; asks for an unlock if the key is locked</td></tr>
   <tr><td><code>secondkey sign signers <var>KEY</var> [--principal <var>WHO</var>]</code></td><td>Print the key's line for a signers file</td></tr>
+  <tr><td><code>secondkey sign git <var>KEY</var></code></td><td>Print how to have git sign commits and tags with a key made <code>--as git</code></td></tr>
   <tr><td><code>secondkey aws profile <var>KEY</var></code></td><td>Print the lines for <code>~/.aws/config</code> again</td></tr>
   <tr><td><code>secondkey aws remove <var>KEY</var></code></td><td>Forget the access key; the key stays</td></tr>
   <tr><td><code>secondkey trust list</code></td><td>The passkeys this Mac unlocks for</td></tr>

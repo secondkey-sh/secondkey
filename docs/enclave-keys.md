@@ -769,7 +769,8 @@ How it is held together:
 - The key is not offered to `ssh`, is written into no `ssh_config` and is on no server. That is
   also why `ssh-keygen -Y sign` cannot use it directly: `ssh-keygen` signs through an agent only
   with a key the agent lists, and a listed key is offered to every server `ssh` logs in to.
-  `secondkey sign file` asks the local agent for the same signature and writes the same file.
+  `secondkey sign file` asks the local agent for the same signature and writes the same file,
+  and so does `secondkey -Y sign`, which git runs (see Signing commits and tags below).
 - Each signature is reported to the broker for the audit log, with the namespace.
 
 What it does not do, which the pages, the app and the command say as well:
@@ -783,10 +784,61 @@ What it does not do, which the pages, the app and the command say as well:
 - **The key cannot be copied or backed up.** It works only in this Mac's chip. If the Mac is
   lost, so is the key. Whoever checks the signatures should accept a second key as well, kept
   somewhere else, for anything that must outlive this Mac.
-- **git's commit signing is not set up by this.** git signs through `ssh-keygen`, which cannot
-  reach a key the agent does not list.
-
 SecondKey's own releases are signed this way: see Releases below.
+
+### Signing commits and tags
+
+git signs a commit or a tag in the namespace `git`, so a key made for that namespace signs
+them:
+
+```
+secondkey sign add commits --as git
+```
+
+It ends with what to do next, which `secondkey sign git commits` prints again. Three lines tell
+git to sign with SSH keys, to run SecondKey where it would run `ssh-keygen`, and which key:
+
+```
+git config --global gpg.format ssh
+git config --global gpg.ssh.program /Library/SecondKey/bin/secondkey
+git config --global user.signingkey 'key::ecdsa-sha2-nistp256 AAAA...'
+```
+
+Then `git commit -S` and `git tag -s` sign, and with `commit.gpgsign` and `tag.gpgsign` set to
+`true`, every commit and tag. For GitHub or GitLab to show them as verified, add the public key
+in the site's settings as a signing key. SecondKey changes no git configuration itself and
+visits no site: you run the lines and paste the key. **In the app**, **Add**, **Key that signs
+files…**, **Git commits and tags** does the same steps, and the key's page keeps the lines,
+each with a button to copy it.
+
+When git signs and the key is locked, the Mac asks for the unlock by itself, as it does when
+git pushes with a locked key for a git host: for the app git runs in, with the Mac's own fixed
+words for a reason, and git waits up to two minutes. Two commits at once make one request,
+and after a denial nothing is asked for that key and app for ten minutes. An AI agent should
+ask first, with a reason, through `request_access`. Such a key may stay unlocked for up to
+eight hours, as a key for a git host may; `secondkey key times` or the key's page changes that.
+
+How it works: git runs the program named in `gpg.ssh.program` exactly as it would
+`ssh-keygen`, to sign and to check. `secondkey -Y sign` signs when the key git names is one of
+this Mac's keys that sign files, by asking the local agent for the signature with the public
+key. Everything else goes to the real `ssh-keygen` untouched: checking a signature, and signing
+with a key in a file. The key stays unlisted, so `ssh` still offers it to no server, and the
+local agent still signs only a file's signature in a namespace the approval names. The Mac
+asks by itself only for the namespace `git`, read from the bytes to sign.
+
+What this does not do:
+
+- **It does not show you the commits.** While the key is unlocked, any program in the app it
+  is unlocked for can sign any commit or tag as you, an AI agent in that app too. The audit log
+  says that something was signed as git, not what.
+- **A signature cannot be taken back.** If one was made that should not have been, take the
+  key off the site.
+- **A signed commit says this key signed it.** It does not say anybody read the change.
+- **With `commit.gpgsign` on, every commit asks when the key is locked**, also a commit an AI
+  agent makes in a repository you were not thinking of. The request then carries no reason
+  from the agent, only the Mac's words that git asked.
+- **The key cannot be copied or backed up.** On another Mac you make another key and add it
+  to the site too.
 
 ## Which programs may use an unlocked key
 

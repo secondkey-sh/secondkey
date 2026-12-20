@@ -290,6 +290,28 @@
    "kept": "signer",
    "split": true,
    "touch_id": "ready"
+  },
+  {
+   "name": "commits",
+   "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEcommitsKEYthatIsAsLongAsARealOneIsSoThatTheLineIsCutInTheMiddle0123456789abcdefghij=",
+   "fingerprint": "SHA256:cOmMiTsFiXtUrE00000000000000000000000000",
+   "hosts": [
+    {
+     "name": "sign-git",
+     "address": "ssh-keygen",
+     "port": 22
+    }
+   ],
+   "users": [
+    "sign"
+   ],
+   "status": "ready",
+   "max_ttl": "8h0m0s",
+   "unlocked": false,
+   "half": true,
+   "kept": "signer",
+   "split": true,
+   "touch_id": "ready"
   }
  ],
  "notify": {

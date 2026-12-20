@@ -3,6 +3,7 @@ package client
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,7 +21,9 @@ import (
 // approval like any other (rule 6); only who starts the request changes.
 //
 // Only for git keys, and only for a login as git: a server key keeps asking the explicit way,
-// with a reason the agent writes. Its limits, so that a git command run every minute in the
+// with a reason the agent writes. The same goes for a key that signs files as git, when git has
+// a commit or a tag signed with it (`secondkey -Y sign`, which git runs as its ssh-keygen): no
+// other namespace is asked for this way. Its limits, so that a git command run every minute in the
 // background does not fill the phone with requests:
 //
 //   - one request at a time for each key and app; a second signature waits on the first;
@@ -33,6 +36,8 @@ const (
 	askQuiet = 10 * time.Minute
 	// askReason is the request's reason. It is the Mac's own words, fixed: no agent wrote it.
 	askReason = "git needed this key while it was locked. This Mac asked by itself, not an agent, so there is no reason from one."
+	// askReasonSign is the same for a key that signs as git, which git has a commit or tag signed with.
+	askReasonSign = "git needed this key to sign a commit or a tag while it was locked. This Mac asked by itself, not an agent, so there is no reason from one."
 	// askReasonCloud is the same for a cloud key, which a command line tool asks credentials of.
 	askReasonCloud = "A program asked for AWS credentials while this key was locked. This Mac asked by itself, not an agent, so there is no reason from one."
 )
@@ -55,9 +60,14 @@ func (u *useAsk) running() bool {
 }
 
 // askable is the key a signature is asked of, if it is one to ask about when locked: a
-// key for git hosts, for a login as git.
+// key for git hosts, for a login as git, or a key that signs files as git, for a file signed
+// as git. What is asked is read from the bytes to sign, never from what the program says.
 func (a *KeyAgent) askable(key ssh.PublicKey, data []byte) *KeyMeta {
-	if loginUser(data) != wire.GitUser {
+	ns, file := wire.FileSignature(data)
+	switch {
+	case file && ns != wire.GitNamespace:
+		return nil
+	case !file && loginUser(data) != wire.GitUser:
 		return nil
 	}
 	want := string(key.Marshal())
@@ -65,6 +75,14 @@ func (a *KeyAgent) askable(key ssh.PublicKey, data []byte) *KeyMeta {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(m.PublicKey))
 		if err != nil || string(pub.Marshal()) != want {
 			continue
+		}
+		if file || m.Signs() != nil {
+			// A file for a key that signs as git, and nothing else: a login is not asked of a
+			// key that signs files, nor a file of a key that logs in.
+			if file && slices.Contains(m.Signs(), wire.GitNamespace) {
+				return m
+			}
+			return nil
 		}
 		if !wire.GitUsers(m.Users) {
 			return nil
@@ -146,10 +164,18 @@ func (a *KeyAgent) runAsk(ask *useAsk, m *KeyMeta, who *anchor, from []proc) {
 	}
 	a.logf("key %s is locked and was used by %s: asking for an unlock for it", m.Name, who.label)
 	reason := askReason
-	if m.Cloud() != "" {
+	var only []string
+	switch signs := m.Signs(); {
+	case m.Cloud() != "":
 		reason = askReasonCloud
+	case signs != nil:
+		reason = askReasonSign
+		if len(signs) > 1 {
+			// git asked, so the unlock is for git: not for whatever else the key signs as.
+			only = []string{wire.SignServer(wire.GitNamespace)}
+		}
 	}
-	id, unlocked, err := a.begin(m.Name, dur, reason, nil, who, from)
+	id, unlocked, err := a.begin(m.Name, dur, reason, only, who, from)
 	if err == nil && !unlocked {
 		a.mu.Lock()
 		ask.id = id

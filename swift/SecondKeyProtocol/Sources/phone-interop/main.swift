@@ -92,6 +92,9 @@ do {
     out("say code \(enrolled.code) \(approval.publicKey.base64EncodedString()) \(box.publicKey.base64EncodedString())")
     let first = try await phone.status()
     out("say allowed \(first.allowed) requests \(try await phone.list().requests.count) way \(first.way?.endpoint.absoluteString ?? "no-relay")")
+    // Before a passkey allowed it, the phone reads no key and no Activity.
+    let unreadKeys = try await phone.keys().keys.count, unreadStories = try await phone.activity().stories.count
+    out("say unallowed-reads keys \(unreadKeys) activity \(unreadStories)")
 
     // Where Apple delivers a notification to this phone, and then that it wants none.
     let address = String(repeating: "5e", count: 32)
@@ -109,6 +112,24 @@ do {
     out("say allowed \(try await phone.status().allowed) request \(w.request.id) \(hex) ready \(w.ready) times \(w.request.times.map(String.init).joined(separator: ","))")
     try await decide(w.request)
     out("say approved \(w.request.id)")
+
+    // The keys and the Activity, read with the device key: the key just unlocked, until when,
+    // for which program and by whom, and the story of the unlock this phone approved.
+    func word(_ s: String) -> String { s.replacingOccurrences(of: " ", with: "_") }
+    let keys = try await phone.keys()
+    guard let fleet = keys.keys.first(where: { $0.name == "fleet" }) else { fail("the phone is told of no key fleet") }
+    out("say keys \(keys.keys.count) \(fleet.agent) \(fleet.status) \(fleet.kept) \(fleet.unlocked) \(fleet.ends) \(word(fleet.by)) \(word(fleet.programs.joined(separator: ","))) \(fleet.canApprove) \(fleet.hosts.joined(separator: ",")) \(keys.have)")
+    let unchanged = try await phone.keys(have: keys.have, wait: 1)
+    out("say keys-unchanged \(unchanged == keys)")
+    let act = try await phone.activity(key: "fleet")
+    guard let top = act.stories.first else { fail("the phone is told of no story of fleet") }
+    out("say activity \(top.id) \(top.status) \(word(top.approver)) \(top.granted) \(top.ends) \(act.stories.allSatisfy { $0.key == "fleet" }) \(act.keys.joined(separator: ","))")
+    do {
+        _ = try await phone.activity(key: "../fleet")
+        out("say ASKED-OF-A-KEY-THAT-IS-NOT-A-NAME")
+    } catch PhoneError.notAName {
+        out("say not-a-name")
+    }
 
     // What an unlock opens is read from the signed users and server names, as internal/wire
     // reads them: a name that only looks like an account or a namespace is a server.
@@ -184,6 +205,13 @@ do {
         out("say APPROVED-FEWER-AT-AN-OLD-MAC")
     } catch PhoneError.macTooOld {
         out("say mac-too-old")
+    }
+    // Nor can it read the keys there: the app leads to the approval site.
+    do {
+        _ = try await phone.keys()
+        out("say READ-KEYS-AT-AN-OLD-MAC")
+    } catch PhoneError.macTooOldToRead {
+        out("say keys-mac-too-old")
     }
     wait("honest")
     try await decide(w.request, servers: [w.request.hosts[0]])

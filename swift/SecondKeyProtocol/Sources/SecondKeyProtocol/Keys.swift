@@ -36,6 +36,12 @@ public enum PhoneError: Error, Equatable {
     /// SecondKey on the Mac to approve fewer servers here", and offer all of them, or the
     /// approval site. Nothing was signed.
     case macTooOld
+    /// The Mac's SecondKey is from before a phone could read the keys and the Activity: say
+    /// "Update SecondKey on the Mac to see its keys here", and lead to the approval site, which
+    /// shows them. Waiting requests are read and approved as before.
+    case macTooOldToRead
+    /// A key or a Mac to read of that is not a name. Nothing was asked.
+    case notAName
     /// Not a pairing code, with why.
     case badPairingCode(String)
     /// The Mac has other keys for this phone than the ones it sent.

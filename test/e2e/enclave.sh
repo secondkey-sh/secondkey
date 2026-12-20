@@ -642,6 +642,7 @@ says    "the Passkeys page asks to allow it, with its code" "data-act=\"allow_ph
 unlock fleet --for 1m --reason "before a passkey allowed the phone" || exit 1
 prints  "until then the phone is told of no request"       "" tp list
 refused "and approves none"                                tp approve "$ID"
+prints  "a phone no passkey allowed reads no key and no Activity" "read" sh -c "'$BIN/testphone' --phone '$W/testphone.json' keys && '$BIN/testphone' --phone '$W/testphone.json' activity && echo read"
 refused "the page cannot allow it under another code"      tk --code 0000-0000 allowphone iphone
 works   "the approver allows the phone with the passkey"   tk --code "$PHCODE" allowphone iphone
 says    "now the phone is told of the request, as asked"   "$ID key fleet on box,box2 as $ME for 1m0s, asked by mac: before a passkey allowed the phone" tp list
@@ -683,7 +684,10 @@ prints  "and ssh logs in"                                  "$ME" login id -un
 says    "the audit log says Face ID on the phone approved" '"approver":"Face ID on iphone"' cat "$W/state/audit.log"
 says    "with the phone's code and its signature"          "\"face_id\":\"$PHCODE\"" cat "$W/state/audit.log"
 says    "the first page says who approved"                 "Face ID on iphone" page /
+says    "the phone reads the keys, and sees fleet unlocked by its Face ID until a time" "; unlocked by Face ID on iphone until " tp keys fleet
+says    "the phone reads Activity, and finds the unlock it approved" "$ID key fleet on box,box2 by mac: live, decided by Face ID on iphone (approved with Face ID)" tp activity
 "$SK" lock fleet >/dev/null
+says    "and then sees it locked"                          "fleet on mac: ready, this phone can approve it on box,box2 as $ME; locked" tp keys fleet
 if [ "$RELAY" != off ]; then
   # Once nothing waits, the app's notification is replaced, quietly, under the same collapse id.
   if until_ok 10 grep -qF '"body":"Nothing is waiting any more.","collapse":"request","level":"passive"' "$W/apple.jsonl"; then ok "once no unlock waits, the relay quietly takes the phone's notification back"
@@ -732,6 +736,8 @@ if [ "$RELAY" != off ]; then
   wait "$REQ_PID"
   says  "unlock reports the key unlocked"                  "is unlocked for" cat "$W/unlock.out"
   prints "and ssh logs in"                                 "$ME" login id -un
+  says  "through the relay, the phone reads the key unlocked, with its time" "; unlocked by Face ID on iphone until " tpr keys fleet
+  says  "and the Activity of that key, with the unlock it approved" "$ID key fleet on box,box2 by mac: live, decided by Face ID on iphone (approved through the relay)" tpr --key fleet activity
   "$SK" lock fleet >/dev/null
   if grep -qE "fleet|approved through|iphone|$ME" "$W/relay.log"; then bad "the relay wrote something of a call"; cat "$W/relay.log"; else ok "the relay learnt nothing of the request it carried"; fi
   says  "the console turns the way through the relay off"  "no longer connects to the relay" "$SK" admin phone reach off

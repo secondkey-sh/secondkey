@@ -370,7 +370,7 @@ made. So the app can refuse an unlock and cannot cause one that was not asked fo
 faces enrolled when they were made and no passcode in its place: one signs approvals, and the
 box key opens the phone's copies of halves. Add a face later and both keys are gone, and the
 phone has to be paired again. The third, the device key, needs no face. It signs the phone's
-calls, so the signer knows which phone is calling; it approves nothing.
+calls, so the signer knows which phone is calling; it reads, and approves nothing.
 
 **Pairing.** A passkey comes first. A phone approves only after one of your passkeys allowed
 it, and only while that passkey stays, so a broker with no passkey gives no pairing code and
@@ -412,12 +412,35 @@ the text Face ID signs, as the approval pages write them, and the Mac reads them
 A Mac whose SecondKey is older than this refuses fewer servers from a phone: the app then
 says to update SecondKey on the Mac, and all the servers, or the approval site, still work.
 A phone that no passkey has allowed is
-told of no request. Beside the unlocks it is told three numbers, and nothing more of any of
-them: how many new keys wait to be confirmed, how many certificate requests wait (modes session
-and command, which only a passkey approves), and how many logins without an unlock stand that
-nobody has dismissed. It answers none of them. The app says so and leads to the approval site,
-where you compare a key's code with the Mac's and confirm it, answer the request, or look at the
-login and dismiss it.
+told of no request, no key and no Activity. Beside the unlocks it is told three numbers, and
+nothing more of any of them: how many new keys wait to be confirmed, how many certificate
+requests wait (modes session and command, which only a passkey approves), and how many logins
+without an unlock stand that nobody has dismissed. It answers none of them. The app says so and
+leads to the approval site, where you compare a key's code with the Mac's and confirm it, answer
+the request, or look at the login and dismiss it.
+
+**What the phone reads.** The app shows the keys and the Activity itself, through the relay
+too, so a phone with no Tailscale sees them. Reading needs no Face ID: the device key reads, as
+it reads the waiting requests, and the broker writes no audit entry for a read. A phone a
+passkey allowed is told:
+
+- **each key** of every Mac of the broker: locked or unlocked, until when, for which programs,
+  who approved it, its servers and users by name, whether it was unlocked on the approval site
+  and the Mac has not taken it up yet, when it was last unlocked, whether the Mac is answering,
+  and whether this phone can approve it now. A key that waits to be confirmed is shown as
+  waiting, with no code: the phone confirms no key, so it has nothing to compare.
+- **the Activity**, the same stories the approval site's Activity page tells, newest first, as
+  many as fit in one sealed answer (about 48 KB), never a story cut in the middle; the app says
+  when older ones are only on the site. Of one key or of one Mac if the app asks. Each story
+  lacks only what the phone must not have: the certificates' serial numbers and the key's
+  fingerprint, and it holds the last five of its logins, with the count of all.
+
+It is told names only: no server's address or port, no host key, no line for `authorized_keys`,
+no fingerprint or code, and nothing that unlocks. Nothing it reads is part of an approval: the
+request it approves is shown from the request's own facts, which the request hash covers. The
+calls a phone may make are a closed list in the signer, which a test holds: it can read, approve
+or deny a waiting unlock, and look after its own pairing and notifications. It cannot hand a key
+over, add a server, change a passkey or lock a key.
 
 **The approval site, from the app.** For everything else the app opens the Mac's approval site
 in Safari's own sheet: **Approve with passkey** on a request the phone cannot approve yet,
@@ -630,7 +653,14 @@ settings show and test the same.
   remove CODE`, as a passkey does. The signer no longer takes its approvals, so it unlocks
   nothing; the list still names it.
 - **The device key needs no face.** Malware on the phone that can use the app's keys could read
-  the list of waiting requests and unpair the phone. It could not approve.
+  the list of waiting requests, the keys and the Activity, and unpair the phone. It could not
+  approve.
+- **The phone is shown every key, its servers by name, who unlocked it and when, and the
+  Activity history, from the moment a passkey allows it.** Malware on the phone that can use the
+  app's device key could read all of it. It reads no address, host key or fingerprint.
+- **A broker that was taken over can show the phone wrong key states and a wrong Activity**, as
+  it can on the approval pages. The phone cannot check them. The Mac's menu bar app and
+  `secondkey status`, which read the Mac's own local agent, are the witnesses.
 
 ## The pages
 

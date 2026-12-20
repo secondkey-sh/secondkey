@@ -21,9 +21,10 @@ import (
 //
 // A phone is not an agent: it asks for nothing. It can read the requests that wait, approve
 // one on all the servers asked or fewer of them, for the time asked or a shorter one, and deny
-// one. It counts only after a passkey signed
-// PhoneIntent for its keys, and a Mac unlocks on its approval only if a person at that Mac, as
-// root, put the phone on the Mac's own list after comparing its code.
+// one. It reads the keys and the Activity too, to show them (phonekeys.go), which are no part
+// of any approval. It counts only after a passkey signed PhoneIntent for its keys, and a Mac
+// unlocks on its approval only if a person at that Mac, as root, put the phone on the Mac's own
+// list after comparing its code.
 //
 // The app is closed source. What it speaks, what it signs and what it may show are here, and
 // every check on what it sends is made by the signer and again by the Mac that asked. The app
@@ -159,7 +160,8 @@ type PhoneWaiting struct {
 // PhoneList answers the phone's "list". Have names the list, to wait for a change of it.
 //
 // Beside the unlocks, three numbers and nothing more, of what only the approval site answers.
-// The phone answers none of them, and only says that the site has something to do:
+// The phone answers none of them, and only says that the site has something to do. (It reads
+// the keys and the Activity with calls of their own, "keys" and "activity".)
 //
 //   - KeysWaiting: how many new keys wait to be confirmed.
 //   - SiteRequests: how many certificate requests wait (modes session and command), which

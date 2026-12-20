@@ -304,6 +304,24 @@ func (p *Phone) List(have string, wait int) (wire.PhoneList, error) {
 	return out, p.Call("list", wire.PhoneListAsk{Have: have, Wait: wait}, &out)
 }
 
+// Keys is every key of the Mac's broker and its state, to show. With have and wait it answers
+// when they change. Nothing in it is part of an approval.
+func (p *Phone) Keys(have string, wait int) (wire.PhoneKeys, error) {
+	var out wire.PhoneKeys
+	if err := p.Call("keys", wire.PhoneKeysAsk{Have: have, Wait: wait}, &out); err != nil {
+		return out, err
+	}
+	// As the app does: a key with a name of the wrong shape is not shown.
+	out.Keys = slices.DeleteFunc(out.Keys, func(k wire.PhoneKey) bool { return !wire.ValidPhoneKey(&k) })
+	return out, nil
+}
+
+// Activity is the approval site's history, newest first: of one key, of one Mac, or of all.
+func (p *Phone) Activity(key, agent string) (wire.PhoneActivity, error) {
+	var out wire.PhoneActivity
+	return out, p.Call("activity", wire.PhoneActivityAsk{Key: key, Agent: agent}, &out)
+}
+
 // Push says where Apple delivers a notification to this phone, as the app does once the person
 // let it show notifications. An empty address stops them.
 func (p *Phone) Push(address, env string) error {

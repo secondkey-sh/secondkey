@@ -150,14 +150,17 @@ func TestThePairingCodeIsALinkThatOpensTheApp(t *testing.T) {
 	}
 }
 
-func TestBesideTheUnlocksAPhoneIsToldOnlyThreeNumbersOfWhatTheSiteAnswers(t *testing.T) {
+// The list is what a phone waits on. Of new keys, certificate requests and logins without an
+// unlock it holds a number each; the keys and the Activity are read with calls of their own
+// (phonekeys.go), and nothing of them is in the list.
+func TestBesideTheUnlocksAPhonesListHoldsOnlyThreeNumbersOfWhatTheSiteAnswers(t *testing.T) {
 	fields := reflect.TypeOf(PhoneList{})
 	var names []string
 	for i := range fields.NumField() {
 		names = append(names, fields.Field(i).Name+" "+fields.Field(i).Type.String())
 	}
 	if got := strings.Join(names, ", "); got != "Requests []wire.PhoneWaiting, KeysWaiting int, SiteRequests int, Findings int, Have string" {
-		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock a phone is told a number each and nothing else: it answers none of them", got)
+		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock the list holds a number each and nothing else: the phone answers none of them, and reads the keys and the Activity with calls of their own", got)
 	}
 }
 

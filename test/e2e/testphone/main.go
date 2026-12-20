@@ -22,8 +22,9 @@ func main() {
 	hosts := flag.String("hosts", "", "approve: on these of the servers asked only, by commas")
 	at := flag.String("url", "", "reach the broker at this address in place of the pairing code's")
 	relayed := flag.Bool("relay", false, "reach the Mac only through the relay, as a phone that cannot reach the Mac's own address does")
+	ofKey := flag.String("key", "", "activity: of this key only")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: testphone [flags] pair LINK | status | list | approve ID | deny ID | forge ID | push ADDRESS | push off | remove")
+		fmt.Fprintln(os.Stderr, "usage: testphone [flags] pair LINK | status | list | keys [KEY] | activity | approve ID | deny ID | forge ID | push ADDRESS | push off | remove")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -125,6 +126,42 @@ func main() {
 			fmt.Println("1 login without an unlock")
 		case n > 1:
 			fmt.Printf("%d logins without an unlock\n", n)
+		}
+	case "keys":
+		// One line a key, as the app would show it. Times are the phone's own clock.
+		keys, err := p.Keys("", 0)
+		check(err)
+		for _, k := range keys.Keys {
+			if len(args) > 1 && k.Name != args[1] {
+				continue
+			}
+			line := fmt.Sprintf("%s on %s: %s, %s on %s as %s", k.Name, k.Agent, k.Status, map[bool]string{true: "this phone can approve it", false: "this phone cannot approve it"}[k.CanApprove],
+				strings.Join(k.Hosts, ","), strings.Join(k.Users, ","))
+			switch {
+			case k.Unlocked:
+				line += fmt.Sprintf("; unlocked by %s until %s for %s", k.By, time.Unix(k.Ends, 0).Format(time.TimeOnly), strings.Join(k.Programs, ", "))
+				if len(k.Limited) > 0 {
+					line += ", only " + strings.Join(k.Limited, ",")
+				}
+			case k.Opened:
+				line += "; unlocked on the approval site, the Mac has not taken it up yet"
+			default:
+				line += "; locked"
+			}
+			fmt.Println(line)
+		}
+	case "activity":
+		act, err := p.Activity(*ofKey, "")
+		check(err)
+		for _, st := range act.Stories {
+			fmt.Printf("%s %s key %s on %s by %s: %s", time.Unix(st.Time, 0).Format(time.TimeOnly), st.ID, st.Key, strings.Join(st.Hosts, ","), st.Agent, st.Status)
+			if st.Approver != "" {
+				fmt.Printf(", decided by %s", st.Approver)
+			}
+			fmt.Printf(" (%s)\n", st.Reason)
+		}
+		if act.More {
+			fmt.Println("older stories are on the approval site")
 		}
 	case "approve":
 		w := find(arg())

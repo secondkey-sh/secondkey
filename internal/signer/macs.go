@@ -189,7 +189,7 @@ func (c *Core) setName(agent string, body []byte) (int, any) {
 }
 
 // macKeysLocked is the confirmed keys of the other Macs and their state, for the app on
-// approver's Mac to show. It tells that Mac which servers the others reach and when: a passkey
+// approver's Mac to show. An iPhone is told the same state of every key (phonekeys.go). It tells that Mac which servers the others reach and when: a passkey
 // allowed its Touch ID to approve for them, and what it may approve it may see. It gets names,
 // never addresses, host keys or anything that unlocks.
 func (c *Core) macKeysLocked(approver string, t *TouchID) []wire.MacKey {
@@ -206,23 +206,10 @@ func (c *Core) macKeysLocked(approver string, t *TouchID) []wire.MacKey {
 		if seen, ok := c.seen[pk.Agent]; ok {
 			k.Online = now.Sub(seen) < onlineWithin
 		}
-		var ends time.Time
-		for _, g := range c.st.Grants {
-			if g.Mode != policy.ModeKey || g.Key != pk.Name || g.Open || !c.liveLocked(g) {
-				continue
-			}
-			k.Programs = append(k.Programs, c.programLocked(g))
-			if k.Unlocked && !g.End.After(ends) {
-				continue
-			}
-			k.Unlocked, k.By, ends, k.Limited = true, g.Approver, g.End, nil
-			if len(g.Hosts) < len(pk.HostNames) {
-				k.Limited = slices.Clone(g.Hosts)
-			}
-		}
+		u := c.keyUnlockLocked(pk, time.Time{})
+		k.Unlocked, k.By, k.Limited, k.Programs = u.unlocked, u.by, u.limited, u.programs
 		if k.Unlocked {
-			k.Left = max(1, int64(ends.Sub(now)/time.Second))
-			sort.Strings(k.Programs)
+			k.Left = max(1, int64(u.ends.Sub(now)/time.Second))
 		}
 		out = append(out, k)
 	}

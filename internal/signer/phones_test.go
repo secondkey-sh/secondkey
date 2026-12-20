@@ -522,8 +522,8 @@ func TestAPhoneDecidesOnlyWaitingUnlocksOfKeysAndAsksForNothing(t *testing.T) {
 		}
 	}
 	// There is no call that starts an unlock, confirms a key, allows a phone or reads anything
-	// but the list.
-	for _, op := range []string{"request", "unlock", "confirm_key", "allow_phone", "pair", "grants", "keys", "approve_all", "act.begin"} {
+	// but the list, the keys and the Activity (phonekeys_test.go).
+	for _, op := range []string{"request", "unlock", "confirm_key", "allow_phone", "pair", "grants", "approve_all", "act.begin", "hosts", "passkeys"} {
 		wantStatus(t, "the call "+op, p.Call(op, map[string]string{"id": "fleet", "key": "fleet"}, nil), 404)
 	}
 

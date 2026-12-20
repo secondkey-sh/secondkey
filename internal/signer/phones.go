@@ -28,7 +28,7 @@ import (
 // console asks for a pairing code (PhonePair), and the phone that scanned it sends its keys
 // with the code's one-time token. A passkey then allows those keys on the Passkeys page, over a
 // text that names them. And the Mac that asks puts them on its own list, which the signer has
-// no say in. Until a passkey allowed it a phone is told of no request.
+// no say in. Until a passkey allowed it a phone is told of no request, no key and no Activity.
 //
 // A phone's calls come as sealed frames (package channel), through a front end that can read
 // none of them. Each is signed by the phone's device key and checked here. That key needs no
@@ -38,7 +38,10 @@ import (
 //
 // What a phone can do is no more than a passkey can: approve a waiting unlock on all the
 // servers asked or fewer of them, for the time asked or a shorter one, and deny one. It starts
-// no unlock, approves no certificate, confirms no key and changes nothing.
+// no unlock, approves no certificate, confirms no key and changes nothing else. It reads what
+// the approval site shows of keys and Activity (phonekeys.go), by name, never an address, a host
+// key or anything that unlocks. The calls it may make are the cases of phoneCall, and a test
+// holds that list.
 
 // Phone is one paired iPhone.
 type Phone struct {
@@ -302,6 +305,24 @@ func (c *Core) phoneCall(ctx context.Context, req *channel.Request) (int, any) {
 			}
 		}
 		return c.phoneList(ctx, req.Phone, in.Have, time.Duration(min(max(in.Wait, 0), 50))*time.Second)
+	case "keys":
+		var in wire.PhoneKeysAsk
+		if len(req.Body) > 0 {
+			if err := decodeStrict(req.Body, &in); err != nil {
+				return 400, errBody("bad request body: %v", err)
+			}
+		}
+		return c.phoneKeys(ctx, req.Phone, in.Have, time.Duration(min(max(in.Wait, 0), 50))*time.Second)
+	case "activity":
+		var in wire.PhoneActivityAsk
+		if len(req.Body) > 0 {
+			if err := decodeStrict(req.Body, &in); err != nil {
+				return 400, errBody("bad request body: %v", err)
+			}
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.phoneActivityLocked(req.Phone, &in)
 	case "challenge":
 		return c.phoneChallenge(req.Phone, req.Body)
 	case "approve":
@@ -546,7 +567,8 @@ func (c *Core) phoneWaitingLocked(name, id string, ready bool) (*Req, *Phone, in
 
 // phoneListLocked is the unlocks that wait, as a phone is told of them: the facts their hash
 // covers and whether this phone can approve each now. And how many new keys, certificate
-// requests and logins without an unlock wait, which are matters for the approval site.
+// requests and logins without an unlock wait, which are matters for the approval site: the
+// phone answers none of them. (It reads the keys and the Activity with calls of their own.)
 func (c *Core) phoneListLocked(name string) wire.PhoneList {
 	out := wire.PhoneList{Requests: []wire.PhoneWaiting{}}
 	p := c.allowedPhoneLocked(name)
@@ -630,24 +652,10 @@ func (c *Core) waitingLocked() wire.Waiting {
 // phoneList answers at once when the list is not the one the phone has, and otherwise when it
 // changes or the wait is over.
 func (c *Core) phoneList(ctx context.Context, name, have string, wait time.Duration) (int, any) {
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-	for {
-		c.mu.Lock()
+	return 200, waitForChange(ctx, c, have, wait, func() (wire.PhoneList, string) {
 		out := c.phoneListLocked(name)
-		ch := c.changed
-		c.mu.Unlock()
-		if wait == 0 || out.Have != have {
-			return 200, out
-		}
-		select {
-		case <-ch:
-		case <-deadline.C:
-			wait = 0
-		case <-ctx.Done():
-			wait = 0
-		}
-	}
+		return out, out.Have
+	})
 }
 
 // phoneChallenge issues the nonce for Face ID to approve one waiting unlock on all its servers

@@ -32,12 +32,13 @@ func when(m map[string]any, k string) time.Time {
 	return t
 }
 
-// activityLocked assembles the audit log into one story per request: who asked for what, how
-// it was decided, what was issued and how it ended.
-func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
+// storiesLocked assembles the audit log into one story per request, oldest first: who asked
+// for what, how it was decided, what was issued and how it ended. The Activity page and the
+// iPhone app are told the same stories (phonekeys.go).
+func (c *Core) storiesLocked() ([]*wire.Story, error) {
 	recs, err := audit.Read(LogPath(c.dir))
 	if err != nil {
-		return 500, errBody("audit log: %v", err)
+		return nil, err
 	}
 	now := c.now()
 	byID := map[string]*wire.Story{}
@@ -144,10 +145,7 @@ func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
 		}
 	}
 
-	out := wire.UIActivity{Approver: s.Approver, Stories: []wire.Story{}, Pending: len(c.pendingLocked())}
-	agents, hosts, keys := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for i := len(order) - 1; i >= 0; i-- {
-		st := order[i]
+	for _, st := range order {
 		// A grant whose end passed while the signer was not running has no closing entry.
 		if st.Status == "live" && !st.Ends.IsZero() && !now.Before(st.Ends) {
 			st.Status, st.Ended = "ended", st.Ends
@@ -155,6 +153,20 @@ func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
 		if st.Hosts == nil {
 			st.Hosts = []string{}
 		}
+	}
+	return order, nil
+}
+
+// activityLocked is the Activity page: the stories, newest first, as the approver filters them.
+func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
+	order, err := c.storiesLocked()
+	if err != nil {
+		return 500, errBody("audit log: %v", err)
+	}
+	out := wire.UIActivity{Approver: s.Approver, Stories: []wire.Story{}, Pending: len(c.pendingLocked())}
+	agents, hosts, keys := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i := len(order) - 1; i >= 0; i-- {
+		st := order[i]
 		agents[st.Agent] = true
 		for _, h := range st.Hosts {
 			hosts[h] = true

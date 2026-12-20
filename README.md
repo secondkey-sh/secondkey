@@ -76,8 +76,10 @@ It is in testing on TestFlight and not in the App Store. To get it:
    one-minute unlock of each, which you approve with your passkey, and the phone can approve
    those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
 
-The app also opens the Mac's approval site, in Safari's sheet, for what it does not do itself:
-a passkey approval, keys, servers, passkeys and what happened. Fewer servers the app approves
+The app shows each key (locked or unlocked, until when, for which program, approved by whom,
+its servers by name) and the Activity history itself, read through the relay too, with no Face
+ID; it changes nothing there. It opens the Mac's approval site, in Safari's sheet, for what it
+does not do itself: a passkey approval, confirming a new key, servers and passkeys. Fewer servers the app approves
 itself, with Face ID: the Mac reads them from the signed text and refuses any it did not ask for. With the app the
 site need not be on the phone's Home Screen. The site needs the Mac's network or Tailscale on
 the phone; only the app's own Face ID approvals work without. The app says how many new keys,
@@ -384,8 +386,11 @@ from the Mac's console. A notification's link opens the request it is about.
   in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
   app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
   on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
-  as asked, or for a shorter time, or on fewer of the servers asked, and can deny one; nothing
-  else. Fewer servers are in the text Face ID signs, and the Mac takes them from there; a Mac
+  as asked, or for a shorter time, or on fewer of the servers asked, and can deny one, and it
+  reads the keys and the Activity, by name, never an address or a host key; nothing else.
+  Reading needs no face, so whatever can use the app's device key on the phone can read them,
+  and a broker that was taken over can show them wrong, as on the pages: the Mac's menu bar app
+  and `secondkey status` are the witnesses. Fewer servers are in the text Face ID signs, and the Mac takes them from there; a Mac
   with an older SecondKey refuses them, and the app says to update it. A key kept only with your
   passkeys needs one unlock approved with a passkey before the phone can approve it:
   `secondkey phone ready` asks for those, one minute each. A key that is unlocked when the

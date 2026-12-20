@@ -22,12 +22,12 @@ import (
 
 // The iPhone app is closed source, but what it speaks and signs is the Swift package in
 // swift/SecondKeyProtocol, which is open. This builds that package with a scripted phone
-// (Sources/phone-interop) and runs it against the signer: pairing, the list, an approval of a
-// key the signer keeps and of one kept only with passkeys, a denial, a shorter time, fewer
-// servers (and none that was not asked). Then the test plays a signer that hands over another
-// text to sign, one from before a phone could choose servers, and one that is not the signer
-// at all: the package must sign nothing and take no answer. The two sides cannot drift apart
-// without this failing.
+// (Sources/phone-interop) and runs it against the signer: pairing, the list, the keys and the
+// Activity, an approval of a key the signer keeps and of one kept only with passkeys, a
+// denial, a shorter time, fewer servers (and none that was not asked). Then the test plays a
+// signer that hands over another text to sign, one from before a phone could choose servers or
+// read keys, and one that is not the signer at all: the package must sign nothing and take no
+// answer. The two sides cannot drift apart without this failing.
 func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(t *testing.T) {
 	swiftc, err := exec.LookPath("swiftc")
 	if err != nil {
@@ -129,6 +129,9 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			}
 			if err := decodeStrict(req.Body, &before); req.Op == "challenge" && err != nil {
 				status, body = 400, errBody("bad request body: %v", err)
+			} else if req.Op == "keys" || req.Op == "activity" {
+				// Nor could a phone read the keys or the Activity there.
+				status, body = 404, errBody("a phone cannot ask for that")
 			} else {
 				status, body = f.core.phoneCall(context.Background(), req)
 			}
@@ -326,6 +329,28 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			if p := f.core.st.Phones["iphone"]; p == nil || p.PushAddress != "" || p.PushEnv != "" {
 				t.Fatalf("the phone wants no notifications, and the signer has %+v", p)
 			}
+		case "unallowed-reads":
+			if strings.Join(words, " ") != "unallowed-reads keys 0 activity 0" {
+				t.Fatalf("before a passkey allowed it the phone read %v", words)
+			}
+		case "keys":
+			// The key as the signer has it: unlocked by the phone, until the grant's end.
+			g := f.core.st.Grants[v.ID]
+			want := []string{"keys", "2", "ops-agent", "ready", "signer", "true", strconv.FormatInt(g.End.Unix(), 10), "Face_ID_on_iphone", "any_program", "true", "vm1,vm2"}
+			if len(words) != len(want)+1 || strings.Join(words[:len(want)], " ") != strings.Join(want, " ") || words[len(want)] != f.core.phoneKeysLocked("iphone").Have {
+				t.Fatalf("the Swift package read the keys as\n  %v\nthe signer has\n  %v", words, want)
+			}
+		case "keys-unchanged":
+			if words[1] != "true" {
+				t.Fatal("the Swift package read the keys otherwise after a wait in which nothing changed")
+			}
+		case "activity":
+			g := f.core.st.Grants[v.ID]
+			want := []string{"activity", v.ID, "live", "Face_ID_on_iphone", strconv.FormatInt(int64(g.End.Sub(g.Start)/time.Second), 10), strconv.FormatInt(g.End.Unix(), 10), "true", "fleet"}
+			if strings.Join(words, " ") != strings.Join(want, " ") {
+				t.Fatalf("the Swift package read the Activity as\n  %v\nthe signer has\n  %v", words, want)
+			}
+		case "not-a-name", "keys-mac-too-old":
 		case "pairing":
 			// Both ways, as the pairing code names them.
 			if len(words) != 4 || words[2] != code.URL+"/v1/phone" || code.Mailbox == "" || words[3] != code.Relay+"/v1/mailbox/"+code.Mailbox {
@@ -365,7 +390,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the phone ended badly: %v\n%s", err, stderr.String())
 	}
-	want := "pairing code allowed told told-no-more told allowed approved approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old approved-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
+	want := "pairing code allowed unallowed-reads told told-no-more told allowed approved keys keys-unchanged activity not-a-name approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old keys-mac-too-old approved-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
 	if got := strings.Join(said, " "); got != want {
 		t.Fatalf("the phone did\n  %s\nwant\n  %s", got, want)
 	}

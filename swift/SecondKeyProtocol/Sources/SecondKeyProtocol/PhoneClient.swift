@@ -5,8 +5,10 @@ import Foundation
 ///
 /// What a phone can do is no more than a passkey can: read the unlocks that wait, approve one
 /// on all the servers asked or fewer of them, for the time asked or a shorter one, and deny
-/// one. It starts no unlock and changes nothing. The signer checks every call, and the Mac that asked checks every approval
-/// again against the request it made, so this code can refuse an unlock and cannot cause one.
+/// one. It reads the keys and the Activity too (`Reading.swift`), to show them. It starts no
+/// unlock and changes nothing else. The signer checks every call, and the Mac that asked checks
+/// every approval again against the request it made, so this code can refuse an unlock and
+/// cannot cause one.
 public struct PhoneClient {
     public let name: String
     public let signerKey: Data

@@ -35,11 +35,13 @@ import (
 // The approving Mac asks the broker which requests wait, shows one in its app, and has Touch ID
 // sign the text that approves it. It has no record of the request, so it works the request's
 // hash out from what the broker showed and signs only a text that names that hash: what the
-// window shows is what is signed. For a key kept only with passkeys its chip also works out
-// what opens its copy; this agent locks that answer to the request's one-time key and sends it
-// with the signature. A broker that lies about the request gets a signature the asking Mac
-// refuses; it can also give its own one-time key and so read the answer, which opens the
-// broker's half of that one key and nothing more (the docs say so).
+// window shows is what is signed. For a key kept only with passkeys its chip also answers for
+// its copy; from that this agent works out the key that opens a copy for the Mac and the SSH key
+// the window showed, locks it to the request's one-time key and sends it with the signature. The
+// chip's answer itself goes nowhere: it would open any copy the broker had named in its place. A
+// broker that lies about the request gets a signature the asking Mac refuses; it can also give
+// its own one-time key and so read what opens the copy, which is the broker's half of that one
+// key and nothing more (the docs say so).
 
 // usableMacs is the other Macs on the list whose keys a passkey still on the list allowed.
 func usableMacs(list *wire.TrustList) []wire.TrustedMac {
@@ -90,11 +92,28 @@ func macCopies(agent, key string, half []byte, macs []wire.TrustedMac, body *wir
 	return nil
 }
 
-// openMacCopy opens the copy another Mac's Touch ID, or a phone's Face ID, released, with that
-// device's chip's answer, which came locked to this request's one-time key. boxKey is the
+// openMacCopy opens the copy another Mac's Touch ID, or a phone's Face ID, released, with what
+// that device sent for it, which came locked to this request's one-time key. boxKey is the
 // device's box key from this Mac's own list.
-func (a *KeyAgent) openMacCopy(p *pendingUnlock, boxKey []byte, answer string, box []byte) ([]byte, error) {
-	sealed, err := base64.StdEncoding.DecodeString(answer)
+//
+// A device of now sends the key that opens the copy; one from before sends its chip's answer,
+// which that key is worked out from here. Each has its own field and is locked for its own
+// purpose, so one is never read as the other.
+func (a *KeyAgent) openMacCopy(p *pendingUnlock, boxKey []byte, g *wire.GrantView, box []byte) ([]byte, error) {
+	info := wire.TouchIDHalfInfo(a.c.Cfg.Agent, p.key)
+	if g.AnswerKey != "" {
+		sealed, err := base64.StdEncoding.DecodeString(g.AnswerKey)
+		if err != nil {
+			return nil, errors.New("the other Mac sent nothing that opens its copy of the key's half")
+		}
+		key, err := sealbox.Open(p.priv, wire.AnswerKeyInfo(a.c.Cfg.Agent, p.key, p.id), sealed)
+		if err != nil {
+			return nil, errors.New("what the other Mac sent was not locked to this request")
+		}
+		defer clear(key)
+		return sealbox.OpenP256Key(key, info, box)
+	}
+	sealed, err := base64.StdEncoding.DecodeString(g.Answer)
 	if err != nil || len(sealed) == 0 {
 		return nil, errors.New("the other Mac sent nothing that opens its copy of the key's half")
 	}
@@ -106,7 +125,7 @@ func (a *KeyAgent) openMacCopy(p *pendingUnlock, boxKey []byte, answer string, b
 	if len(shared) != 32 {
 		return nil, errors.New("the other Mac sent a bad answer from its chip")
 	}
-	return sealbox.OpenP256Shared(shared, boxKey, wire.TouchIDHalfInfo(a.c.Cfg.Agent, p.key), box)
+	return sealbox.OpenP256Shared(shared, boxKey, info, box)
 }
 
 // link is a broker this Mac's Touch ID may approve at: the agent's own, for the other Macs of
@@ -412,6 +431,9 @@ func (a *KeyAgent) setOthers(l *link, list []wire.ApprovalView) {
 			changed = true
 		}
 		delete(a.others, id)
+		if _, still := next[id]; !still {
+			delete(a.otherEph, id)
+		}
 	}
 	if a.others == nil {
 		a.others = map[string]otherRequest{}
@@ -490,20 +512,56 @@ func (a *KeyAgent) otherChallenge(o otherRequest, want string) AgentReply {
 	if u, err := wire.ParseKeyUsers(r.User); err == nil {
 		users = u.String()
 	}
-	who := r.Program
-	if who == "" {
-		who = "a program"
+	a.mu.Lock()
+	if a.otherEph == nil {
+		a.otherEph = map[string][]byte{}
 	}
+	a.otherEph[r.ID] = bytes.Clone(ch.Ephemeral)
+	a.mu.Unlock()
+	who, program := otherPrograms(r)
 	return AgentReply{Status: "prompt", Prompt: &TouchIDPrompt{
-		ID: r.ID, Key: r.Key, For: who + " on the Mac " + o.macName(), Mac: o.macName(), Program: r.Program, Reason: r.Reason,
+		ID: r.ID, Key: r.Key, For: who + " on the Mac " + o.macName(), Mac: o.macName(), Program: program, AnyProgram: program == "", Reason: r.Reason,
 		Duration: dur.String(), Servers: slices.Clone(r.Hosts), Users: users,
 		Intent: ch.Intent, Nonce: ch.Nonce, Blob: st.Blob, Expires: ch.Expires,
 		BoxBlob: st.BoxBlob, Ephemeral: ch.Ephemeral, Times: touchIDTimes(full),
 	}}
 }
 
-// otherApprove passes Touch ID's signature for another Mac's request to the broker, with the
-// chip's answer for this Mac's copy, if there is one, locked to that request's one-time key.
+// otherPrograms is which programs of another Mac a request lets use the key, in words, and the
+// one program it names, if it does. Only what is signed counts: with no scope the hash leaves
+// the program out, so a name that came with it is nobody's word, and the request is for any
+// program, as requests were before scopes.
+func otherPrograms(r *wire.RequestView) (words, program string) {
+	switch {
+	case r.Scope == "" || r.Scope == ScopeAny:
+		return "any program", ""
+	case r.Program == "":
+		// No agent asks so (wire.ValidScope); what it means is not known, so nothing narrower
+		// is claimed for it.
+		return "any program", ""
+	case r.Scope == ScopeApp:
+		return "the app " + r.Program, r.Program
+	}
+	return r.Program, r.Program
+}
+
+// otherAnswer is what opens this Mac's copy of the half for the request that was shown, worked
+// out from the chip's answer and locked to the request's one-time key. ephemeral is the key the
+// chip answered for, as the prompt named it. The key is made for the Mac and the SSH key of the
+// request, so it opens no copy for another, whichever copy the broker took the ephemeral key
+// from.
+func (a *KeyAgent) otherAnswer(v *wire.ApprovalView, boxKey, ephemeral, shared []byte) ([]byte, error) {
+	r := &v.Request
+	key, err := sealbox.P256BoxKey(shared, ephemeral, boxKey, wire.TouchIDHalfInfo(r.Agent, r.Key))
+	if err != nil {
+		return nil, errors.New("the app sent a bad answer from the chip")
+	}
+	defer clear(key)
+	return sealbox.Seal(v.Recipient, wire.AnswerKeyInfo(r.Agent, r.Key, r.ID), key)
+}
+
+// otherApprove passes Touch ID's signature for another Mac's request to the broker, with what
+// opens this Mac's copy, if there is one, locked to that request's one-time key.
 func (a *KeyAgent) otherApprove(o otherRequest, intent string, nonce, sig, shared []byte) AgentReply {
 	v, r := o.v, &o.v.Request
 	st, err := loadTouchID(a.c.Home)
@@ -523,18 +581,25 @@ func (a *KeyAgent) otherApprove(o otherRequest, intent string, nonce, sig, share
 	}
 	body := wire.MacApproval{Proof: wire.Proof{Intent: intent, Nonce: nonce, Local: &wire.LocalAssertion{PublicKey: st.PublicKey, Signature: sig}}}
 	if len(shared) > 0 {
-		if len(shared) != 32 || len(v.Recipient) != sealbox.PublicKeySize {
-			return AgentReply{Error: "the app sent a bad answer from the chip"}
-		}
-		if body.Answer, err = sealbox.Seal(v.Recipient, wire.MacAnswerInfo(r.Agent, r.Key, r.ID), shared); err != nil {
+		a.mu.Lock()
+		eph := a.otherEph[r.ID]
+		a.mu.Unlock()
+		if body.AnswerKey, err = a.otherAnswer(&v, st.BoxKey, eph, shared); err != nil {
 			return AgentReply{Error: err.Error()}
 		}
 	}
 	if _, err := o.l.c.call("POST", "/v1/approvals/"+r.ID+"/touchid", body, nil); err != nil {
+		var api *APIError
+		if errors.As(err, &api) && api.Status == 400 && strings.Contains(api.Msg, `unknown field "answer_key"`) {
+			// A broker from before refuses every field it does not know. The older form is not
+			// sent in its place: it opens more than the request that was shown.
+			err = fmt.Errorf("SecondKey on the Mac %s is older and cannot take this approval. Update SecondKey there, or approve this one with your passkey", o.macName())
+		}
 		return AgentReply{ID: r.ID, Error: err.Error()}
 	}
 	a.logf("approved request %s of the Mac %s for key %s with Touch ID", r.ID, o.macName(), r.Key)
-	done := AgentApproved{Mac: o.macName(), Key: r.Key, Program: r.Program, At: time.Now().Unix(), Seconds: int64(signed.Duration / time.Second)}
+	_, program := otherPrograms(r)
+	done := AgentApproved{Mac: o.macName(), Key: r.Key, Program: program, At: time.Now().Unix(), Seconds: int64(signed.Duration / time.Second)}
 	a.mu.Lock()
 	a.approved = append([]AgentApproved{done}, a.approved...)
 	if len(a.approved) > maxApprovedShown {
@@ -558,6 +623,8 @@ type AgentOther struct {
 	Mac     string `json:"mac"`
 	Key     string `json:"key"`
 	Program string `json:"program,omitempty"`
+	// AnyProgram: the unlock is for every program on that Mac, not for one it names.
+	AnyProgram bool `json:"any_program,omitempty"`
 	// Ready: Touch ID here can approve it now. Not yet, for a key kept only with passkeys
 	// whose copy for this Mac is made at its next unlock.
 	Ready bool `json:"ready"`
@@ -574,7 +641,8 @@ func (a *KeyAgent) othersLocked() []AgentOther {
 	var out []AgentOther
 	for _, o := range a.others {
 		r := &o.v.Request
-		v := AgentOther{ID: r.ID, Mac: o.macName(), Key: r.Key, Program: r.Program, Ready: o.v.Ready, Servers: len(r.Hosts)}
+		_, program := otherPrograms(r)
+		v := AgentOther{ID: r.ID, Mac: o.macName(), Key: r.Key, Program: program, AnyProgram: program == "", Ready: o.v.Ready, Servers: len(r.Hosts)}
 		if d, err := time.ParseDuration(r.Duration); err == nil && d > 0 {
 			v.Seconds = int64(d / time.Second)
 		}

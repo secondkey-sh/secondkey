@@ -186,3 +186,39 @@ func TestTheMailboxIsOnUnlessThePolicyOrTheRelayIsTurnedOff(t *testing.T) {
 		t.Error(`mailbox = "sometimes" was taken`)
 	}
 }
+
+func TestAPortOutsideTheRangeAndANegativeViewSessionAreRefusedAtLoad(t *testing.T) {
+	host := "address = \"10.100.100.14\"\n"
+	for _, port := range []string{"70000", "-1", "65536"} {
+		_, err := load(t, strings.Replace(good, host, host+"port = "+port+"\n", 1))
+		if err == nil || !strings.Contains(err.Error(), "port") {
+			t.Errorf("port %s: %v", port, err)
+		}
+	}
+	for _, port := range []string{"0", "22", "65535", "1"} {
+		if _, err := load(t, strings.Replace(good, host, host+"port = "+port+"\n", 1)); err != nil {
+			t.Errorf("port %s was refused: %v", port, err)
+		}
+	}
+	with := func(line string) string { return strings.Replace(good, "[broker]\n", "[broker]\n"+line+"\n", 1) }
+	if _, err := load(t, with(`view_session = "-5h"`)); err == nil || !strings.Contains(err.Error(), "view_session") {
+		t.Errorf("negative view_session: %v", err)
+	}
+	if p, err := load(t, with(`view_session = "2h"`)); err != nil || p.Broker.ViewSession.Duration != 2*time.Hour {
+		t.Errorf("view_session 2h: %v", err)
+	}
+}
+
+func TestPlainHTTPRelayIsOnlyForThisMac(t *testing.T) {
+	with := func(line string) string { return strings.Replace(good, "[broker]\n", "[broker]\n"+line+"\n", 1) }
+	for _, ok := range []string{"http://localhost:8787", "http://[::1]:8787", "http://127.0.0.2:8787"} {
+		if _, err := load(t, with(`relay = "`+ok+`"`)); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://10.0.0.5:8787", "http://127.0.0.1.evil.example"} {
+		if _, err := load(t, with(`relay = "`+bad+`"`)); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+	}
+}

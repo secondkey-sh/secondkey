@@ -169,6 +169,11 @@ func accept(ctx context.Context, l net.Listener, h handler) {
 			}
 			raw, _ := json.Marshal(body)
 			out, _ := json.Marshal(wire.RPCResponse{Status: status, Body: raw})
+			if len(out) >= maxLine-1 {
+				// The reader takes no longer line, and would report only that it broke off.
+				raw, _ = json.Marshal(wire.ErrorBody{Error: "the signer's answer is too long to send"})
+				out, _ = json.Marshal(wire.RPCResponse{Status: 500, Body: raw})
+			}
 			_, _ = conn.Write(append(out, '\n'))
 		}()
 	}
@@ -264,10 +269,11 @@ func adminOp(core *signer.Core, req *wire.RPCRequest) (int, any) {
 		}
 		return 200, struct{}{}
 	case "approver.remove":
-		if err := core.ApproverRemove(a["name"]); err != nil {
+		gone, err := core.ApproverRemove(a["name"])
+		if err != nil {
 			return fail(err)
 		}
-		return 200, struct{}{}
+		return 200, gone
 	}
 	return 400, wire.ErrorBody{Error: "unknown admin operation"}
 }

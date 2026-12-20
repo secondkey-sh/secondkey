@@ -26,15 +26,15 @@ import (
 // whether to listen at all, and signs the pass that opens the connection; the key behind the
 // pass is the signer's.
 
-// A variable each, so that a test need not wait so long.
+// A knob each, so that a test need not wait so long.
 var (
 	// mailboxAsk is how often the signer is asked whether to listen: a pairing code may be out
 	// any moment, and the phone that scans it may have no other way; and a way that was turned
 	// off at the Mac is to be gone at once.
-	mailboxAsk = 5 * time.Second
+	mailboxAsk = newKnob(5 * time.Second)
 	// mailboxPing is how often the connection is checked. One that brought nothing for two and
 	// a half of these is taken for dead.
-	mailboxPing = 30 * time.Second
+	mailboxPing = newKnob(30 * time.Second)
 	// mailboxRetry is the longest wait before another try at a relay that cannot be reached.
 	mailboxRetry = time.Minute
 )
@@ -81,12 +81,12 @@ func sleep(ctx context.Context, d time.Duration) bool {
 
 // listenAtRelay keeps the connection to the relay open for as long as the signer says to, and
 // opens it again when it breaks.
-func listenAtRelay(ctx context.Context, socket string, limit *phoneLimit) {
+func listenAtRelay(ctx context.Context, socket string, limit *phoneLimits) {
 	wait, retry, said := time.Duration(0), time.Second, ""
 	for sleep(ctx, wait) {
 		pass, ok := mailboxPass(ctx, socket)
 		if !ok || pass.Off {
-			wait, retry = mailboxAsk, time.Second
+			wait, retry = mailboxAsk.get(), time.Second
 			continue
 		}
 		began := time.Now()
@@ -98,7 +98,7 @@ func listenAtRelay(ctx context.Context, socket string, limit *phoneLimit) {
 			return
 		}
 		askSigner(ctx, socket, "mailbox.seen", map[string]string{"up": "false"}, nil)
-		if time.Since(began) > 2*mailboxPing {
+		if time.Since(began) > 2*mailboxPing.get() {
 			retry = time.Second
 		}
 		if errors.Is(err, errStopListening) {
@@ -120,7 +120,7 @@ var errStopListening = errors.New("the signer says to stop listening")
 
 // listenOnce opens one connection and serves it until it breaks, or the signer says to stop or
 // to listen somewhere else.
-func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire.MailboxPass, connected func()) error {
+func listenOnce(ctx context.Context, socket string, limit *phoneLimits, pass wire.MailboxPass, connected func()) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	header := http.Header{"Authorization": {"Bearer " + pass.Pass}, "User-Agent": {"secondkey"}}
@@ -134,7 +134,7 @@ func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire
 
 	stop := make(chan error, 1)
 	go func() {
-		t := time.NewTicker(mailboxAsk)
+		t := time.NewTicker(mailboxAsk.get())
 		defer t.Stop()
 		pinged := time.Now()
 		for {
@@ -150,7 +150,7 @@ func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire
 				conn.Close()
 				return
 			}
-			if time.Since(pinged) < mailboxPing {
+			if time.Since(pinged) < mailboxPing.get() {
 				continue
 			}
 			pinged = time.Now()
@@ -166,7 +166,7 @@ func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire
 		conn.Close()
 	}()
 
-	alive := func() { _ = conn.SetReadDeadline(time.Now().Add(mailboxPing*5/2 + 5*time.Second)) }
+	alive := func() { _ = conn.SetReadDeadline(time.Now().Add(mailboxPing.get()*5/2 + 5*time.Second)) }
 	alive()
 	busy := make(chan struct{}, relayedCalls)
 	for {
@@ -198,7 +198,7 @@ func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire
 			refuse(http.StatusRequestEntityTooLarge, "the frame is too long")
 			continue
 		}
-		if !limit.allow() {
+		if !limit.relay.allow() {
 			refuse(http.StatusTooManyRequests, "too many calls; try again in a moment")
 			continue
 		}
@@ -213,7 +213,10 @@ func listenOnce(ctx context.Context, socket string, limit *phoneLimit, pass wire
 			// The relay waits fifteen seconds for an answer; a call held longer is lost anyway.
 			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			status, body, _ := carryPhone(cctx, socket, frame)
+			status, body, sealed := carryPhone(cctx, socket, frame)
+			if sealed {
+				limit.accepted(&limit.relay)
+			}
 			answer(status, body)
 		}()
 	}

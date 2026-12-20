@@ -149,7 +149,14 @@
       const signed = await sign({ challenge: ch.challenge, rp_id: ch.rp_id, signin: true });
       await post('/ui/signin/finish', { challenge_id: ch.challenge_id, assertion: signed.assertion });
       // A link to one request (#r-ID, as the iPhone app opens) still points at it after the sign-in.
-      location.href = (signin.dataset.next || '/') + location.hash;
+      // Only a place on this site: the address is resolved as a browser does, which drops a tab
+      // or a newline, and its origin must be this one.
+      let to = '/';
+      try {
+        const next = new URL(signin.dataset.next || '/', location.origin);
+        if (next.origin === location.origin) to = next.pathname + next.search;
+      } catch (e) { /* a next that is no address: home */ }
+      location.href = to + location.hash;
     }));
   }
 
@@ -339,6 +346,8 @@
         }
         req.text = button.dataset.sub;
       } else if (action === 'confirm_key') {
+        // The code the person compared: the signer refuses if the key was replaced since.
+        req.code = button.dataset.code;
         // Who keeps the other half is signed with the confirmation.
         const keep = card.querySelector('input[name="keep"]:checked');
         if (keep) req.keep = keep.value;

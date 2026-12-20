@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"sync"
 	"time"
@@ -20,9 +21,8 @@ import (
 // maxPhoneFrame is the longest frame carried. The signer has the same limit.
 const maxPhoneFrame = 64 * 1024
 
-// phoneLimit lets through a burst of calls and then a steady few a second, for all phones
-// together and both ways they come, posted here or through the relay: a paired phone makes one
-// call every half minute while it waits, or one every few seconds through the relay.
+// phoneLimit lets through a burst of calls and then a steady few a second: a paired phone makes
+// one call every half minute while it waits, or one every few seconds through the relay.
 type phoneLimit struct {
 	mu     sync.Mutex
 	tokens float64
@@ -33,6 +33,29 @@ const (
 	phoneBurst = 40
 	phoneRate  = 10 // a second
 )
+
+// phoneLimits are three buckets, so that nobody who can send junk to one can use up another:
+// calls posted here, calls that came through the relay, and the calls the signer accepted from
+// a phone it knows. A call takes a token of its way before anything is read; once the signer
+// has accepted it, the token goes back and one of the third bucket is taken instead, so a
+// paired phone's traffic does not compete with strangers' for the first two.
+type phoneLimits struct {
+	direct, relay, known phoneLimit
+}
+
+// accepted is called when the signer sealed an answer to a frame, which only a phone it knows
+// gets.
+func (l *phoneLimits) accepted(way *phoneLimit) {
+	if l.known.allow() {
+		way.refund()
+	}
+}
+
+func (l *phoneLimit) refund() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tokens = min(phoneBurst, l.tokens+1)
+}
 
 func (l *phoneLimit) allow() bool {
 	l.mu.Lock()
@@ -67,9 +90,21 @@ func carryPhone(ctx context.Context, socket string, frame []byte) (status int, b
 	return http.StatusOK, out.Frame, true
 }
 
-func phoneRoute(socket string, limit *phoneLimit) http.HandlerFunc {
+// A browser sends a page's cross-site post with no check beforehand only when its type is
+// plain text, a form or nothing; the app says octet-stream, which makes a browser ask the site
+// first, and the site answers no. So a web page cannot spend what the phone is allowed.
+func isFrameType(r *http.Request) bool {
+	t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && t == "application/octet-stream"
+}
+
+func phoneRoute(socket string, limits *phoneLimits) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !limit.allow() {
+		if !isFrameType(r) {
+			writeJSON(w, http.StatusUnsupportedMediaType, wire.ErrorBody{Error: "a frame is sent as application/octet-stream"})
+			return
+		}
+		if !limits.direct.allow() {
 			w.Header().Set("Retry-After", "2")
 			writeJSON(w, http.StatusTooManyRequests, wire.ErrorBody{Error: "too many calls; try again in a moment"})
 			return
@@ -83,6 +118,9 @@ func phoneRoute(socket string, limit *phoneLimit) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 80*time.Second)
 		defer cancel()
 		status, body, sealed := carryPhone(ctx, socket, frame)
+		if sealed {
+			limits.accepted(&limits.direct)
+		}
 		if !sealed {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)

@@ -14,12 +14,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 // MaxMessage is the longest message read. The relay's frames are at most 64 KiB and a few
@@ -34,9 +38,21 @@ type Refused struct {
 	Body   string
 }
 
+// Error says what the server said, with every control character taken out: what a server sends
+// is not trusted, and this goes into a log, where a newline would make a line of its own.
 func (r *Refused) Error() string {
-	return fmt.Sprintf("the server answered %d: %s", r.Status, strings.TrimSpace(r.Body))
+	clean := strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return ' '
+		}
+		return c
+	}, strings.TrimSpace(r.Body))
+	return fmt.Sprintf("the server answered %d: %s", r.Status, clean)
 }
+
+// MaxHandshake is the most of a server's answer to the upgrade that is read: a server that
+// never ends its headers must not fill the memory.
+const MaxHandshake = 16 * 1024
 
 // Conn is one open connection. One goroutine reads; any may write.
 type Conn struct {
@@ -51,6 +67,9 @@ func Dial(ctx context.Context, address string, header http.Header) (*Conn, error
 	u, err := url.Parse(address)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("%q is not an address to connect to", address)
+	}
+	if u.Scheme == "http" && !wire.LoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("%q is not https: a plain http address is used only on this Mac", address)
 	}
 	host := u.Host
 	if u.Port() == "" {
@@ -95,7 +114,10 @@ func Dial(ctx context.Context, address string, header http.Header) (*Conn, error
 		c.Close()
 		return nil, err
 	}
-	r := bufio.NewReaderSize(c, 4096)
+	// The answer is read through a limit, so a server that never stops sending headers fills no
+	// memory. The limit is lifted once the handshake is over: frames have their own.
+	limit := &io.LimitedReader{R: c, N: MaxHandshake}
+	r := bufio.NewReaderSize(limit, 4096)
 	res, err := http.ReadResponse(r, req)
 	if err != nil {
 		c.Close()
@@ -113,6 +135,7 @@ func Dial(ctx context.Context, address string, header http.Header) (*Conn, error
 		return nil, errors.New("the server did not open a WebSocket")
 	}
 	_ = c.SetDeadline(time.Time{})
+	limit.N = math.MaxInt64
 	return &Conn{c: c, r: r}, nil
 }
 

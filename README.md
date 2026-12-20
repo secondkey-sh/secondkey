@@ -70,8 +70,8 @@ It is in testing on TestFlight and not in the App Store. To get it:
    email and no Apple ID.
 2. Install SecondKey 0.11.0 or later on the Mac, with a passkey enrolled. The iPhone needs
    iOS 17 or later.
-3. Pair: `sudo secondkey admin phone add NAME` on the Mac, scan the code in the app, compare the
-   short codes, and tap **Allow with passkey** on the Passkeys page.
+3. Pair: `sudo secondkey admin phone add NAME` on the Mac, scan the code in the app, compare all
+   five groups of the codes, and tap **Allow with passkey** on the Passkeys page.
 4. If you keep keys only with your passkeys, run `secondkey phone ready` on the Mac: it asks a
    one-minute unlock of each, which you approve with your passkey, and the phone can approve
    those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
@@ -132,7 +132,7 @@ signatures through a socket, with plain `ssh`.
 ```
 go build -o bin/secondkey ./cmd/secondkey
 swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave
-test/e2e/enclave.sh                       # 598 checks on the real chip, no containers, no root
+test/e2e/enclave.sh                       # 606 checks on the real chip, no containers, no root
 
 sudo packaging/macos/setup.sh             # guided set-up of everything on this Mac (below)
 secondkey ssh web1                        # unlocks web1 only (30m) if locked, waits, connects
@@ -141,7 +141,7 @@ secondkey unlock fleet --hosts web1,web2 --for 30m                 # only those 
 secondkey unlock fleet --scope app                                 # any program of this app, not only this tab
 ssh -F ~/.secondkey/ssh_config HOST       # plain ssh while unlocked
 secondkey lock fleet | lock all           # lock one key, or every key that is unlocked
-secondkey status | key list | key rotate fleet | key delete fleet   # both check you keep a way in
+secondkey status | key list | key rotate fleet | key delete fleet   # both check you keep a way in (sudo, once confirmed)
 secondkey name "Office Mac"               # what your other Macs and the app call this Mac
 secondkey key uninstall fleet [SERVER]    # take this Mac's line off its servers
 secondkey key times fleet --max-ttl 8h --default-ttl 1h   # longest unlock, and the one when none is asked (sudo)
@@ -155,13 +155,14 @@ secondkey aws add                         # a key for an AWS account: the aws co
 secondkey sign add release --as NAMESPACE # a key that signs files and logs in nowhere
 secondkey sign file release FILE          # sign a file as ssh-keygen -Y sign does: FILE.sig, after you approve an unlock
 secondkey servers                         # each server, its keys, and where it is written down
+secondkey servers use NAME                # let SecondKey take a name that means another place here
 secondkey trust list | trust hosts        # the passkeys and the server host keys this Mac trusts
 packaging/macos/build-app.sh              # the menu bar app, dist/SecondKey.app (below)
 ```
 
 `curl -fsSL https://secondkey.secondstack.ai/install.sh | sh` installs or upgrades from the GitHub
-releases, checking the package's signature; `packaging/macos/release.sh VERSION` builds, signs and
-publishes a release from this Mac (see [docs/enclave-keys.md](docs/enclave-keys.md#releases)).
+releases, checking the package's signature; `packaging/macos/release.sh VERSION` builds the commit
+you are on, signs and publishes a release from this Mac (see [docs/enclave-keys.md](docs/enclave-keys.md#releases)).
 `packaging/macos/build-pkg.sh` makes an installer package (`dist/SecondKey-VERSION.pkg`, unsigned)
 that puts the programs and the set-up script in `/Library/SecondKey` and the menu bar app in
 `/Applications`; installing a newer one over a running set-up upgrades both in place.
@@ -266,10 +267,13 @@ Not protected, in plain words: an approval page that was tampered with can turn 
 into a different action and copy the broker's half (useless alone). The pages are published with
 `tailscale serve` as your own account, so a program running as you, including a misled AI agent,
 can change what the tailnet address serves and put such a page there. Tailscale lets any admin
-account on the Mac do this, and making a hidden account its "operator" did not stop it. Code with root, or running
-as the local agent's account, can read the agent's half and keep the password after one approval,
-and can change the Mac's list of passkeys. A passkey removed on the pages stays on that list
-until `sudo secondkey trust remove CODE`.
+account on the Mac do this, and making a hidden account its "operator" did not stop it. While you
+add a passkey, such a page could put one of its own in place of yours, and the codes would still
+match. The Mac checks where the address leads before it takes a passkey; that does not cover a
+front end that was taken over. Code with root, or running as the local agent's account, can read
+the agent's half and keep the password after one approval, and can change the Mac's list of
+passkeys. A passkey removed on the pages stays on that list
+until `sudo secondkey trust remove CODE`; the phones and Macs it had allowed stop approving at once.
 [The guide](docs/enclave-keys.md#what-it-protects-against) has the full table.
 
 What it does not do yet: bring a fleet in from `~/.ssh/config`, and anything that stops malware
@@ -289,7 +293,7 @@ approval pages with passkeys.
 
 ## Prototype
 
-Needs Go 1.27 or later, containers for the certificate end-to-end test and the demo (on the
+Needs Go 1.27 or later (the `go` command fetches the exact one `go.mod` names), containers for the certificate end-to-end test and the demo (on the
 Mac we use OrbStack, which provides the `docker` command; any Docker engine works), and for
 enclave keys a Mac with a Secure Enclave and the Swift compiler (the Xcode command line tools).
 
@@ -409,7 +413,9 @@ from the Mac's console. A notification's link opens the request it is about.
   passkeys needs one unlock approved with a passkey before the phone can approve it:
   `secondkey phone ready` asks for those, one minute each. A key that is unlocked when the
   phone is added needs none, and neither does a key handed to the passkeys after the phone was
-  allowed: the signer gives the phone its copy in that same step. The app is not open source.
+  allowed: the signer gives the phone its copy in that same step. The app is not open source,
+  and nothing proves that its keys are in the phone's chip: a build that was dishonest at pairing
+  could approve at any time with no face, until you remove the phone.
   What it speaks and signs is: `internal/channel`, `internal/wire/phone.go` and the Swift package
   `swift/SecondKeyProtocol`, tested against the signer, with a software phone
   (`internal/phone/softphone`) in the app's place. Anyone whose face opens the phone can approve.
@@ -498,9 +504,12 @@ from the Mac's console. A notification's link opens the request it is about.
   does, once per app at a time and not again for ten minutes after a denial. The app adds one
   with **+ Add**, **GitHub or GitLab…**, and lists them on its **Git** page. Not built: deploy keys per repository.
 - **`secondkey import`** brings servers in from `~/.ssh/config`, and **`secondkey servers`**
-  shows where each server is written down (see the guide's sections on both).
+  shows where each server is written down (see the guide's sections on both). A server whose name
+  already means another place on this Mac is left out of ssh's configuration until you say yes:
+  `secondkey servers use NAME`, or the server's page in the app.
 - **Signed releases**: `release.sh` signs each package and a manifest with the release
-  key; `install.sh` and the app install nothing else. Each key's line on a server carries a mark
+  key; `install.sh` and the app's updates check both, and root checks them again on its own copy
+  before installing it. A package is built from the tagged commit alone. Each key's line on a server carries a mark
   naming the key and this Mac, so keys of the same name from different Macs do not replace each
   other's lines.
 - **The app on the Home Screen** has pull to refresh, and reloads when you come back to it.
@@ -539,9 +548,9 @@ from the Mac's console. A notification's link opens the request it is about.
   but it is security-critical code that needs an outside review.
 - The signer has **two sockets** (`signer.sock` for the front end, `admin.sock` for the console)
   separated by file permissions, instead of one socket that checks peer credentials.
-- State is a JSON file, not SQLite. Sign-in sessions are kept in memory and end when the signer
-  restarts.
-- The Activity page reads the whole audit log on each view.
+- State is a JSON file, not SQLite. Sign-ins are kept in it, and so is a sign-out.
+- The Activity page reads the whole audit log on each view, and shows the newest part of it when
+  it is too long for one page.
 - A grant covers at most 256 hosts.
 - The replay cache for agent API calls is in memory and is empty after a signer restart.
 - The agent accepts a host's key on first contact (`StrictHostKeyChecking accept-new`). The spec

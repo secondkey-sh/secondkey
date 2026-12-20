@@ -20,6 +20,10 @@
 # else); /Library/LaunchDaemons/dev.secondkey.agent.plist. Running it again upgrades the programs
 # and keeps the enrolment key and the keys.
 set -uo pipefail
+# Root uses the system's programs and its own home only: sudo passes on your PATH and may pass on
+# your HOME, and any program of yours can write to the folders they name.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root TMPDIR=/private/var/tmp
+export PATH HOME TMPDIR
 [ "$(uname)" = Darwin ] || { echo "this installs the macOS service"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
 U=_secondkey
@@ -136,12 +140,12 @@ for _ in $(seq 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
 echo
 echo "The local agent runs as $U and listens on $SOCK."
 echo "Programs of $WHO may use it; they cannot read $DATA:"
-sudo -u "$WHO" ls "$DATA" >/dev/null 2>&1 && echo "  WARNING: $WHO can list $DATA" || echo "  ok: $WHO cannot list $DATA"
-sudo -u "$WHO" "$BIN/secondkey" agent-info >/dev/null 2>&1 && echo "  ok: $WHO can talk to the agent" || echo "  WARNING: $WHO cannot talk to the agent"
+sudo -H -u "$WHO" /bin/ls "$DATA" >/dev/null 2>&1 && echo "  WARNING: $WHO can list $DATA" || echo "  ok: $WHO cannot list $DATA"
+sudo -H -u "$WHO" "$BIN/secondkey" agent-info >/dev/null 2>&1 && echo "  ok: $WHO can talk to the agent" || echo "  WARNING: $WHO cannot talk to the agent"
 echo
 echo "Add this to the broker's policy file (or replace the agent's old entry):"
 echo
-sudo -u "$WHO" "$BIN/secondkey" agent-info 2>/dev/null
+sudo -H -u "$WHO" "$BIN/secondkey" agent-info 2>/dev/null
 echo
 echo "Then, as $WHO:  $BIN/secondkey key create NAME   and   $BIN/secondkey status"
 echo

@@ -20,7 +20,8 @@ import (
 
 // Bringing servers in from an ssh config. What a server is comes from `ssh -G NAME`, which is
 // what ssh itself would use (Includes, Match blocks, defaults), not from reading the file's
-// text; the text is read only for the names of the Host entries and to rename one.
+// text; the text is read only for the names of the Host entries and to rename one. A file other
+// than the person's own that could have ssh run commands is read as text and no more.
 
 // SSHCandidate is one Host entry of an ssh config, as `secondkey import` offers it.
 type SSHCandidate struct {
@@ -71,7 +72,8 @@ func SSHCandidates(home, config string, keys []AgentKey, opts ...EntryOptions) (
 }
 
 // EntryOptions says how SSHEntries reads entries. By default each is resolved with `ssh -G`,
-// which is what ssh would use but looks each host name up in DNS; Fast reads the files only,
+// which is what ssh would use but looks each host name up in DNS, and which is not used for a
+// file that could have it run commands (asksNothingOfSSH); Fast reads the files only,
 // which is enough to show where things are written down.
 type EntryOptions struct {
 	Fast     bool
@@ -79,6 +81,42 @@ type EntryOptions struct {
 	// Only: resolve and return only these names (all when empty). Their second names count
 	// as such only if the first is listed too.
 	Only map[string]bool
+	// Note is told, in a sentence for the person, when a file was read as text although Fast
+	// was not asked for.
+	Note func(string)
+}
+
+// asksNothingOfSSH says whether `ssh -G` runs nothing when it reads a config with this text. ssh
+// runs the command of a `Match exec` line while it reads, so a file somebody else wrote would
+// run theirs, and here a person only means to see a list. What another file's Include brings in
+// is for ssh to say, so a file with either word anywhere but in a comment does not count; quotes
+// and backslashes, which ssh may drop, are dropped first.
+func asksNothingOfSSH(config []byte) bool {
+	plain := strings.NewReplacer(`"`, "", "'", "", `\`, "")
+	for _, l := range strings.Split(string(config), "\n") {
+		if strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") {
+			continue
+		}
+		l = strings.ToLower(plain.Replace(l))
+		if strings.Contains(l, "match") || strings.Contains(l, "include") {
+			return false
+		}
+	}
+	return true
+}
+
+// ownSSHConfig says whether config is the person's own ~/.ssh/config, which their ssh reads, and
+// runs, every day.
+func ownSSHConfig(config string) bool {
+	if config == "" {
+		return true
+	}
+	a, err := os.Stat(config)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(userSSHConfig())
+	return err == nil && os.SameFile(a, b)
 }
 
 // SSHEntries is every Host entry of config (the person's ~/.ssh/config when empty) and the files
@@ -198,7 +236,18 @@ func SSHEntries(home, config string, opts EntryOptions) ([]SSHCandidate, error) 
 		}
 		out[i] = c
 	}
-	if opts.Fast {
+	fast := opts.Fast
+	if !fast && !ownSSHConfig(config) {
+		b, err := os.ReadFile(config)
+		if err != nil {
+			return nil, fmt.Errorf("could not read %s: %w", config, err)
+		}
+		if fast = !asksNothingOfSSH(b); fast && opts.Note != nil {
+			opts.Note(config + " has Match or Include lines, with which a file can have ssh run commands, so it was read as text, without ssh. " +
+				"Match blocks and patterns such as web* were not followed: check the address, port and user of each server")
+		}
+	}
+	if fast {
 		for i, e := range entries {
 			finish(i, fromFile(e.name, e.file, e.set, defaults))
 		}
@@ -228,7 +277,7 @@ func SSHEntries(home, config string, opts EntryOptions) ([]SSHCandidate, error) 
 }
 
 // fromFile is what the config's text says of an entry, without asking ssh: its own values, then
-// those for every host. Match blocks and tokens such as %h are not followed.
+// those for every host. Match blocks and tokens other than %h are not followed.
 func fromFile(name, file string, set, defaults map[string]string) SSHCandidate {
 	c := SSHCandidate{Alias: name, File: file, Port: 22}
 	if !wire.ValidName(name) {
@@ -241,7 +290,7 @@ func fromFile(name, file string, set, defaults map[string]string) SSHCandidate {
 		}
 		return defaults[k]
 	}
-	c.Address = get("hostname")
+	c.Address = strings.ReplaceAll(get("hostname"), "%h", name)
 	if c.Address == "" || strings.Contains(c.Address, "%") {
 		c.Address = name
 	}
@@ -529,6 +578,10 @@ type ServerRecord struct {
 	Users   []string `json:"users"`
 	// Generated: the line of its Host entry in SecondKey's own ssh_config; 0 if none yet.
 	Generated int `json:"generated"`
+	// Held: why it is left out of SecondKey's ssh_config: its name means another place here.
+	// HeldAt is the address to say yes to.
+	Held   string `json:"held,omitempty"`
+	HeldAt string `json:"held_at,omitempty"`
 	// Entries: the person's own ssh config entries for it: the same name (a clash), NAME-old,
 	// or another name at the same address and port.
 	Entries []SSHCandidate `json:"entries,omitempty"`
@@ -588,6 +641,11 @@ func ServerRecords(home, config string, keys []AgentKey) (servers []ServerRecord
 		}
 		if !matched && e.Importable() {
 			others = append(others, e)
+		}
+	}
+	for _, h := range HeldNames(home) {
+		if i, ok := at[h.Name]; ok {
+			servers[i].Held, servers[i].HeldAt = h.Why, h.At()
 		}
 	}
 	slices.SortFunc(servers, func(a, b ServerRecord) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })

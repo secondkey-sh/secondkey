@@ -368,6 +368,11 @@ type TrustList struct {
 // TrustReport is the body of POST /v1/trust: the codes of the passkeys this agent's Mac
 // accepts, for the Passkeys page to show beside each passkey. It is information only: the
 // broker cannot change the list.
+//
+// AnswerKey: this Mac's agent takes an approval from another Mac or a phone in the form of now
+// (MacApproval.AnswerKey). One from before does not say so, and the signer then refuses such an
+// approval in words that name the Mac to update. Nothing is made weaker on its account.
 type TrustReport struct {
-	Codes []string `json:"codes"`
+	Codes     []string `json:"codes"`
+	AnswerKey bool     `json:"answer_key,omitempty"`
 }

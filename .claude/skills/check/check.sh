@@ -43,7 +43,8 @@ skip() { printf '  NOT RUN  %-31s %s\n' "$1" "$2"; notrun=$((notrun + 1)); }
 
 unformatted() {
   local out
-  out=$(git ls-files -z '*.go' | xargs -0 gofmt -l) || return 1
+  # Not a file that is deleted and not committed yet.
+  out=$(git ls-files -z '*.go' | while IFS= read -r -d '' f; do [ ! -f "$f" ] || printf '%s\0' "$f"; done | xargs -0 gofmt -l) || return 1
   [ -z "$out" ] || { echo "gofmt would change:"; echo "$out"; return 1; }
 }
 scripts_parse() {

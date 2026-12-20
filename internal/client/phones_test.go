@@ -197,11 +197,11 @@ func TestNewHalvesOfAKeyKeptWithPasskeysGetACopyForEachPhoneOnTheList(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		shared, err := sealbox.Open(priv, wire.MacAnswerInfo("mac", "fleet", req.ID), answer)
+		key, err := sealbox.Open(priv, wire.AnswerKeyInfo("mac", "fleet", req.ID), answer)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return sealbox.OpenP256Shared(shared, p.BoxKey(), wire.TouchIDHalfInfo("mac", "fleet"), box)
+		return sealbox.OpenP256Key(key, wire.TouchIDHalfInfo("mac", "fleet"), box)
 	}
 	if got, err := open(p); err != nil || !bytes.Equal(got, half) {
 		t.Fatalf("the phone's chip does not open its copy: %v", err)
@@ -245,7 +245,7 @@ func TestAnApprovalFromAPhoneOpensItsCopyOnlyWithItsChipsAnswerLockedToThisReque
 	view := func(answer []byte) *wire.RequestView {
 		return &wire.RequestView{ID: p.id, Status: "approved", Grant: &wire.GrantView{
 			ID: p.id, Key: "fleet", Left: 3600, Approver: "Face ID on iphone", Sealed: base64.StdEncoding.EncodeToString(copy),
-			Answer: base64.StdEncoding.EncodeToString(answer), Proof: faceID(t, phone, intent),
+			AnswerKey: base64.StdEncoding.EncodeToString(answer), Proof: faceID(t, phone, intent),
 		}}
 	}
 	// answer is what the phone's app sends for the request as it was shown to it.
@@ -285,6 +285,17 @@ func TestAnApprovalFromAPhoneOpensItsCopyOnlyWithItsChipsAnswerLockedToThisReque
 	if err == nil || !strings.Contains(err.Error(), "does not accept the password") {
 		t.Fatalf("the copy did not open with the phone's answer: %v", err)
 	}
+	// An app from before sends its chip's bare answer in the field of before, and still unlocks.
+	old, err := phone.OldAnswer(&shown, eph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := view(nil)
+	before.Grant.Answer = base64.StdEncoding.EncodeToString(old)
+	p = newPending()
+	if err := a.accept(before, p, []byte("wrapped")); err == nil || !strings.Contains(err.Error(), "does not accept the password") {
+		t.Fatalf("an approval from an older app did not open the copy: %v", err)
+	}
 
 	// Taken off this Mac's list, the same approval and answer unlock nothing.
 	if err := os.Remove(filepath.Join(a.c.Home, "approvers.json")); err != nil {
@@ -310,6 +321,7 @@ func TestAPhoneOnTheListWaitsForAKeyKeptWithPasskeysUntilTheBrokerHoldsItsCopy(t
 		"kept with passkeys, no copy":             {wire.KeyView{Kept: "passkeys", Status: "ready"}, 1},
 		"kept with passkeys, another's copy":      {wire.KeyView{Kept: "passkeys", Status: "ready", Phones: []string{"aaaa-bbbb-cccc"}}, 1},
 		"kept with passkeys, its copy":            {wire.KeyView{Kept: "passkeys", Status: "ready", Phones: []string{p.Code()}}, 0},
+		"its copy, said by an older broker":       {wire.KeyView{Kept: "passkeys", Status: "ready", Phones: []string{p.Code()[:14]}}, 0},
 		"the signer keeps the half":               {wire.KeyView{Kept: "signer", Status: "ready"}, 0},
 		"not confirmed yet, so nothing unlocks":   {wire.KeyView{Kept: "passkeys", Status: "unconfirmed"}, 0},
 		"a broker that does not say who keeps it": {wire.KeyView{Status: "ready"}, 0},

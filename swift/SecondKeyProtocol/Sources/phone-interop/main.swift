@@ -89,7 +89,11 @@ func decide(_ request: PhoneRequest, seconds: Int64? = nil, servers: [String]? =
 
 do {
     let enrolled = try await phone.enrol(token: pairing.token, approval: approval, box: box)
-    out("say code \(enrolled.code) \(approval.publicKey.base64EncodedString()) \(box.publicKey.base64EncodedString())")
+    let code = phoneCode(approvalKey: approval.publicKey, boxKey: box.publicKey)
+    guard code.split(separator: "-").count == 5, enrolled.fullCode == code, code.hasPrefix(enrolled.code + "-") else {
+        fail("the phone's code is \(code), and the Mac says \(enrolled.fullCode ?? "nothing") and \(enrolled.code)")
+    }
+    out("say code \(code) \(approval.publicKey.base64EncodedString()) \(box.publicKey.base64EncodedString())")
     let first = try await phone.status()
     out("say allowed \(first.allowed) requests \(try await phone.list().requests.count) way \(first.way?.endpoint.absoluteString ?? "no-relay")")
     // Before a passkey allowed it, the phone reads no key and no Activity.
@@ -163,6 +167,16 @@ do {
     // A key kept only with passkeys: approve with the answer for this phone's copy.
     wait("copy")
     w = try await waiting()
+    // At a Mac from before, which cannot take it: the person is told to update the Mac, and
+    // nothing that opens more is sent in its place.
+    wait("older")
+    do {
+        try await decide(w.request)
+        out("say APPROVED-AT-AN-OLDER-MAC")
+    } catch PhoneError.refused(status: _, text: let text) {
+        out("say older-mac \(word(text))")
+    }
+    wait("honest")
     try await decide(w.request)
     out("say approved \(w.request.id) ready \(w.ready)")
 

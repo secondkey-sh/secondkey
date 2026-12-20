@@ -151,7 +151,7 @@ struct MoveServerSheet: View {
                 + "\(key.name)'s line comes off \(server), with your own ssh. If that ssh cannot log in, nothing is changed.")
         }
         out.append("\(server) moves to \(s.target.isEmpty ? "the new key" : "key \(s.target)") in the policy, which asks for an administrator.")
-        if alone { out.append("\(key.name) has no other server, so it leaves the policy with it, and this Mac deletes it, here and on the broker.") }
+        if alone { out.append("\(key.name) has no other server, so it leaves the policy with it, and this Mac deletes it, here and on the broker\(key.needsAdmin == true ? ", which asks for an administrator again" : "").") }
         if s.target.isEmpty { out.append("This Mac makes the new key in its chip, and you confirm it with your passkey.") }
         out.append((s.target.isEmpty ? "The new key's" : "Key \(s.target)'s") + " line goes on \(server), with your own ssh.")
         return out.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
@@ -211,13 +211,7 @@ extension Store {
         }
         if alone {
             // The key left the policy with its only server: what this Mac keeps of it goes too.
-            let c = client
-            let r = await Task.detached { Result { try c.call(AgentRequest(op: "key.delete", key: name)) } }.value
-            let failed: String? = switch r {
-            case .success(let rep): rep.error.flatMap { $0.isEmpty ? nil : $0 }
-            case .failure(let e): e.localizedDescription
-            }
-            if let failed {
+            if let failed = await orAsAdmin(AgentRequest(op: "key.delete", key: name), "delete") {
                 note(to, "\(name) is out of the policy, but this Mac still has it (\(failed)). In a terminal: secondkey key delete \(name)", .problem)
             } else {
                 note(to, "\(server) moved here from \(name), which had no other server and is deleted.", .done)

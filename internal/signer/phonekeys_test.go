@@ -6,6 +6,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -284,47 +287,218 @@ func TestAPhonesActivityFitsInOneFrameHoweverLongTheLog(t *testing.T) {
 	}
 }
 
-// What a phone can do is a closed list, held here: the cases of phoneCall. Each call that
-// changes something is either Face ID's decision on one waiting unlock, a lock that only ends
-// access, or the phone's own pairing, notifications and unpairing. A new case must be added here on purpose, and must not
-// do what only a passkey may.
-func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "phones.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
+// phoneOps is what a phone can ask for, as a closed list, and the methods of Core that answer
+// each. Each call that changes something is either Face ID's decision on one waiting unlock, a
+// lock that only ends access, or the phone's own pairing, notifications and unpairing. A new
+// call must be added here on purpose, and must not do what only a passkey may.
+var phoneOps = map[string][]string{
+	"enrol":     {"phoneEnrol"},
+	"status":    {"mailboxLocked", "phoneAllowedLocked"},
+	"list":      {"phoneList"},
+	"keys":      {"phoneKeys"},
+	"activity":  {"phoneActivityLocked"},
+	"challenge": {"phoneChallenge"},
+	"approve":   {"phoneApprove"},
+	"deny":      {"phoneDeny"},
+	"lock":      {"phoneLock"},
+	"push":      {"phonePush"},
+	"remove":    {"removePhoneLocked"},
+}
+
+// phoneCallProblems reads the source of phoneCall and says where it is not that closed list:
+// one switch on the call's name, whose every case is a word written out there, with nothing for
+// any other name but the refusal at the end.
+func phoneCallProblems(t *testing.T, files map[string]string) (problems []string) {
+	t.Helper()
+	say := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	isOp := func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Op"
 	}
-	var ops []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		fn, ok := n.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "phoneCall" {
-			return true
+	word := func(e ast.Expr) (string, bool) {
+		lit, ok := e.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return "", false
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if cc, ok := n.(*ast.CaseClause); ok {
-				for _, e := range cc.List {
-					if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						s, _ := strconv.Unquote(lit.Value)
-						ops = append(ops, s)
-					}
-				}
-			}
-			if b, ok := n.(*ast.BinaryExpr); ok && b.Op == token.EQL {
-				if lit, ok := b.Y.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					s, _ := strconv.Unquote(lit.Value)
-					ops = append(ops, s)
+		s, err := strconv.Unquote(lit.Value)
+		return s, err == nil
+	}
+	// calls is every method of c named in that code, called there or handed on.
+	calls := func(n ast.Node) (out []string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				fields := []string{"mu", "st", "pol", "now", "nonces"}
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "c" && !slices.Contains(fields, sel.Sel.Name) {
+					out = append(out, sel.Sel.Name)
 				}
 			}
 			return true
 		})
-		return false
-	})
-	slices.Sort(ops)
-	if got, want := strings.Join(ops, " "), "activity approve challenge deny enrol keys list lock push remove status"; got != want {
-		t.Fatalf("a phone may call %q, want %q", got, want)
+		slices.Sort(out)
+		return slices.Compact(out)
 	}
+	answers := func(op string, body ast.Node) {
+		want, known := phoneOps[op]
+		if !known {
+			say("a phone may ask for %q, which is not on the list", op)
+		} else if got := calls(body); !slices.Equal(got, want) {
+			say("%q is answered with %v, want %v", op, got, want)
+		}
+	}
+	found := false
+	for name, src := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if ok && fn.Name.Name == "phoneCallEvidence" {
+				continue // writes the name down for the log
+			}
+			if !ok || fn.Name.Name != "phoneCall" {
+				ast.Inspect(d, func(n ast.Node) bool {
+					if isOp(n) {
+						say("%s looks at the name of a call outside phoneCall", name)
+					}
+					return true
+				})
+				continue
+			}
+			found = true
+			var ops []string
+			used := 0 // how often the name of the call is looked at in a way read here
+			for _, stmt := range fn.Body.List {
+				switch s := stmt.(type) {
+				case *ast.IfStmt:
+					b, ok := s.Cond.(*ast.BinaryExpr)
+					if !ok || !isOp(b.X) {
+						continue
+					}
+					op, plain := word(b.Y)
+					if b.Op != token.EQL || !plain || s.Else != nil {
+						say("a question about the name of the call is not a plain comparison with a word")
+						continue
+					}
+					used++
+					ops = append(ops, op)
+					answers(op, s.Body)
+				case *ast.SwitchStmt:
+					if s.Tag == nil || !isOp(s.Tag) || s.Init != nil {
+						say("a switch that is not on the name of the call")
+						continue
+					}
+					used++
+					for _, c := range s.Body.List {
+						cc := c.(*ast.CaseClause)
+						if cc.List == nil {
+							say("the switch has a default: a call that is not on the list must reach the refusal at the end")
+						}
+						for _, e := range cc.List {
+							if op, plain := word(e); plain {
+								ops = append(ops, op)
+								answers(op, &ast.BlockStmt{List: cc.Body})
+							} else {
+								say("a case of the switch is not a word written out there")
+							}
+						}
+						ast.Inspect(cc, func(n ast.Node) bool {
+							if br, ok := n.(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+								say("a case goes on into the next one")
+							}
+							return true
+						})
+					}
+				}
+			}
+			looked := 0
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if isOp(n) {
+					looked++
+				}
+				return true
+			})
+			if looked != used {
+				say("the name of the call is looked at %d times, and %d of them were understood", looked, used)
+			}
+			refused := false
+			if last, ok := fn.Body.List[len(fn.Body.List)-1].(*ast.ReturnStmt); ok && len(last.Results) == 2 && len(calls(last)) == 0 {
+				status, ok := last.Results[0].(*ast.BasicLit)
+				refused = ok && status.Value == "404"
+			}
+			if !refused {
+				say("a call that is not on the list is not refused with 404")
+			}
+			slices.Sort(ops)
+			if want := slices.Sorted(maps.Keys(phoneOps)); !slices.Equal(ops, want) {
+				say("a phone may ask for %v, want %v", ops, want)
+			}
+		}
+	}
+	if !found {
+		say("there is no phoneCall")
+	}
+	return problems
+}
 
-	// And what a passkey does on the pages, asked of the phone, is refused and changes nothing.
+func TestTheListOfWhatAPhoneMayAskForCannotGrowUnseen(t *testing.T) {
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(src)
+	}
+	if problems := phoneCallProblems(t, files); len(problems) > 0 {
+		t.Fatalf("phoneCall is not the closed list: %s", strings.Join(problems, "; "))
+	}
+	// The same source with each way past the list, which the check must see.
+	const (
+		before   = "\tswitch req.Op {\n"
+		lastCase = "\tcase \"remove\":\n"
+		lock     = "\t\treturn c.phoneLock(req)\n"
+		refusal  = "\treturn 404, errBody(\"a phone cannot ask for that\")\n"
+	)
+	src := files["phones.go"]
+	for what, change := range map[string][2]string{
+		"a new call":                {lastCase, "\tcase \"open\":\n\t\treturn c.phoneApprove(req.Phone, req.Body)\n" + lastCase},
+		"a constant for a name":     {lastCase, "\tcase openOp:\n\t\treturn 200, nil\n" + lastCase},
+		"a constant beside a name":  {lastCase, "\tcase \"remove\", openOp:\n"},
+		"a name put together":       {lastCase, "\tcase \"op\" + \"en\":\n\t\treturn 200, nil\n" + lastCase},
+		"a default":                 {lastCase, "\tdefault:\n\t\treturn c.phoneApprove(req.Phone, req.Body)\n" + lastCase},
+		"a comparison before":       {before, "\tif req.Op == openOp {\n\t\treturn 200, nil\n\t}\n" + before},
+		"a prefix before":           {before, "\tif strings.HasPrefix(req.Op, \"o\") {\n\t\treturn 200, nil\n\t}\n" + before},
+		"a copy of the name":        {before, "\top := req.Op\n\tif op == \"open\" {\n\t\treturn 200, nil\n\t}\n" + before},
+		"a table of calls":          {before, "\tif f := phoneTable[req.Op]; f != nil {\n\t\treturn f(req)\n\t}\n" + before},
+		"a second switch":           {before, "\tswitch {\n\tcase c.phoneBox != nil:\n\t\treturn 200, nil\n\t}\n" + before},
+		"another answer to a call":  {"return c.phoneDeny(req.Phone, req.Body)", "return c.phoneApprove(req.Phone, req.Body)"},
+		"more done by a call":       {lock, "\t\tc.removeKeyLocked(req)\n" + lock},
+		"an answer instead of a no": {refusal, "\treturn c.act(req)\n"},
+	} {
+		if n := strings.Count(src, change[0]); n != 1 {
+			t.Errorf("%s: phones.go holds %q %d times, and this test changes it once", what, change[0], n)
+			continue
+		}
+		if len(phoneCallProblems(t, map[string]string{"phones.go": strings.Replace(src, change[0], change[1], 1)})) == 0 {
+			t.Errorf("%s in phoneCall passes the check", what)
+		}
+	}
+	elsewhere := "package signer\nfunc early(req *channel.Request) bool { return req.Op == \"open\" }"
+	if len(phoneCallProblems(t, map[string]string{"phones.go": src, "other.go": elsewhere})) == 0 {
+		t.Error("a look at the name of a call in another function passes the check")
+	}
+}
+
+// What a passkey does on the pages, asked of the phone, is refused and changes nothing.
+func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 	f := setup(t)
 	f.readyKey("fleet")
 	p := f.pairPhone("iphone")
@@ -351,7 +525,7 @@ func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 		t.Error("a call the phone may not make decided a request or added a server")
 	}
 	// The calls that read take no field they do not know, so they cannot be made to do more.
-	err = p.Call("keys", map[string]any{"have": "", "lock": "fleet"}, nil)
+	err := p.Call("keys", map[string]any{"have": "", "lock": "fleet"}, nil)
 	wantStatus(t, "keys with a field it does not know", err, 400)
 	err = p.Call("activity", map[string]any{"key": "fleet", "host": "vm1"}, nil)
 	wantStatus(t, "activity with a field it does not know", err, 400)

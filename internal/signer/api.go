@@ -149,15 +149,14 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ag := c.pol.Agent(agent)
+	if ag == nil {
+		return 401, errBody("unknown agent") // taken out of the policy a moment ago
+	}
 	now := c.now()
 
 	refuse := func(status int, format string, a ...any) (int, any) {
-		msg := fmt.Sprintf(format, a...)
-		data := map[string]any{"agent": agent, "hosts": in.Hosts, "user": in.User, "mode": in.Mode, "why": msg}
-		if in.Key != "" {
-			data["key"] = in.Key
-		}
-		_ = c.log.Append("refused", data)
+		msg := cut(fmt.Sprintf(format, a...), 2*maxRefusedWhy)
+		c.logRefusedLocked(agent, &in, msg)
 		return status, wire.ErrorBody{Error: msg}
 	}
 
@@ -232,6 +231,16 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 			return refuse(403, "the policy allows at most %s here", limit)
 		}
 	}
+	// The reason is shown to the approver and signed, so nothing hidden may stay in it. The
+	// agent takes the same characters out before it asks (wire.PlainText). A local agent from
+	// before that would not know the request again by a cleaned reason, and would refuse the
+	// unlock after it was approved: better told so now.
+	if plain := wire.PlainText(in.Reason); plain != in.Reason {
+		if in.Mode == policy.ModeKey {
+			return refuse(403, "the reason holds characters that cannot be seen on the approval page; ask again without them, or update SecondKey on this Mac")
+		}
+		in.Reason = plain
+	}
 	if len(in.Reason) > 500 {
 		return refuse(403, "the reason may be at most 500 characters")
 	}
@@ -246,6 +255,11 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 		return refuse(403, "the command is longer than max_command_bytes (%d)", c.pol.Broker.MaxCommandBytes)
 	case strings.ContainsRune(in.Command, 0):
 		return refuse(403, "the command contains a NUL byte")
+	}
+	// A character that is not seen, or that turns the order of the others around, would make the
+	// approval page show another command than the one that runs.
+	if r, hidden := wire.FindHidden(in.Command); hidden {
+		return refuse(403, "the command contains a character that cannot be seen or changes how the rest is shown (%U); write it without", r)
 	}
 	if in.Mode != policy.ModeKey {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(in.PublicKey))
@@ -324,6 +338,14 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 		}
 	}
 
+	// No person is asked about these, so there can be many more of them, and still not any number:
+	// each is a record that is kept for a while and entries in the log.
+	if most := quickTimes * ag.MaxPerHour; in.Mode == policy.ModeAuto || open != nil {
+		if c.countLocked(c.quick, agent) > most {
+			return refuse(429, "too many requests answered without asking this hour (at most %d: %d times max_per_hour)", most, quickTimes)
+		}
+	}
+
 	r := &Req{
 		ID: newID(), Agent: agent, Hosts: hosts, User: in.User, Mode: in.Mode, Command: in.Command,
 		Repeat: in.Repeat, Duration: dur, Reason: in.Reason, PublicKey: strings.TrimSpace(in.PublicKey),
@@ -373,10 +395,17 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 // for the audit log, and proof is the same signature for the local agent to check.
 func (c *Core) grantLocked(r *Req, approver string, dur time.Duration, parent string, evidence map[string]any, proof *wire.Proof) (*Grant, error) {
 	now := c.now()
+	// What came with this approval goes with it, also when it fails: the request then waits as
+	// it was, with all its servers, and the next approval brings its own.
+	hosts := r.Hosts
+	if len(r.only) > 0 {
+		hosts = r.only
+	}
+	defer func() { r.sealed, r.answerKey, r.answer, r.only = nil, nil, nil, nil }()
 	g := &Grant{
-		ID: r.ID, Agent: r.Agent, Hosts: r.Hosts, User: r.User, Mode: r.Mode, Command: r.Command,
+		ID: r.ID, Agent: r.Agent, Hosts: hosts, User: r.User, Mode: r.Mode, Command: r.Command,
 		Repeat: r.Repeat, PublicKey: r.PublicKey, Start: now, End: now.Add(dur), Approver: approver, Parent: parent,
-		Key: r.Key, Fingerprint: r.Fingerprint, Recipient: r.Recipient, Sealed: r.sealed, Answer: r.answer,
+		Key: r.Key, Fingerprint: r.Fingerprint, Recipient: r.Recipient, Sealed: r.sealed, AnswerKey: r.answerKey, Answer: r.answer,
 	}
 	if g.Mode == policy.ModeKey {
 		g.Proof = proof
@@ -397,7 +426,7 @@ func (c *Core) grantLocked(r *Req, approver string, dur time.Duration, parent st
 		return nil, err
 	}
 	c.st.Grants[g.ID] = g
-	r.Status, r.Decided = StatusApproved, now
+	r.Status, r.Decided, r.Hosts = StatusApproved, now, hosts
 	var err error
 	if g.Mode == policy.ModeKey {
 		err = c.sealLocked(g)
@@ -405,14 +434,21 @@ func (c *Core) grantLocked(r *Req, approver string, dur time.Duration, parent st
 		_, err = c.issueLocked(g)
 	}
 	if err != nil {
-		g.Released = true
-		g.Closed = true
+		// Approved, and nothing may come of it: a half or a certificate that could not be written
+		// to the log is not given (rule 4), now or when the agent asks again.
+		g.Released, g.Closed, g.Ended = true, true, now
+		g.Sealed, g.AnswerKey, g.Answer, g.LastCert, g.Proof = nil, nil, nil, "", nil
+		_ = c.log.Append("released", map[string]any{"grant": g.ID, "by": failedBy})
+		c.broadcastLocked()
 		_ = c.saveLocked()
 		return nil, err
 	}
 	c.broadcastLocked()
 	return g, nil
 }
+
+// failedBy is who ended a grant whose half or certificate could not be given, as the log says it.
+const failedBy = "the broker, which could not write the release to its log"
 
 func (c *Core) getRequest(ctx context.Context, agent, id string, wait time.Duration) (int, any) {
 	deadline := time.NewTimer(wait)
@@ -493,7 +529,7 @@ func (c *Core) endWithLocked(id, by string, extra map[string]any) error {
 	}
 	for _, g := range c.st.Grants {
 		if (g.ID == id || g.Parent == id) && g.live(now) {
-			g.Released, g.Closed = true, true
+			g.Released, g.Closed, g.Ended = true, true, now
 			if g.Mode == policy.ModeKey && !g.Open {
 				c.closeWindowLocked(g)
 			}
@@ -582,16 +618,21 @@ func (c *Core) viewLocked(r *Req, withCert bool) wire.RequestView {
 	return v
 }
 
+// grantViewLocked is a grant as the agent, the pages and the console are told of it. What gives
+// access (the half, what opens it, the certificate) and the signature behind it are in it only
+// while the grant is live: an agent that was away when it ended gets nothing to use.
 func (c *Core) grantViewLocked(g *Grant, withCert bool) wire.GrantView {
+	live := c.liveLocked(g)
+	withCert = withCert && live
 	v := wire.GrantView{
 		ID: g.ID, Agent: g.Agent, User: g.User, Mode: g.Mode, Command: g.Command, Repeat: g.Repeat,
 		Start: g.Start, Ends: g.End, Approver: g.Approver, Open: g.Open, Parent: g.Parent, Note: g.Note,
 		Key: g.Key, Fingerprint: g.Fingerprint,
 	}
-	if g.Mode == policy.ModeKey {
-		if pk := c.pol.Key(g.Key); pk != nil {
-			v.Narrow = len(g.Hosts) < len(pk.HostNames)
-		}
+	if pk := c.pol.Key(g.Key); g.Mode == policy.ModeKey && pk != nil {
+		v.Narrow = len(g.Hosts) < len(pk.HostNames)
+	}
+	if g.Mode == policy.ModeKey && live {
 		v.Left = max(int64(g.End.Sub(c.now())/time.Second), 0)
 		// The signature the unlock rests on. It is not a secret: it is in the audit log too.
 		v.Proof = g.Proof
@@ -600,6 +641,9 @@ func (c *Core) grantViewLocked(g *Grant, withCert bool) wire.GrantView {
 		}
 		if withCert && len(g.Sealed) > 0 {
 			v.Sealed = base64.StdEncoding.EncodeToString(g.Sealed)
+			if len(g.AnswerKey) > 0 {
+				v.AnswerKey = base64.StdEncoding.EncodeToString(g.AnswerKey)
+			}
 			if len(g.Answer) > 0 {
 				v.Answer = base64.StdEncoding.EncodeToString(g.Answer)
 			}

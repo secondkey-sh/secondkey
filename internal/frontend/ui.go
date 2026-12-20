@@ -577,11 +577,19 @@ func (u *ui) routes(mux *http.ServeMux) {
 }
 
 // safeNext keeps a post-sign-in redirect on this site.
+// A tab or a newline is dropped by a browser when it reads an address, so "/\t/evil.example" is
+// "//evil.example" to it: nothing below a space is let through, nor a backslash, which a browser
+// reads as a slash.
 func safeNext(next string) string {
-	if strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") && !strings.Contains(next, "\\") {
-		return next
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		return "/"
 	}
-	return "/"
+	for _, c := range next {
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return "/"
+		}
+	}
+	return next
 }
 
 func headers(w http.ResponseWriter) {

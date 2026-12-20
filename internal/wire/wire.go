@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/passkey"
 )
 
 // Envelope is one signed agent API call. The front end builds it from the HTTP request and
@@ -136,10 +138,12 @@ type GrantView struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Sealed      string `json:"sealed,omitempty"`
 	Left        int64  `json:"left,omitempty"`
-	// Answer: on an unlock another Mac's Touch ID approved, of a key kept only with passkeys,
-	// that Mac's chip's answer for its copy (Sealed), locked to the request's one-time key
-	// (base64).
-	Answer string `json:"answer,omitempty"`
+	// AnswerKey: on an unlock that Touch ID on another Mac, or Face ID on a phone, approved, of a
+	// key kept only with passkeys: what opens that device's copy (Sealed) and no other, locked to
+	// the request's one-time key (base64; see MacApproval). Answer is the same from an app or a
+	// Mac from before AnswerKey.
+	AnswerKey string `json:"answer_key,omitempty"`
+	Answer    string `json:"answer,omitempty"`
 	// Narrow: the grant is for some of the key's hosts, listed in Hosts. The local agent then
 	// signs only logins to those.
 	Narrow bool `json:"narrow,omitempty"`
@@ -199,15 +203,14 @@ type Finding struct {
 	Found time.Time `json:"found"` // when the broker learnt of it
 }
 
-// KeyCode shortens a key fingerprint ("SHA256:...") to twelve hex digits in three groups, which
-// a person can compare between a terminal and a phone. It is the start of the same hash.
+// KeyCode shortens a key fingerprint ("SHA256:...") to the code a person compares between a
+// terminal and a phone. It is the start of the same hash.
 func KeyCode(fingerprint string) string {
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(fingerprint, "SHA256:"))
-	if err != nil || len(raw) < 6 {
+	if err != nil || len(raw) < 10 {
 		return ""
 	}
-	h := hex.EncodeToString(raw[:6])
-	return h[0:4] + "-" + h[4:8] + "-" + h[8:12]
+	return passkey.Code(raw)
 }
 
 // KeyMark is the last word of a key's line in authorized_keys: how an install finds the line it

@@ -98,17 +98,10 @@ final class Store: ObservableObject {
     func forgetAccessKey(_ key: String) async {
         busy.insert(key)
         defer { busy.remove(key) }
-        let c = client
-        let r = await Task.detached { Result { try c.call(AgentRequest(op: "cloud.remove", key: key)) } }.value
-        switch r {
-        case .success(let rep):
-            if let e = rep.error, !e.isEmpty {
-                note(key, e, .problem)
-            } else {
-                note(key, "The access key is forgotten on this Mac. It still works at AWS: if nothing else uses it, delete it in the IAM console.", .done)
-            }
-        case .failure(let err):
-            note(key, err.localizedDescription, .problem)
+        if let failed = await orAsAdmin(AgentRequest(op: "cloud.remove", key: key), "forget-access-key") {
+            note(key, failed, .problem)
+        } else {
+            note(key, "The access key is forgotten on this Mac. It still works at AWS: if nothing else uses it, delete it in the IAM console.", .done)
         }
         await refresh()
     }

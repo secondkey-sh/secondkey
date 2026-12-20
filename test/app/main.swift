@@ -24,6 +24,7 @@ Task { @MainActor in
     await contractTests()
     await storeTests()
     await logicTests()
+    await updateTests()
     await viewTests()
     GoAgent.shared?.stop()
     UserDefaults.standard.removePersistentDomain(forName: domain)

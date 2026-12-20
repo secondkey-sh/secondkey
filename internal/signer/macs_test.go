@@ -229,27 +229,32 @@ func TestAnotherMacApprovesAKeyKeptWithPasskeysOnlyWithItsOwnCopyAndItsAnswerIsP
 	_, ch = f.macChallenge(v.ID)
 	eph, _ := ecdh.P256().NewPublicKey(ch.Ephemeral)
 	shared, _ := air.box.ECDH(eph)
-	answer, err := sealbox.Seal(priv.PublicKey().Bytes(), wire.MacAnswerInfo("ops-agent", "fleet", v.ID), shared)
+	copyInfo := wire.TouchIDHalfInfo("ops-agent", "fleet")
+	answerKey, err := sealbox.P256BoxKey(shared, ch.Ephemeral, air.boxPub(), copyInfo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status := f.asOther("POST", "/v1/approvals/"+v.ID+"/touchid", wire.MacApproval{Proof: *air.sign(t, ch), Answer: answer}, nil); status != 200 {
+	answer, err := sealbox.Seal(priv.PublicKey().Bytes(), wire.AnswerKeyInfo("ops-agent", "fleet", v.ID), answerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := f.asOther("POST", "/v1/approvals/"+v.ID+"/touchid", wire.MacApproval{Proof: *air.sign(t, ch), AnswerKey: answer}, nil); status != 200 {
 		t.Fatalf("approve: %d", status)
 	}
 	// The Mac that asked gets the copy and the answer, and with its one-time key and nothing
 	// from the signer makes the half.
 	var got wire.RequestView
 	f.call("GET", "/v1/requests/"+v.ID, nil, &got)
-	if got.Grant == nil || got.Grant.Answer == "" || got.Grant.Approver != "Touch ID on other" {
+	if got.Grant == nil || got.Grant.AnswerKey == "" || got.Grant.Answer != "" || got.Grant.Approver != "Touch ID on other" {
 		t.Fatalf("the asking Mac is given %+v", got.Grant)
 	}
-	sealed, _ := b64.DecodeString(got.Grant.Answer)
-	opened, err := sealbox.Open(priv, wire.MacAnswerInfo("ops-agent", "fleet", v.ID), sealed)
-	if err != nil || !bytes.Equal(opened, shared) {
+	sealed, _ := b64.DecodeString(got.Grant.AnswerKey)
+	opened, err := sealbox.Open(priv, wire.AnswerKeyInfo("ops-agent", "fleet", v.ID), sealed)
+	if err != nil || !bytes.Equal(opened, answerKey) {
 		t.Fatalf("the answer does not open with the request's one-time key: %v", err)
 	}
 	box, _ := b64.DecodeString(got.Grant.Sealed)
-	made, err := sealbox.OpenP256Shared(opened, air.boxPub(), wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
+	made, err := sealbox.OpenP256Key(opened, copyInfo, box)
 	if err != nil || !bytes.Equal(made, half) || !bytes.Equal(xor(made, k.half), k.password) {
 		t.Fatalf("the copy and the answer do not make the password with the agent's half: %v", err)
 	}

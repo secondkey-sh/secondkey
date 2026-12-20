@@ -420,8 +420,7 @@ func keyMoveServer(f *client.Front, args []string, force bool) error {
 	if moved && leftover {
 		// What this Mac keeps of it goes too, as when the administrator's step runs inside this
 		// command. The broker deletes only this Mac's own key of that name.
-		rep, err := f.Call(&client.AgentRequest{Op: "key.delete", Key: from}, true)
-		if err := agentErr(rep, err); err != nil {
+		if _, err := lastStep(f, "delete", from); err != nil {
 			fmt.Printf("key %s is out of the policy, but this Mac still has it (%v). To delete it: secondkey key delete %s\n", from, err, from)
 		} else {
 			fmt.Printf("key %s had no other server, so it is deleted, here and on the broker.\n", from)
@@ -459,8 +458,7 @@ func keyMoveServer(f *client.Front, args []string, force bool) error {
 		// The server was the old key's only one: the key left the policy with it, and is of no
 		// use any more. Its chip key goes too, as secondkey key delete does.
 		if len(fk.Hosts) == 1 {
-			rep, err := f.Call(&client.AgentRequest{Op: "key.delete", Key: from}, true)
-			if err := agentErr(rep, err); err != nil {
+			if _, err := lastStep(f, "delete", from); err != nil {
 				fmt.Printf("key %s is out of the policy, but this Mac still has it (%v). To delete it: secondkey key delete %s\n", from, err, from)
 			} else {
 				fmt.Printf("key %s had no other server, so it is deleted, here and on the broker.\n", from)

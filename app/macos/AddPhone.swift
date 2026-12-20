@@ -11,7 +11,7 @@ enum Phone {
     // A phone's name as the command takes it: up to 32 letters, digits, dots, dashes and
     // underscores.
     static func validName(_ s: String) -> Bool {
-        s.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$", options: .regularExpression) != nil
+        Check.whole(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
     }
 
     // The command that pairs a phone called name, as root, in a terminal. Once the Mac accepts
@@ -72,7 +72,7 @@ struct AddPhoneSheet: View {
                             .buttonStyle(.borderedProminent)
                             .disabled(!Phone.validName(name) || taken)
                         Text("2. On the iPhone, open the SecondKey app and scan the code in the Terminal window. The phone must be able to reach this Mac.")
-                        Text("3. The Terminal window and the app now each show a short code. If they are the same, answer y.")
+                        Text("3. The Terminal window and the app now each show a code of five groups. If they are the same, answer y. If the app shows only three groups, answer n and update the app first.")
                         Text("4. On the Passkeys page (the code on the right leads there), find the iPhone with that same code and tap Allow with passkey. "
                             + "The Terminal window then says this Mac accepts the phone.")
                         Text("5. For each key kept only with your passkeys, the window then asks a one-minute unlock. Approve each with your passkey: "

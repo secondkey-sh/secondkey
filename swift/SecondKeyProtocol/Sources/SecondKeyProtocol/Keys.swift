@@ -53,10 +53,14 @@ public enum PhoneError: Error, Equatable {
 }
 
 /// The code a person compares between the app, the Mac's terminal and the Passkeys page: the
-/// approval key and the box key, named as one.
+/// approval key and the box key, named as one. Five groups of four hex digits, such as
+/// 1a2b-3c4d-5e6f-7a8b-9c0d, as `passkey.Code` writes them. Show all five, and leave them one
+/// word, so that nobody compares less. A Mac from before shows the first three only: the app
+/// must then ask to update SecondKey on the Mac, not to compare three.
 public func phoneCode(approvalKey: Data, boxKey: Data) -> String {
-    let hash = SHA256.hash(data: approvalKey + boxKey)
-    let hex = hash.prefix(6).map { String(format: "%02x", $0) }.joined()
-    let a = hex.startIndex, b = hex.index(a, offsetBy: 4), c = hex.index(b, offsetBy: 4)
-    return "\(hex[a..<b])-\(hex[b..<c])-\(hex[c...])"
+    let hash = Array(SHA256.hash(data: approvalKey + boxKey))
+    return (0..<5).map { String(format: "%02x%02x", hash[2 * $0], hash[2 * $0 + 1]) }.joined(separator: "-")
 }
+
+/// The first three groups of a code: all there was of one before.
+func shortCode(_ code: String) -> String { code.split(separator: "-").prefix(3).joined(separator: "-") }

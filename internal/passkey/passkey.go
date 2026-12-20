@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/fxamacker/cbor/v2"
 )
@@ -197,6 +198,36 @@ func VerifyAssertion(rp RP, challenge []byte, cred *Credential, as *Assertion) (
 // Fingerprint is a short code for a passkey that a person can compare by eye.
 func Fingerprint(c *Credential) string {
 	sum := sha256.Sum256(c.PublicKey)
-	h := hex.EncodeToString(sum[:6])
-	return h[0:4] + "-" + h[4:8] + "-" + h[8:12]
+	return Code(sum[:])
 }
+
+// codeGroups is how many groups of four hex digits a code has: 80 bits of the hash. A code is
+// all a person goes by when they vouch for a key, so nobody may be able to search for another
+// key that shows the same one. Three groups, as codes had before, were too few for that.
+const codeGroups = 5
+
+// Code writes the start of a hash as a person compares it: five groups of four hex digits, such
+// as 1a2b-3c4d-5e6f-7a8b-9c0d. hash is at least ten bytes. Every code SecondKey shows is
+// written here, or in the same way in Swift.
+func Code(hash []byte) string {
+	out := make([]string, codeGroups)
+	for i := range out {
+		out[i] = hex.EncodeToString(hash[2*i : 2*i+2])
+	}
+	return strings.Join(out, "-")
+}
+
+// ShortCode is the code as it was before it had five groups: its first three. It is for what an
+// older SecondKey saved, sends or expects, and for naming something to take away. It is never
+// enough to accept a key by.
+func ShortCode(code string) string {
+	const short = 3*5 - 1
+	if len(code) < short {
+		return code
+	}
+	return code[:short]
+}
+
+// CodeNames says whether name, from a person or an older SecondKey, names the thing with this
+// code: the whole code, or its first three groups. Not for accepting a key: see ShortCode.
+func CodeNames(name, code string) bool { return name == code || name == ShortCode(code) }

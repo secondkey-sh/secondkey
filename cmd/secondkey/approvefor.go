@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/secondkey-sh/secondkey/internal/client"
+	"github.com/secondkey-sh/secondkey/internal/ownfile"
 )
 
 // secondkey approve-for: let this Mac's Touch ID approve the requests of a Mac that has another
@@ -36,7 +36,7 @@ func approveForCmd(args []string) error {
 	home := client.TrustHome()
 	path := filepath.Join(home, "config.toml")
 	read := func() (*client.Config, string, error) {
-		b, err := os.ReadFile(path)
+		b, _, err := ownfile.Read(path)
 		if errors.Is(err, os.ErrPermission) {
 			return nil, "", fmt.Errorf("%s belongs to the local agent's account. Run it with sudo: sudo secondkey approve-for %s", path, strings.Join(args, " "))
 		}
@@ -103,13 +103,15 @@ func approveForCmd(args []string) error {
 
 2. Here, in the SecondKey app, Settings: turn on "Approve unlocks on this Mac with Touch ID" if it
    is off. It shows a code. On your phone, open that Mac's approval page, Passkeys: under
-   "Touch ID on the Mac" it shows %s with a code. If it is the same code, tap Allow with passkey.
+   "Touch ID on the Mac" it shows %s with a code. If it is the same code, all five groups, tap
+   Allow with passkey. If one of them shows only three groups, it runs an older SecondKey: update
+   that Mac first.
 
 3. On the Mac with that broker again:
 
    sudo secondkey trust add
 
-   and say yes when it shows that same code.
+   and say yes when it shows that same code, all five groups.
 `, broker, name, name, c.PubkeyLine(), name)
 		return nil
 	case args[0] == "remove" && len(args) == 2:
@@ -149,21 +151,11 @@ func writeConfig(home, path, text string) error {
 	if _, err := toml.Decode(text, &cfg); err != nil {
 		return fmt.Errorf("the change would damage %s, so nothing was changed: %v", path, err)
 	}
-	st, err := os.Stat(path)
+	_, st, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, []byte(text), st.Mode().Perm()); err != nil {
-		return err
-	}
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
-		if err := os.Chown(tmp, int(sys.Uid), int(sys.Gid)); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-	}
-	return os.Rename(tmp, path)
+	return ownfile.Replace(path, []byte(text), st.Mode(), st, nil)
 }
 
 // restartAgent starts the local agent again so that it reads its config. A key that is

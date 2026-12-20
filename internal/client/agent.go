@@ -138,6 +138,9 @@ type KeyAgent struct {
 	// broker last listed them (macs.go). approver: the broker says a passkey allowed this
 	// Mac's Touch ID keys; touchWarned: what was last logged about that, to say it once.
 	others map[string]otherRequest
+	// otherEph: for each of those, the ephemeral key of this Mac's copy that the last prompt
+	// named: the chip answered for that one.
+	otherEph map[string][]byte
 	// approved: what this Mac's Touch ID approved for other Macs since the agent started,
 	// newest first, for the app to show.
 	approved    []AgentApproved
@@ -269,19 +272,15 @@ func (c *Client) RunAgent(ctx context.Context) error {
 				return
 			}
 			uid, pid, err := peerCred(uc)
-			if err != nil || !a.allowed[uid] {
+			var side agent.ExtendedAgent
+			if err == nil {
+				side = a.connFor(uid, pid)
+			}
+			if side == nil {
 				a.logf("refused a connection from user id %d", uid)
 				return
 			}
-			ac := &agentConn{a: a, peer: pid}
-			// Read now, while the caller waits on the connection, so that its id cannot have
-			// passed to another process yet.
-			if p, err := readProc(pid); err == nil {
-				ac.peerStart = p.start
-			} else {
-				ac.peer = 0
-			}
-			_ = agent.ServeAgent(ac, conn)
+			_ = agent.ServeAgent(side, conn)
 		}()
 	}
 }
@@ -515,6 +514,9 @@ func (a *KeyAgent) begin(key, duration, reason string, hosts []string, who *anch
 	if err != nil {
 		return "", false, fmt.Errorf("no enclave key %q on this machine", key)
 	}
+	// Before it is sent and remembered: the approval signs the reason, the signer takes none
+	// with hidden characters, and an emoji's joiner is no reason to refuse a request.
+	reason = wire.PlainText(reason)
 	var want time.Duration
 	if duration != "" {
 		if want, err = time.ParseDuration(duration); err != nil || want < time.Second {
@@ -666,6 +668,11 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	if v.Status != "approved" || v.Grant == nil {
 		return fmt.Errorf("%w: %s", ErrDenied, v.Status)
 	}
+	if v.Grant.Proof == nil && v.Grant.Sealed == "" && v.Grant.Left == 0 {
+		// Nothing to check and nothing to refuse: it ended while this Mac was away, and the
+		// signer gives a half only for an unlock that is live.
+		return fmt.Errorf("%w: the unlock was approved and ended before this Mac fetched it; ask again", ErrDenied)
+	}
 	// Until this returns the grant is live at the broker and not yet held here; sync must not
 	// take that for a grant left over from before.
 	a.mu.Lock()
@@ -700,11 +707,11 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	if err != nil && ok.Mac != nil {
 		// A key kept with passkeys, approved on another Mac: the copy this agent locked to
 		// that Mac's Touch ID, opened with what its chip answered.
-		got, err = a.openMacCopy(p, ok.Mac.BoxKey, v.Grant.Answer, box)
+		got, err = a.openMacCopy(p, ok.Mac.BoxKey, v.Grant, box)
 	}
 	if err != nil && ok.Phone != nil {
 		// The same, approved with Face ID on a phone: the copy locked to the phone's box key.
-		got, err = a.openMacCopy(p, ok.Phone.BoxKey, v.Grant.Answer, box)
+		got, err = a.openMacCopy(p, ok.Phone.BoxKey, v.Grant, box)
 	}
 	if err != nil && ok.Approver == TouchIDApprover {
 		// A key kept with passkeys: the copy this agent locked to the Mac's Touch ID, opened
@@ -747,6 +754,9 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	if err := a.c.settleHalves(p.key, which); err != nil {
 		a.logf("key %s: could not tidy its half on disk: %v", p.key, err)
 	}
+	// It opened on an approval checked here: from now on it counts as in use, whatever the
+	// broker says (destroy.go).
+	a.c.keyInUse(p.key)
 	// How long, for which servers and for which users come from the signed text. The broker
 	// can only make the time shorter.
 	left := min(time.Duration(v.Grant.Left)*time.Second, ok.For)
@@ -884,6 +894,8 @@ type agentConn struct {
 	// peer: the process that connected, and when it started. 0 when it could not be read.
 	peer      int
 	peerStart int64
+	// root: the kernel says the caller is root (destroy.go).
+	root bool
 }
 
 // chain is the caller's ancestry, or nil if the process that connected is gone.
@@ -1370,6 +1382,9 @@ type AgentKey struct {
 	Accounts map[string]string `json:"accounts,omitempty"`
 	// Cloud: for a key for a cloud account, which, and what this Mac keeps under it.
 	Cloud *AgentCloud `json:"cloud,omitempty"`
+	// NeedsAdmin: deleting or replacing the key, or the access key it keeps, is for an
+	// administrator (destroy.go).
+	NeedsAdmin bool `json:"needs_admin,omitempty"`
 }
 
 // policyFrom copies how the policy has the key from the broker's view of it: open only, by
@@ -1402,6 +1417,8 @@ type AgentPending struct {
 
 type AgentReply struct {
 	Error string `json:"error,omitempty"`
+	// NeedsAdmin, with an error: nothing was done, and root may have it done (destroy.go).
+	NeedsAdmin bool `json:"needs_admin,omitempty"`
 	// Warning: the operation was done, with something the person should know.
 	Warning string     `json:"warning,omitempty"`
 	ID      string     `json:"id,omitempty"`
@@ -1630,6 +1647,11 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 	case "key.create", "key.rotate":
 		// The key is made here, by the agent, because the chip ties a key to where it was made:
 		// one made from a login session is refused inside a service, and the other way round.
+		if in.Op == "key.rotate" {
+			if no := a.refuseDestroy(in.Op, in.Key, ac); no != nil {
+				return *no
+			}
+		}
 		v, err := a.c.KeyCreate(in.Key, in.Op == "key.rotate")
 		if err != nil {
 			return AgentReply{Error: err.Error()}
@@ -1651,6 +1673,9 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 	case "cloud.who":
 		return a.cloudWho(in)
 	case "cloud.remove":
+		if no := a.refuseDestroy(in.Op, in.Key, ac); no != nil {
+			return *no
+		}
 		return a.cloudRemove(in.Key)
 	case "cloud.creds":
 		return a.cloudCreds(in.Key, ac, true)
@@ -1664,6 +1689,9 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 		a.logf("this Mac is now called %q on the person's other Macs", in.Name)
 		return AgentReply{Status: "named"}
 	case "key.delete":
+		if no := a.refuseDestroy(in.Op, in.Key, ac); no != nil {
+			return *no
+		}
 		a.mu.Lock()
 		for _, h := range a.held {
 			if h.name == in.Key {
@@ -1721,7 +1749,7 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		for _, m := range a.c.LocalKeys() {
-			k := AgentKey{KeyMeta: *m, Accounts: a.gitAccountsLocked(m), Cloud: a.c.agentCloud(m)}
+			k := AgentKey{KeyMeta: *m, Accounts: a.gitAccountsLocked(m), Cloud: a.c.agentCloud(m), NeedsAdmin: a.needsAdmin(m.Name)}
 			if _, err := os.Stat(a.c.keyPath(m.Name, "half")); err == nil {
 				k.Half = true
 			}

@@ -4,25 +4,26 @@
  "site": "https://mac.example.ts.net",
  "touch_id": {
   "state": "allowed",
-  "code": "a1b2-c3d4-e5f6"
+  "code": "a1b2-c3d4-e5f6-0718-293a"
  },
  "accepts": [
   {
    "approver": "owner",
-   "code": "4F2A-91C7"
+   "code": "4f2a-91c7-0b3d-5e6f-7a81"
   },
   {
    "approver": "second-phone",
-   "code": "B03D-77E1"
+   "code": "b03d-77e1-c25a-9f04-16de"
   },
   {
-   "approver": "Face ID on ivans-iphone",
-   "code": "1a2b-3c4d-5e6f"
+   "approver": "Face ID on anns-iphone",
+   "code": "1a2b-3c4d-5e6f-7a8b-9c0d"
   }
  ],
  "keys": [
   {
    "name": "home",
+   "needs_admin": true,
    "open_only": true,
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEhome",
    "fingerprint": "SHA256:hOmEfIxTuRe0000000000000000000000000000000",
@@ -50,6 +51,7 @@
   },
   {
    "name": "prod",
+   "needs_admin": true,
    "added": [
     "db-1"
    ],
@@ -112,7 +114,7 @@
    "kept": "passkeys",
    "split": true,
    "touch_id": "next",
-   "phones_next": ["ivans-iphone"]
+   "phones_next": ["anns-iphone"]
   },
   {
    "name": "staging",
@@ -135,29 +137,30 @@
    "kept": "signer"
   },
   {
-   "name": "netbird",
+   "name": "office",
+   "needs_admin": true,
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEhome",
    "fingerprint": "SHA256:hOmEfIxTuRe0000000000000000000000000000000",
    "hosts": [
     {
-     "name": "Hetzner-Netbird",
-     "address": "10.200.131.174",
+     "name": "office-vpn",
+     "address": "203.0.113.11",
      "port": 22,
      "users": [
       "root"
      ]
     },
     {
-     "name": "Hetzner-NetbirdProxy",
-     "address": "10.100.100.93",
+     "name": "office-vpn-proxy",
+     "address": "203.0.113.12",
      "port": 22,
      "users": [
       "ubuntu"
      ]
     },
     {
-     "name": "Hetzner-PublicReverseProxy",
-     "address": "2.28.109.113",
+     "name": "office-web",
+     "address": "203.0.113.80",
      "port": 22,
      "users": [
       "root"
@@ -175,10 +178,11 @@
    "kept": "passkeys",
    "split": true,
    "touch_id": "next",
-   "phones_next": ["ivans-iphone"]
+   "phones_next": ["anns-iphone"]
   },
   {
    "name": "github",
+   "needs_admin": true,
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEgit",
    "fingerprint": "SHA256:gItHuBfIxTuRe000000000000000000000000000000",
    "hosts": [
@@ -203,6 +207,7 @@
   },
   {
    "name": "aws-prod",
+   "needs_admin": true,
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLEaws",
    "fingerprint": "SHA256:aWsFiXtUrE0000000000000000000000000000000",
    "hosts": [
@@ -233,6 +238,7 @@
   },
   {
    "name": "release",
+   "needs_admin": true,
    "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEXAMPLErelease",
    "fingerprint": "SHA256:rElEaSeFiXtUrE00000000000000000000000000",
    "hosts": [
@@ -304,7 +310,7 @@
   "telegram": false,
   "ntfy_kept": true,
   "apps": [
-   "ivans-iphone"
+   "anns-iphone"
   ],
   "phones": [
    {

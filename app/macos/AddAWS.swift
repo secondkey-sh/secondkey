@@ -45,7 +45,7 @@ final class AddAWSState: ObservableObject {
     // again, and it is its check that counts.
     func problem() -> String? {
         let id = keyID.trimmingCharacters(in: .whitespaces)
-        if id.range(of: "^[A-Z0-9]{16,128}$", options: .regularExpression) == nil {
+        if !Check.whole(id, "^[A-Z0-9]{16,128}$") {
             return "That is not an access key id. It is 20 capital letters and digits, and begins with AKIA."
         }
         if id.hasPrefix("ASIA") {
@@ -54,10 +54,10 @@ final class AddAWSState: ObservableObject {
         let sec = secret.trimmingCharacters(in: .whitespaces)
         if sec.isEmpty || sec.contains(" ") { return "Give the secret access key: one line with no spaces." }
         if !Check.name(name) { return "A key's name is letters, digits, dot, dash and underscore." }
-        if region.range(of: "^[a-z]{2}-[a-z]+-[0-9]$", options: .regularExpression) == nil {
+        if !Check.whole(region, "^[a-z]{2}-[a-z]+-[0-9]$") {
             return "Write the region like eu-central-1."
         }
-        if !role.isEmpty && role.range(of: "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128}$", options: .regularExpression) == nil {
+        if !role.isEmpty && !Check.whole(role, "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128}$") {
             return "A role's ARN looks like arn:aws:iam::123456789012:role/NAME."
         }
         return nil
@@ -135,6 +135,7 @@ struct AddAWSSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(replacing
                  ? "The access key kept under \(s.name) is replaced by this one. It must be for the same AWS account."
+                   + (key?.needsAdmin == true ? " Forgetting the one it keeps now asks for an administrator, once AWS has taken this one." : "")
                  : "A key in this Mac's chip that keeps an access key of an IAM user. The aws command, Terraform and the AWS SDKs get "
                    + "credentials from it only while it is unlocked, with Touch ID or your phone. AWS is asked which account the "
                    + "access key is for, so there is no account number to type.")
@@ -273,16 +274,13 @@ struct AddAWSSheet: View {
                 // The plan names the key and the account, and nothing of the access key.
                 let plan = AWSPlan(keys: [.init(name: s.name, users: ["aws"], max_ttl: "1h",
                                                 servers: [.init(name: server, address: "sts.amazonaws.com", port: 443)])])
-                let dir = (s.planPath as NSString).deletingLastPathComponent
-                try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                let enc = JSONEncoder()
-                enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try enc.encode(plan).write(to: URL(fileURLWithPath: s.planPath), options: .atomic)
                 if key == nil {
                     // Into the policy, as an administrator: the one step that changes what can be asked for.
-                    try store.runAsAdmin(store.forThisAgent(["admin", "key", "import", s.planPath]),
+                    try store.importPlan(plan, path: s.planPath,
                                          prompt: "SecondKey wants to add a key for AWS account \(c.account) to its policy, called \(s.name).")
                     await store.refresh()
+                } else {
+                    try store.writePlan(plan, path: s.planPath)
                 }
             } catch {
                 s.error = error.localizedDescription
@@ -297,7 +295,15 @@ struct AddAWSSheet: View {
         }
 
         s.doing = "Storing the access key…"
-        let stored = await call(s.request("cloud.add", key: s.name))
+        var stored = await call(s.request("cloud.add", key: s.name))
+        if case .success(let rep) = stored, rep.needsAdmin == true {
+            // It keeps another access key, which goes only for an administrator.
+            do { try store.agentAdmin("forget-access-key", s.name) } catch {
+                s.error = error.localizedDescription
+                return
+            }
+            stored = await call(s.request("cloud.add", key: s.name))
+        }
         if let e = failed(stored) { s.error = e; return }
         if case .success(let rep) = stored, let c = rep.cloud {
             (s.account, s.identity) = (c.account, c.identity ?? s.identity)

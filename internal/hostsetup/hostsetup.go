@@ -126,19 +126,61 @@ func UsersKeyScript(users []string, key, line, comment, host string) (string, er
 	w("#!/bin/sh")
 	w("# SecondKey enclave key %q for %s. Run as root, or as the one user. Safe to run again.", key, host)
 	w("# One line in authorized_keys per user; sshd's configuration is not touched.")
-	w("set -eu")
-	w("for u in %s; do", strings.Join(users, " "))
-	w("  home=$(eval echo \"~$u\")")
-	w("  install -d -m 700 -o \"$u\" \"$home/.ssh\"")
-	w("  f=\"$home/.ssh/authorized_keys\"")
-	w("  touch \"$f\"")
-	dropLines(w, comment, key, blob)
-	w("  printf '%%s\\n' '%s' >> \"$f.new\"", line)
-	w("  chown \"$u\" \"$f.new\"")
-	w("  chmod 600 \"$f.new\"")
-	w("  mv \"$f.new\" \"$f\"")
-	w("done")
+	asEachUser(w, users, func() {
+		w("[ -d \"$home\" ] || { echo \"$u: there is no home folder $home. Make it, then run this again\" >&2; exit 1; }")
+		w("[ -d \"$home/.ssh\" ] || mkdir \"$home/.ssh\"")
+		w("chmod 700 \"$home/.ssh\"")
+		w("f=\"$home/.ssh/authorized_keys\"")
+		w("touch \"$f\"")
+		dropLines(w, comment, key, blob)
+		w("printf '%%s\\n' '%s' >> \"$f.new\"", line)
+		w("chmod 600 \"$f.new\"")
+		w("mv -f \"$f.new\" \"$f\"")
+	})
 	return b.String(), nil
+}
+
+// asEachUser writes the part of a script that does the same work for each user, as that user.
+//
+// The work is in the user's own home, where the user can put a link to any file of root's at any
+// moment, so root must do none of it: no look at the folder beforehand holds until the write.
+// Root only starts a shell as the user, with the first of the tools there is, and the rights of
+// the user are all that shell has. The account may have no login shell (nologin), so the shell
+// is always /bin/sh. With no such tool, or an account that cannot be reached, nothing is done
+// for that user and the script fails; root never does it instead.
+//
+// The work goes to that shell on its standard input, from a quoted here-document, so it is read
+// by one shell only and nothing in it needs quoting twice. Only the user's name, which is a plain
+// one, and the account's number are put in a command.
+func asEachUser(w func(string, ...any), users []string, work func()) {
+	w("set -eu")
+	w("cd /")
+	w("PATH=$PATH:/usr/sbin:/sbin")
+	w("as_user() { # USER: runs what is on standard input as USER")
+	w("  uid=$(id -u \"$1\") || return 1")
+	w("  do=\"exec /bin/sh -s -- $1 $uid\"")
+	w("  if [ \"$(id -u)\" = \"$uid\" ]; then /bin/sh -c \"$do\"")
+	w("  elif [ \"$(id -u)\" != 0 ]; then echo \"run this as root, or as $1\" >&2; return 1")
+	w("  elif command -v runuser >/dev/null 2>&1; then runuser -s /bin/sh -c \"$do\" \"$1\"")
+	w("  elif [ \"$(uname -s)\" = Linux ] && command -v su >/dev/null 2>&1; then su -s /bin/sh -c \"$do\" \"$1\"")
+	w("  elif command -v sudo >/dev/null 2>&1; then sudo -n -u \"$1\" -- /bin/sh -c \"$do\"")
+	w("  # A BSD's su has no option for the shell; with -m it starts the one in SHELL.")
+	w("  elif [ \"$(uname -s)\" != Linux ] && command -v su >/dev/null 2>&1; then SHELL=/bin/sh su -m \"$1\" -c \"$do\"")
+	w("  else echo \"there is no runuser, su or sudo here to become $1 with. Log in as $1 and run this there\" >&2; return 1")
+	w("  fi")
+	w("}")
+	w("left=")
+	w("for u in %s; do", strings.Join(users, " "))
+	w("as_user \"$u\" <<'SECONDKEY_EOF' || left=\"$left $u\"")
+	w("set -eu")
+	w("umask 077")
+	w("u=$1")
+	w("[ \"$(id -u)\" = \"$2\" ] || { echo \"could not become $u\" >&2; exit 1; }")
+	w("home=$(eval echo \"~$u\")")
+	work()
+	w("SECONDKEY_EOF")
+	w("done")
+	w("[ -z \"$left\" ] || { echo \"SecondKey: not done for$left\" >&2; exit 1; }")
 }
 
 // dropLines writes the awk that copies $f to $f.new without this Mac's line for the key: the one
@@ -149,7 +191,9 @@ func UsersKeyScript(users []string, key, line, comment, host string) (string, er
 // backslashes in them; joining "" to the field makes awk compare text, not numbers. No
 // "|| true": if awk fails the script stops here, before the file is replaced.
 func dropLines(w func(string, ...any), mark, key, blob string) {
-	w("  SECONDKEY_MARK='%s' SECONDKEY_OLD='%s' SECONDKEY_BLOB='%s' awk '"+
+	// Left by a run that was cut short, perhaps as another account.
+	w("rm -f \"$f.new\"")
+	w("SECONDKEY_MARK='%s' SECONDKEY_OLD='%s' SECONDKEY_BLOB='%s' awk '"+
 		"{ m = ($NF \"\") } "+
 		"m == ENVIRON[\"SECONDKEY_MARK\"] { next } "+
 		"m == ENVIRON[\"SECONDKEY_OLD\"] && index(\" \" $0 \" \", \" \" ENVIRON[\"SECONDKEY_BLOB\"] \" \") { next } "+
@@ -192,17 +236,15 @@ func UsersKeyRemoveScript(users []string, key, mark, blob, host string) (string,
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	w("#!/bin/sh")
 	w("# SecondKey: take this Mac's line for key %q off %s. Run as root, or as the one user.", key, host)
-	w("set -eu")
-	w("for u in %s; do", strings.Join(users, " "))
-	w("  home=$(eval echo \"~$u\")")
-	w("  f=\"$home/.ssh/authorized_keys\"")
-	w("  [ -f \"$f\" ] || continue")
-	dropLines(w, mark, key, blob)
-	w("  if cmp -s \"$f\" \"$f.new\"; then rm -f \"$f.new\"; echo \"$u: no line of this key\"; continue; fi")
-	w("  chown \"$u\" \"$f.new\"")
-	w("  chmod 600 \"$f.new\"")
-	w("  mv \"$f.new\" \"$f\"")
-	w("  echo \"$u: line removed\"")
-	w("done")
+	asEachUser(w, users, func() {
+		w("f=\"$home/.ssh/authorized_keys\"")
+		w("[ ! -d \"$home/.ssh\" ] || [ -x \"$home/.ssh\" ] || { echo \"$u: $u may not look in $home/.ssh\" >&2; exit 1; }")
+		w("[ -f \"$f\" ] || exit 0")
+		dropLines(w, mark, key, blob)
+		w("if cmp -s \"$f\" \"$f.new\"; then rm -f \"$f.new\"; echo \"$u: no line of this key\"; exit 0; fi")
+		w("chmod 600 \"$f.new\"")
+		w("mv -f \"$f.new\" \"$f\"")
+		w("echo \"$u: line removed\"")
+	})
 	return b.String(), nil
 }

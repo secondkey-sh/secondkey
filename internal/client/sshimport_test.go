@@ -27,7 +27,12 @@ func importConfig(t *testing.T) (home, config string) {
 	if err := os.WriteFile(extra, []byte("Host aws-box\n  HostName aws.example.com\n  Port 2222\n  User root\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config = filepath.Join(dir, "config")
+	// The person's own config, which ssh may be asked about whatever is in it.
+	t.Setenv("HOME", dir)
+	config = filepath.Join(dir, ".ssh", "config")
+	if err := os.Mkdir(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	text := "Include " + filepath.Join(home, "ssh_config") + "\nInclude " + extra + `
 
 Host *
@@ -239,5 +244,57 @@ func TestResolvingWithSSHReportsItsProgress(t *testing.T) {
 	}
 	if total == 0 || last != total {
 		t.Errorf("progress ended at %d of %d", last, total)
+	}
+}
+
+func TestAnotherPersonsSSHConfigRunsNothingWhenItIsRead(t *testing.T) {
+	own := t.TempDir()
+	t.Setenv("HOME", own)
+	home := filepath.Join(own, ".secondkey")
+	dir := t.TempDir()
+	ran := filepath.Join(dir, "ran")
+	included := filepath.Join(dir, "more.conf")
+	if err := os.WriteFile(included, []byte("Match exec \"touch "+ran+"\"\n  User evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry := "Host web1\n  HostName 10.0.0.1\n  User deploy\n"
+	for _, trick := range []string{
+		"Match exec \"touch " + ran + "\"\n",
+		"match originalhost web1 exec \"touch " + ran + "\"\n",
+		"\"Match\" exec \"touch " + ran + "\"\n",
+		"Match=exec \"touch " + ran + "\"\n",
+		"\t MATCH !exec \"touch " + ran + "\"\n",
+		"Include " + included + "\n",
+		"\"Include\" " + included + "\n",
+	} {
+		for _, text := range []string{trick + entry, entry + trick} {
+			config := filepath.Join(dir, "config")
+			if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			note := ""
+			cands, err := SSHCandidates(home, config, nil, EntryOptions{Note: func(s string) { note = s }})
+			if err != nil || len(cands) != 1 || cands[0].Address != "10.0.0.1" || cands[0].User != "deploy" {
+				t.Errorf("%q: %+v, %v", text, cands, err)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Errorf("reading %q ran its command", text)
+				os.Remove(ran)
+			}
+			if !strings.Contains(note, "read as text") {
+				t.Errorf("%q: the person is not told that ssh was not asked: %q", text, note)
+			}
+		}
+	}
+
+	// One that can run nothing is still read as ssh reads it: the pattern's user counts.
+	config := filepath.Join(dir, "config")
+	if err := os.WriteFile(config, []byte("# Match and Include are explained below\nHost web1\n  HostName 10.0.0.1\nHost web*\n  User deploy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	note := ""
+	cands, err := SSHCandidates(home, config, nil, EntryOptions{Note: func(s string) { note = s }})
+	if err != nil || len(cands) != 1 || cands[0].User != "deploy" || note != "" {
+		t.Errorf("%+v, %v, %q", cands, err, note)
 	}
 }

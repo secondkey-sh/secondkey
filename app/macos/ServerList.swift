@@ -141,6 +141,10 @@ struct ServerRecord: Decodable, Identifiable {
     let users: [String]
     let generated: Int
     let entries: [ServerEntry]?
+    // Why SecondKey leaves the name out of its ssh_config: it means another place on this Mac.
+    // held_at is the address to say yes to.
+    var held: String?
+    var held_at: String?
     var id: String { name }
 }
 
@@ -449,6 +453,7 @@ struct ServerPane: View {
                         Label(w, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
                     }
                     ServerWritten(server: r, generatedFile: s.generatedFile)
+                    if r.held != nil { ServerUseName(server: r) { await s.load(socket: store.client.path) } }
                 }
             }
         }
@@ -546,8 +551,47 @@ struct RotateKeyButton: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("The old key stops working at once. You confirm the new one with your passkey, then put it on \(server) with your own ssh, "
-                    + "which is checked first.")
+                    + "which is checked first." + (key.needsAdmin == true ? " This asks for an administrator." : ""))
             }
+    }
+}
+
+// For a server whose name means another place on this Mac: SecondKey takes the name only after a
+// yes to the address shown. The same as `secondkey servers use`, which refuses another address.
+struct ServerUseName: View {
+    @EnvironmentObject var store: Store
+    let server: ServerRecord
+    let done: () async -> Void
+    @State private var asking = false
+    @State private var working = false
+    @State private var failed: String?
+
+    private var at: String { server.held_at ?? "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Until you say yes, ssh \(server.name) goes where it did before, not through SecondKey. If you did not add this server, leave it: somebody else may have changed what the broker says.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Use this name for \(at)…") { asking = true }.disabled(working || at.isEmpty)
+                if working { ProgressView().controlSize(.small) }
+            }
+            if let failed { Text(failed).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+        }
+        .confirmationDialog("Send \(server.name) to \(at)?", isPresented: $asking) {
+            Button("Use the Name") { Task { await use() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("On this Mac \(server.held ?? "the name means another place"). From then on ssh, git and other programs go to \(at) when they are told \(server.name).")
+        }
+    }
+
+    private func use() async {
+        working = true
+        defer { working = false }
+        let r = await Program.run(["servers", "use", server.name, "--at", at], socket: store.client.path, timeout: 60)
+        failed = r.ok ? nil : (r.output.isEmpty ? "The name could not be changed." : r.output)
+        await done()
     }
 }
 
@@ -564,6 +608,7 @@ struct ServerWritten: View {
         let entries = server.entries ?? []
         // Entries of the person's own that mix with SecondKey's or go around it.
         let warnings = entries.filter { $0.clash == true || $0.alias != server.name + "-old" }
+        if server.held != nil { return "its name is already taken here" }
         if server.generated == 0 { return "not in SecondKey's ssh_config yet" }
         let clash = warnings.filter { $0.clash == true }.count, around = warnings.count - clash
         if clash > 0 { return "your own entry of the same name mixes with SecondKey's" }
@@ -576,6 +621,8 @@ struct ServerWritten: View {
             record("building.columns", "In the broker's policy", nil, .secondary)
             if server.generated > 0 {
                 record("doc.text", "\(short(generatedFile)):\(server.generated)", "SecondKey's own, rewritten as keys change", .secondary)
+            } else if let why = server.held {
+                record("hand.raised", "Left out of SecondKey's ssh_config", why.replacingOccurrences(of: NSHomeDirectory() + "/", with: "~/"), .orange)
             } else {
                 record("doc.text", "Not in SecondKey's ssh_config yet", "it is written when the key is confirmed", .orange)
             }
@@ -584,7 +631,9 @@ struct ServerWritten: View {
     }
 
     @ViewBuilder private func entry(_ e: ServerEntry) -> some View {
-        if e.clash == true {
+        if server.held != nil, e.alias == server.name {
+            record("person", "\(short(e.file)):\(e.line) as \(e.alias)", "where the name goes now", .secondary)
+        } else if e.clash == true {
             record("exclamationmark.triangle", "\(short(e.file)):\(e.line) as \(e.alias)",
                    "the same name as SecondKey's entry, so the two mix: rename it \(e.alias)-old", .orange)
         } else if e.alias == server.name + "-old" {

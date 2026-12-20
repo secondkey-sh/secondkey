@@ -86,6 +86,9 @@ func cmdSSH(args []string) error {
 		return fmt.Errorf("%s is reached by more than one key (%s). Say which to unlock: secondkey ssh --key NAME %s", server, strings.Join(names, ", "), server)
 	}
 	name, _ := k.ServerName(server)
+	if held := client.Held(home, name); held != nil {
+		return errors.New(held.Text())
+	}
 	switch {
 	case k.Status == "missing":
 		return fmt.Errorf("key %s is declared but not made yet. Run: secondkey key create %s", k.Name, k.Name)

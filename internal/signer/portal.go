@@ -124,7 +124,7 @@ func (c *Core) homeLocked(s *session) wire.UIHome {
 		}
 		slices.Sort(k.Programs)
 		out.Keys = append(out.Keys, k)
-		state = append(state, fmt.Sprintf("k%s/%s/%t/%t/%s/%t/%d/%t/%t/%t/%t/%t/%t", k.Name, k.Status, k.Unlocked, k.Waiting, k.Grant, k.Online, k.Logins, k.Sealed, k.CanSeal, k.Split, k.Hold, k.HoldSoon, k.LonePasskey))
+		state = append(state, fmt.Sprintf("k%s/%s/%s/%t/%t/%s/%t/%d/%t/%t/%t/%t/%t/%t", k.Name, k.Status, k.Code, k.Unlocked, k.Waiting, k.Grant, k.Online, k.Logins, k.Sealed, k.CanSeal, k.Split, k.Hold, k.HoldSoon, k.LonePasskey))
 	}
 	for _, g := range c.liveGrantsLocked() {
 		if g.Mode != policy.ModeKey {
@@ -190,6 +190,7 @@ func (c *Core) passkeysLocked(s *session) wire.UIPasskeys {
 				p.Holds = append(p.Holds, ek.Name)
 			}
 		}
+		p.Phones, p.Macs = c.allowedByLocked([]*Passkey{k})
 		out.Passkeys = append(out.Passkeys, p)
 	}
 	c.trustLocked(&out)
@@ -535,11 +536,17 @@ func (c *Core) portalFinishLocked(s *session, ch *challenge, who string, evidenc
 		return done()
 	case "remove_passkey":
 		list := c.st.Approvers[who]
-		if c.passkeyByCodeLocked(who, ch.id) == nil || len(list) < 2 {
+		gone := c.passkeyByCodeLocked(who, ch.id)
+		if gone == nil || len(list) < 2 {
 			return 409, errBody("this passkey cannot be removed now; reload the page")
 		}
-		if err := c.log.Append("passkey_removed", map[string]any{"approver": who, "fingerprint": ch.id, "passkey": evidence}); err != nil {
+		phones, macs := c.allowedByLocked([]*Passkey{gone})
+		if err := c.log.Append("passkey_removed", map[string]any{"approver": who, "fingerprint": ch.id, "phones": phones, "macs": macs, "passkey": evidence}); err != nil {
 			return 500, errBody("%v", err)
+		}
+		c.disallowLocked(phones, macs)
+		if e := c.enrols[who]; e != nil && e.by == ch.id {
+			delete(c.enrols, who)
 		}
 		c.st.Approvers[who] = slices.DeleteFunc(list, func(k *Passkey) bool { return passkey.Fingerprint(&k.Credential) == ch.id })
 		for _, ek := range c.st.Keys {

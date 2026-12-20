@@ -103,7 +103,7 @@ func TestFaceIDOnAPhoneApprovesOnlyOnceAPasskeyAllowedItsKeys(t *testing.T) {
 
 	// Paired, with a code that root compared at the Mac, it is still told nothing and approves
 	// nothing.
-	if st, err := p.Status(); err != nil || st.Allowed || st.Code != p.Code() {
+	if st, err := p.Status(); err != nil || st.Allowed || st.FullCode != p.Code() {
 		t.Fatalf("status before a passkey allowed it: %+v %v", st, err)
 	}
 	if list, err := p.List("", 0); err != nil || len(list.Requests) != 0 {
@@ -207,7 +207,7 @@ func TestAPairingCodeWorksOnceForTenMinutesAndOnlyFromTheConsole(t *testing.T) {
 	_, err = thief.Enrol(pair.Token)
 	wantStatus(t, "the token under another name", err, 403)
 
-	if st, err := p.Enrol(pair.Token); err != nil || st.Allowed || st.Code != p.Code() {
+	if st, err := p.Enrol(pair.Token); err != nil || st.Allowed || st.FullCode != p.Code() {
 		t.Fatalf("pair: %+v %v", st, err)
 	}
 	if !f.logged("phone_code_issued") || !f.logged("phone_added") {
@@ -658,16 +658,16 @@ func TestAPhoneApprovesAKeyKeptWithPasskeysOnlyWithItsOwnCopyAndItsAnswerIsPasse
 	// from the signer makes the half.
 	var got wire.RequestView
 	f.call("GET", "/v1/requests/"+v.ID, nil, &got)
-	if got.Grant == nil || got.Grant.Answer == "" || got.Grant.Approver != "Face ID on iphone" {
+	if got.Grant == nil || got.Grant.AnswerKey == "" || got.Grant.Answer != "" || got.Grant.Approver != "Face ID on iphone" {
 		t.Fatalf("the asking Mac is given %+v", got.Grant)
 	}
-	sealed, _ := b64.DecodeString(got.Grant.Answer)
-	shared, err := sealbox.Open(priv, wire.MacAnswerInfo("ops-agent", "fleet", v.ID), sealed)
+	sealed, _ := b64.DecodeString(got.Grant.AnswerKey)
+	key, err := sealbox.Open(priv, wire.AnswerKeyInfo("ops-agent", "fleet", v.ID), sealed)
 	if err != nil {
 		t.Fatalf("the answer does not open with the request's one-time key: %v", err)
 	}
 	box, _ := b64.DecodeString(got.Grant.Sealed)
-	made, err := sealbox.OpenP256Shared(shared, p.BoxKey(), wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
+	made, err := sealbox.OpenP256Key(key, wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
 	if err != nil || !bytes.Equal(made, half) || !bytes.Equal(xor(made, k.half), k.password) {
 		t.Fatalf("the copy and the answer do not make the password with the agent's half: %v", err)
 	}
@@ -676,7 +676,7 @@ func TestAPhoneApprovesAKeyKeptWithPasskeysOnlyWithItsOwnCopyAndItsAnswerIsPasse
 	}
 	// Somebody with another one-time key, who took the answer on its way, opens nothing.
 	other, _ := ecdh.X25519().GenerateKey(bytes.NewReader(bytes.Repeat([]byte{9}, 64)))
-	if _, err := sealbox.Open(other, wire.MacAnswerInfo("ops-agent", "fleet", v.ID), sealed); err == nil {
+	if _, err := sealbox.Open(other, wire.AnswerKeyInfo("ops-agent", "fleet", v.ID), sealed); err == nil {
 		t.Fatal("the answer opens with a key that is not the request's")
 	}
 
@@ -730,7 +730,7 @@ func TestTheBrokerSaysWhichKeysAPhoneCannotApproveYetUntilItHoldsItsCopy(t *test
 	if status := f.resplitWith(k, id, phoneCopy(t, p.BoxKey(), "iphone", "fleet", &half)); status != 200 {
 		t.Fatalf("halves with the phone's copy: %d", status)
 	}
-	if w, v := waits(), fleet(); len(w) != 0 || !slices.Equal(v.Phones, []string{p.Code()}) {
+	if w, v := waits(), fleet(); len(w) != 0 || !slices.Equal(v.Phones, []string{p.Code()[:14], p.Code()}) {
 		t.Fatalf("with its copy: waits for %v, the Mac is told %v, want the code %s", w, v.Phones, p.Code())
 	}
 }
@@ -773,16 +773,16 @@ func TestAPhoneAPasskeyAllowedGetsItsCopyWhenAKeysHalfIsHandedToThePasskeys(t *t
 	}
 	var got wire.RequestView
 	f.call("GET", "/v1/requests/"+v.ID, nil, &got)
-	if got.Grant == nil || got.Grant.Answer == "" {
+	if got.Grant == nil || got.Grant.AnswerKey == "" || got.Grant.Answer != "" {
 		t.Fatalf("the asking Mac is given %+v", got.Grant)
 	}
-	sealed, _ := b64.DecodeString(got.Grant.Answer)
-	shared, err := sealbox.Open(priv, wire.MacAnswerInfo("ops-agent", "fleet", v.ID), sealed)
+	sealed, _ := b64.DecodeString(got.Grant.AnswerKey)
+	key, err := sealbox.Open(priv, wire.AnswerKeyInfo("ops-agent", "fleet", v.ID), sealed)
 	if err != nil {
 		t.Fatalf("the answer does not open with the request's one-time key: %v", err)
 	}
 	box, _ := b64.DecodeString(got.Grant.Sealed)
-	made, err := sealbox.OpenP256Shared(shared, p.BoxKey(), wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
+	made, err := sealbox.OpenP256Key(key, wire.TouchIDHalfInfo("ops-agent", "fleet"), box)
 	if err != nil || !bytes.Equal(xor(made, k.half), k.password) {
 		t.Fatalf("the signer's copy and the phone's answer do not make the password with the agent's half: %v", err)
 	}

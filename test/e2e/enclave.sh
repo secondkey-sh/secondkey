@@ -317,6 +317,16 @@ refused "which has no Include of SecondKey's file"         grep -qF "$W/home/ssh
 refused "and the copy is gone afterwards"                  sh -c "ls -A '$W/fakehome/.ssh' | grep -q secondkey-install"
 says    "key install --help prints the usage"              "install NAME [SERVER]" "$SK" key install --help
 says    "the generated ssh_config allows no password logins" "PasswordAuthentication no" cat "$W/home/ssh_config"
+# A server's name that means another place to the person is left out until they say yes.
+mkdir -p "$W/heldhome/.ssh"
+printf 'Include %s/.secondkey/ssh_config\n\nHost box\n  HostName 198.51.100.20\n' "$W/heldhome" > "$W/heldhome/.ssh/config"
+held() { env HOME="$W/heldhome" SECONDKEY_HOME="$W/heldhome/.secondkey" "$SK" "$@"; }
+says    "a name you use for another place is not taken over" "your own ssh config has it at 198.51.100.20:22" held key list
+refused "ssh is not sent to it"                            grep -q "^Host box$" "$W/heldhome/.secondkey/ssh_config"
+says    "secondkey ssh says why"                           "secondkey servers use box" held ssh box true
+refused "a yes to another address is refused"              held servers use box --at 203.0.113.9:22
+works   "a yes to the address shown lets it in"            held servers use box --at "127.0.0.1:$SSHD_PORT"
+works   "and ssh then goes through SecondKey"              grep -q "^Host box$" "$W/heldhome/.secondkey/ssh_config"
 says    "--via needs one server named"                     "--via is for one server" "$SK" key install fleet --via myalias
 says    "a server the key is not for is refused"           'not for a server called "nope"' "$SK" key install fleet nope
 
@@ -645,6 +655,7 @@ refused "and approves none"                                tp approve "$ID"
 prints  "a phone no passkey allowed reads no key and no Activity" "read" sh -c "'$BIN/testphone' --phone '$W/testphone.json' keys && '$BIN/testphone' --phone '$W/testphone.json' activity && echo read"
 says    "nor locks a key"                                  "no passkey has allowed this phone" tp --agent mac lock fleet
 refused "the page cannot allow it under another code"      tk --code 0000-0000 allowphone iphone
+refused "nor under the first three groups of its code"     tk --code "${PHCODE%-*-*}" allowphone iphone
 works   "the approver allows the phone with the passkey"   tk --code "$PHCODE" allowphone iphone
 says    "now the phone is told of the request, as asked"   "$ID key fleet on box,box2 as $ME for 1m0s, asked by mac: before a passkey allowed the phone" tp list
 says    "the console says who allowed it"                  "allowed by tester" "$SK" admin phone list
@@ -937,6 +948,7 @@ works   "key rotate makes a new key"                       env PATH="$W/fakessh:
 FP2=$("$SK" key list | sed -n 's/.*\(SHA256:[^ ]*\).*/\1/p' | head -1)
 if [ -n "$FP2" ] && [ "$FP2" != "$FP" ]; then ok "the fingerprint changed"; else bad "the fingerprint did not change"; fi
 says    "the new key waits for confirmation again"         "waiting for an approver" "$SK" key list
+says    "the administrator's step is for root alone"       "an administrator's step" "$SK" agent-admin delete fleet
 works   "delete removes it here and on the broker"         "$SK" key delete fleet
 refused "the wrapped key is gone"                          test -e "$AH/keys/fleet.blob"
 refused "ssh no longer knows the key's hosts"              grep -q "Host box" "$W/home/ssh_config"

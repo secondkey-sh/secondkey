@@ -542,6 +542,11 @@ func (b *fakeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	switch {
 	case answered:
+		if no, ok := answer.(*APIError); ok { // a refusal
+			w.WriteHeader(no.Status)
+			_ = json.NewEncoder(w).Encode(wire.ErrorBody{Error: no.Msg})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(answer)
 		return
 	}

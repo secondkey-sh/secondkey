@@ -97,11 +97,7 @@ func saveTouchID(home string, st *touchIDState) error {
 	if err != nil {
 		return err
 	}
-	path := touchIDPath(home)
-	if err := os.WriteFile(path+".tmp", append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return writeAtomic(touchIDPath(home), append(b, '\n'))
 }
 
 func touchIDStamp(home string) string {
@@ -178,6 +174,9 @@ type TouchIDPrompt struct {
 	Nonce    []byte    `json:"nonce"`
 	Blob     []byte    `json:"blob"`
 	Expires  time.Time `json:"expires"`
+	// AnyProgram: every program of that Mac may use the key, not only the one that asked. The
+	// window says it apart, where it cannot be missed.
+	AnyProgram bool `json:"any_program,omitempty"`
 	// Mac: the request is another Mac's, of this name; For says so in words.
 	Mac       string `json:"mac,omitempty"`
 	BoxBlob   []byte `json:"box_blob,omitempty"`
@@ -361,13 +360,14 @@ func (a *KeyAgent) touchIDChallenge(id, want string) AgentReply {
 	p := a.pend[id]
 	var asked Asked
 	var key, who string
+	var anyProgram bool
 	waiting := p != nil && !p.withdrawn
 	if waiting {
 		select {
 		case <-p.done:
 			waiting = false
 		default:
-			asked, key, who = p.asked, p.key, p.who.describe()
+			asked, key, who, anyProgram = p.asked, p.key, p.who.describe(), p.who == nil
 		}
 	}
 	a.mu.Unlock()
@@ -404,7 +404,7 @@ func (a *KeyAgent) touchIDChallenge(id, want string) AgentReply {
 		users = u.String()
 	}
 	return AgentReply{Status: "prompt", Prompt: &TouchIDPrompt{
-		ID: id, Key: key, For: who, Program: asked.Program, Reason: asked.Reason,
+		ID: id, Key: key, For: who, Program: asked.Program, AnyProgram: anyProgram, Reason: asked.Reason,
 		Duration: dur.String(), Servers: slices.Clone(asked.Servers), Users: users,
 		Intent: ch.Intent, Nonce: ch.Nonce, Blob: st.Blob, Expires: ch.Expires,
 		BoxBlob: st.BoxBlob, Ephemeral: ch.Ephemeral, Times: touchIDTimes(full),

@@ -2,6 +2,8 @@ package passkey_test
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -34,7 +36,7 @@ func TestRegistrationAndAssertion(t *testing.T) {
 	if _, err := passkey.VerifyAssertion(rp, ch, cred, k.Assert(ch)); err != nil {
 		t.Fatal(err)
 	}
-	if fp := passkey.Fingerprint(cred); len(fp) != 14 {
+	if fp := passkey.Fingerprint(cred); len(fp) != 24 {
 		t.Errorf("fingerprint %q", fp)
 	}
 }
@@ -113,5 +115,19 @@ func TestRegistrationChecks(t *testing.T) {
 	}
 	if _, err := passkey.VerifyRegistration(rp, ch, &passkey.Attestation{ClientDataJSON: k.Register(ch).ClientDataJSON, AttestationObject: []byte("junk")}); err == nil {
 		t.Error("junk attestation object was accepted")
+	}
+}
+
+func TestACodeIsFiveGroupsThatStartWithTheThreeOfBefore(t *testing.T) {
+	_, cred := enrolled(t)
+	sum := sha256.Sum256(cred.PublicKey)
+	h := hex.EncodeToString(sum[:])
+	want := h[:4] + "-" + h[4:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20]
+	code := passkey.Fingerprint(cred)
+	if code != want {
+		t.Fatalf("the code is %s, want %s", code, want)
+	}
+	if short := passkey.ShortCode(code); short != want[:14] || !passkey.CodeNames(short, code) || passkey.CodeNames(want[:9], code) || passkey.CodeNames("", code) {
+		t.Errorf("the code of before is %s, want %s", short, want[:14])
 	}
 }

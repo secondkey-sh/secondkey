@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 // Which programs may use an unlocked key. Every program of an allowed account can reach the
@@ -164,12 +166,11 @@ func findAnchor(chain []proc, scope string) (*anchor, error) {
 		tail := ""
 		for k := i + 1; k < len(chain); k++ {
 			if app := appAt(chain, k); app != "" {
-				tail = " in " + appName(app)
+				tail = " in " + plainName(appName(app))
 				break
 			}
 		}
-		label := fmt.Sprintf("%s (process %d)%s", progName(a), a.pid, tail)
-		return &anchor{pid: a.pid, start: a.start, scope: ScopeSession, label: cleanLabel(label), tail: tail, live: true}, nil
+		return &anchor{pid: a.pid, start: a.start, scope: ScopeSession, label: progLabel(a, tail), tail: tail, live: true}, nil
 	case ScopeApp:
 		for k := range chain {
 			app := appAt(chain, k)
@@ -179,7 +180,7 @@ func findAnchor(chain []proc, scope string) (*anchor, error) {
 			for k+1 < len(chain) && appOf(chain[k+1].path) == app {
 				k++
 			}
-			return &anchor{pid: chain[k].pid, start: chain[k].start, scope: ScopeApp, label: cleanLabel(appName(app))}, nil
+			return &anchor{pid: chain[k].pid, start: chain[k].start, scope: ScopeApp, label: plainName(appName(app))}, nil
 		}
 		return nil, errors.New("the unlock was not asked for from inside an app (Terminal, an editor, T3 Code, ...). Ask for --scope session or --scope any")
 	}
@@ -263,24 +264,44 @@ func (a *anchor) describe() string {
 	case a.live:
 		// The same process may run another program by now.
 		if p, err := readProc(a.pid); err == nil && p.start == a.start {
-			return cleanLabel(fmt.Sprintf("%s (process %d)%s", progName(p), a.pid, a.tail))
+			return progLabel(p, a.tail)
 		}
 	}
 	return a.label
 }
 
-// cleanLabel makes a label fit for the signed text: one line, at most 200 bytes. A program's
-// name is whatever its file is called, which can hold anything.
-func cleanLabel(s string) string {
+// maxName is the longest a program's or an app's name may be in a label, in bytes. Two of them,
+// the process id and the words between stay under the 200 bytes a label may have (wire.ValidScope).
+const maxName = 80
+
+// progLabel names a program in the signed text, as the approver reads it: its own name, then
+// what the agent knows of it. Only the name is ever shortened: it is whatever the program's file
+// is called, and a long one must not push the process id and the app off the end.
+func progLabel(p proc, tail string) string {
+	return fmt.Sprintf("%s (process %d)%s", plainName(progName(p)), p.pid, tail)
+}
+
+// plainName makes the name of a program or an app fit for a label. A file can be called
+// anything, so what cannot be seen is taken out (the signer refuses a label with it), any run of
+// spaces becomes one, and the rest is cut to maxName.
+func plainName(s string) string {
+	s = strings.Join(strings.Fields(strings.ToValidUTF8(s, "?")), " ")
 	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
-			return '?'
+		if wire.Hidden(r) {
+			return -1
 		}
 		return r
 	}, s)
-	for len(s) > 200 {
+	if s == "" {
+		return "a program with no name"
+	}
+	if len(s) <= maxName {
+		return s
+	}
+	const more = "…"
+	for len(s) > maxName-len(more) {
 		_, n := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-n]
 	}
-	return s
+	return s + more
 }

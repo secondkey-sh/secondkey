@@ -1,11 +1,21 @@
 package client
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 func TestHostLogLinesAreRead(t *testing.T) {
@@ -138,5 +148,125 @@ func TestTheUserThatReadTheLogLastTimeIsTriedFirst(t *testing.T) {
 		if got := readerOrder(c.users, c.last); !slices.Equal(got, c.want) {
 			t.Errorf("users %v, last %q: want %v, got %v", c.users, c.last, c.want, got)
 		}
+	}
+}
+
+// sessionWith is a session on a server of the test's own, which answers any command with what
+// print writes to it and then ends with status 0.
+func sessionWith(t *testing.T, print func(io.Writer)) *ssh.Session {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	hostKey, _ := ssh.NewSignerFromKey(priv)
+	cfg := &ssh.ServerConfig{NoClientAuth: true}
+	cfg.AddHostKey(hostKey)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		for nc := range chans {
+			ch, chReqs, err := nc.Accept()
+			if err != nil {
+				return
+			}
+			for r := range chReqs {
+				_ = r.Reply(true, nil)
+				go func() {
+					print(ch)
+					_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+					ch.Close()
+				}()
+			}
+		}
+	}()
+	conn, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	c, chans, reqs, err := ssh.NewClientConn(conn, "box", &ssh.ClientConfig{User: "root", HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ssh.NewClient(c, chans, reqs).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// endless prints a log that shows the login that reads it, and then never stops.
+func endless(w io.Writer) {
+	_, _ = io.WriteString(w, logWith("root", time.Now()))
+	junk := []byte(strings.Repeat("x", 32<<10))
+	for {
+		if _, err := w.Write(junk); err != nil {
+			return
+		}
+	}
+}
+
+func TestAServerThatNeverStopsPrintingDoesNotFillTheAgentAndItsLogCountsAsUnread(t *testing.T) {
+	begun := time.Now()
+	out, err := runLimited(sessionWith(t, endless), "log", maxLog)
+	if !errors.Is(err, errTooMuch) || len(out) > maxLog {
+		t.Fatalf("%d bytes, %v; want it cut with an error", len(out), err)
+	}
+	if took := time.Since(begun); took > 10*time.Second {
+		t.Errorf("it was read for %v", took)
+	}
+	// What was cut shows this very login, and still does not pass for a log that was read.
+	user, entries := readLogAs([]string{"root"}, time.Now().Add(-2*time.Minute), func(string) (string, error) { return out, err }, always)
+	if user != "" || len(entries) != 1 {
+		t.Errorf("a log that was cut counts as read as %q, with %+v", user, entries)
+	}
+	if got, err := readGreeting(sessionWith(t, endless)); !errors.Is(err, errTooMuch) || len(got) > maxGreeting {
+		t.Errorf("the greeting: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestALogUnderTheLimitIsReadWhole(t *testing.T) {
+	want := strings.Repeat(logWith("root", time.Now()), 3000)
+	out, err := runLimited(sessionWith(t, func(w io.Writer) { _, _ = io.WriteString(w, want) }), "log", maxLog)
+	if err != nil || out != want {
+		t.Errorf("%d of %d bytes, %v", len(out), len(want), err)
+	}
+	if out, err := readGreeting(sessionWith(t, func(w io.Writer) { _, _ = io.WriteString(w, "Hi me!") })); err != nil || out != "Hi me!" {
+		t.Errorf("the greeting is %q, %v", out, err)
+	}
+}
+
+func TestABusyServersLoginsReachTheBrokerInPartsItsFrontEndTakes(t *testing.T) {
+	var all []wire.HostLogin
+	for i := range 5000 {
+		all = append(all, wire.HostLogin{Time: time.Unix(1700000000+int64(i), 0), User: strings.Repeat("u", 64), From: strings.Repeat("f", 64),
+			Fingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	}
+	all = append(all, wire.HostLogin{Time: time.Now(), User: strings.Repeat("u", 1<<20)})
+	var got []wire.HostLogin
+	for _, r := range loginReports("box", all, true) {
+		b, err := json.Marshal(r)
+		if err != nil || len(b) > 60<<10 || r.Host != "box" || !r.Unreadable {
+			t.Fatalf("a part of %d bytes for %q, unreadable %v", len(b), r.Host, r.Unreadable)
+		}
+		got = append(slices.Clone(r.Entries), got...)
+	}
+	if !slices.Equal(got, all[2000:5000]) {
+		t.Errorf("%d logins were sent; want the newest 3000, in order", len(got))
+	}
+	// A log with nothing in it is still reported: that it was read, or could not be.
+	if r := loginReports("box", nil, false); len(r) != 1 || r[0].Unreadable {
+		t.Errorf("for an empty log: %+v", r)
 	}
 }

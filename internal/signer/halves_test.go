@@ -100,6 +100,7 @@ func (f *fixture) unlockAndGet(k *splitKey, key *softkey.Key, token string) (str
 func (f *fixture) pageAct(key *softkey.Key, token string, in wire.UIRequest) (int, *softkey.Signed) {
 	f.t.Helper()
 	in.Token = token
+	in = f.withCode(in)
 	var ch wire.UIChallenge
 	if status := f.ui("act.begin", in, &ch); status != 200 {
 		return status, nil
@@ -516,7 +517,7 @@ func TestConfirmingANewKeyCanKeepItsHalfOnlyWithPasskeysInTheSameSignature(t *te
 	}
 	// The choice is in what the passkey signs.
 	var ch wire.UIChallenge
-	f.ui("act.begin", wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet", Keep: "passkeys"}, &ch)
+	f.ui("act.begin", f.withCode(wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet", Keep: "passkeys"}), &ch)
 	if !strings.HasSuffix(ch.Intent, "\nkeep-with-passkeys") || ch.Salt == "" {
 		t.Fatalf("the signed text does not name the choice, or the passkey is not asked for its key: %q", ch.Intent)
 	}
@@ -551,11 +552,11 @@ func TestConfirmingWithNoChoiceKeepsTheHalfWithTheBroker(t *testing.T) {
 	f := setup(t)
 	f.makeSplit("fleet")
 	var ch wire.UIChallenge
-	f.ui("act.begin", wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet"}, &ch)
+	f.ui("act.begin", f.withCode(wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet"}), &ch)
 	if !strings.HasSuffix(ch.Intent, "\nkeep-with-broker") || ch.Salt != "" {
 		t.Fatalf("intent %q, salt %q", ch.Intent, ch.Salt)
 	}
-	if status := f.ui("act.begin", wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet", Keep: "nobody"}, nil); status != 400 {
+	if status := f.ui("act.begin", f.withCode(wire.UIRequest{Token: f.token, Action: "confirm_key", ID: "fleet", Keep: "nobody"}), nil); status != 400 {
 		t.Fatalf("an unknown choice: %d", status)
 	}
 	if status := f.act(wire.UIRequest{Action: "confirm_key", ID: "fleet", Keep: "broker"}); status != 200 {

@@ -2,6 +2,7 @@
 // answers. No administrator dialog, Touch ID, window or notification: the store is given
 // recorders for those.
 
+import CryptoKit
 import Foundation
 import LocalAuthentication
 
@@ -510,6 +511,28 @@ func rootTests() async {
         }
     }
 
+    await Tests.run("the administrator's command names the plan that was written by its hash") {
+        struct Plan: Encodable { let keys: [String] }
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sk-plan-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("import-plan.json").path
+        try s.importPlan(Plan(keys: ["web"]), path: path, prompt: "SecondKey wants to add a key.")
+        let written = try Data(contentsOf: URL(fileURLWithPath: path))
+        let sum = SHA256.hash(data: written).map { String(format: "%02x", $0) }.joined()
+        expectContains(String(decoding: written, as: UTF8.self), "web")
+        expectEqual(calls().count, 1)
+        expectContains(calls().first?.script, "'admin' 'key' 'import' '\(path)' '--sha256' '\(sum)' 2>&1")
+        s.asRoot = { _, _ in throw ProvisionError.failed("flag provided but not defined: -sha256\nUsage of admin:") }
+        do {
+            try s.importPlan(Plan(keys: ["web"]), path: path, prompt: "ok")
+            expect(false, "an older program passed for one that checks the plan")
+        } catch { expectContains(error.localizedDescription, "older than this app") }
+    }
+
     await Tests.run("a cancelled administrator dialog changes nothing and says nothing") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }
@@ -636,6 +659,39 @@ func rootTests() async {
         expectEqual(s.installWhenReady, ["stage": "web9"])
     }
 
+    await Tests.run("the old key of a moved server, and an access key, go through the administrator dialog when the agent says so") {
+        let keys = [agentKey("solo", status: "unconfirmed", hosts: ["web9"], ["needs_admin": true]), agentKey("stage", status: "unconfirmed", hosts: ["db-2"])]
+        let no: [String: Any] = ["error": "only an administrator", "needs_admin": true]
+        let agent = try FakeAgent(["status": ["keys": keys], "key.delete": no, "cloud.remove": no])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        await s.refresh()
+        await s.moveServer(try require(s.keys.first { $0.name == "solo" }, "a key"), "web9", to: "stage", force: false)
+        expectEqual(calls().count, 2)
+        expectContains(calls().last?.script, "'agent-admin' 'delete' 'solo'")
+        expectContains(s.notes["stage"]?.text, "had no other server and is deleted")
+        await s.forgetAccessKey("aws-prod")
+        expectContains(calls().last?.script, "'agent-admin' 'forget-access-key' 'aws-prod'")
+        expectContains(s.notes["aws-prod"]?.text, "It still works at AWS")
+        s.asRoot = { _, _ in throw ProvisionError.cancelled }
+        await s.forgetAccessKey("aws-prod")
+        expectEqual(s.notes["aws-prod"]?.text, "Cancelled. Nothing was changed.")
+    }
+
+    await Tests.run("the administrator's step takes a checked name and one of three steps") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        for (step, name) in [("unlock", "prod"), ("delete", "prod'x"), ("delete", "--x"), ("delete", "a b")] {
+            expect((try? s.agentAdmin(step, name)) == nil, "took \(step) \(name)")
+        }
+        expectEqual(calls().count, 0)
+        for step in ["delete", "rotate", "forget-access-key"] { try s.agentAdmin(step, "prod-1.eu") }
+        expectEqual(calls().count, 3)
+    }
+
     await Tests.run("a move with a bad name, to the same key, or of a server added on the pages asks no administrator") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }
@@ -703,6 +759,19 @@ func programTests() async {
     }
     func restore() { Program.installed = "/nonexistent/secondkey" }
 
+    await Tests.run("a config that was read without ssh says so beside the servers chosen from it") {
+        let (dir, log) = try fakeProgram(#"{"candidates": [{"alias": "web1", "address": "10.0.0.1", "port": 22, "user": "deploy"}], "note": "it was read as text"}"#)
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = AddState()
+        s.config = "/tmp/their-config"
+        s.candidates = try JSONDecoder().decode([ImportCandidate].self, from: Data(#"[{"alias": "web1", "address": "10.0.0.1", "port": 22, "user": "deploy"}]"#.utf8))
+        s.chosen = ["web1"]
+        let ok = await s.check(socket: dir + "/a.sock")
+        expect(ok, "it goes on")
+        expectEqual(s.checkNotes, ["it was read as text."])
+        expectContains(try String(contentsOfFile: log, encoding: .utf8), "--config|/tmp/their-config|")
+    }
+
     await Tests.run("the installed program runs with the app's socket, no askpass, and a secret only on standard input") {
         let (dir, log) = try fakeProgram("done")
         defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
@@ -755,6 +824,62 @@ func programTests() async {
         expect(!out.ok, "failed")
         expectEqual(out.force, ["key", "delete", "prod", "--force"])
         expectEqual(out.forceLabel, "Delete anyway")
+    }
+
+    await Tests.run("a key in use is deleted by the administrator's step, after the command has done the rest as you") {
+        let agent = try FakeAgent(["status": ["keys": [agentKey("prod", ["needs_admin": true]), agentKey("new", status: "unconfirmed")]]])
+        defer { agent.stop() }
+        let (dir, log) = try fakeProgram("web1: line taken off")
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.refresh()
+        var roots: [String] = []
+        s.asRoot = { _, script in
+            // By now the command has run, and without its last step.
+            expectContains(try? String(contentsOfFile: log, encoding: .utf8), "key|delete|prod|--prepare|")
+            roots.append(script)
+            return ""
+        }
+        var then = false
+        await s.removeAction("prod", ["key", "delete", "prod"], doing: "Deleting…", forceLabel: "Delete anyway") { then = true }
+        expectEqual(roots.count, 1)
+        expectContains(roots.first, "'agent-admin' 'delete' 'prod'")
+        expect(s.outputs["prod"]?.ok == true && then, "done")
+
+        // A key that waits to be confirmed needs nobody.
+        await s.removeAction("new", ["key", "delete", "new"], doing: "Deleting…", forceLabel: nil)
+        expectEqual(roots.count, 1)
+        expectContains(try String(contentsOfFile: log, encoding: .utf8), "key|delete|new|\n")
+    }
+
+    await Tests.run("an administrator dialog cancelled says whether the key is off its servers, and the policy keeps it") {
+        let agent = try FakeAgent(["status": ["keys": [agentKey("prod", ["needs_admin": true])]]])
+        defer { agent.stop() }
+        let (dir, _) = try fakeProgram("web1: line taken off")
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.refresh()
+        s.asRoot = { _, _ in throw ProvisionError.cancelled }
+        var then = false
+        await s.removeAction("prod", ["key", "delete", "prod"], doing: "Deleting…", forceLabel: nil) { then = true }
+        let out = try require(s.outputs["prod"], "an output")
+        expect(!out.ok && !then, "it went on")
+        expectContains(out.text, "Cancelled. The key prod is not deleted, but its line is already off its servers")
+        expectContains(out.text, "Put the key on its servers")
+        await s.removeAction("prod", ["key", "rotate", "prod"], doing: "Rotating…", forceLabel: nil)
+        expectContains(s.outputs["prod"]?.text, "Cancelled. The key prod is as it was.")
+    }
+
+    await Tests.run("the administrator's step does not come when your own ssh could not log in") {
+        let agent = try FakeAgent(["status": ["keys": [agentKey("prod", ["needs_admin": true])]]])
+        defer { agent.stop() }
+        let (dir, log) = try fakeProgram("web1: could not log in; run it again with --force", exit: 1)
+        defer { restore(); try? FileManager.default.removeItem(atPath: dir) }
+        let s = store(agent)
+        await s.refresh()
+        await s.removeAction("prod", ["key", "delete", "prod"], doing: "Deleting…", forceLabel: "Delete anyway")
+        expectEqual(s.outputs["prod"]?.force, ["key", "delete", "prod", "--force"])
+        expectContains(try String(contentsOfFile: log, encoding: .utf8), "--prepare")
     }
 
     await Tests.run("the app trusts an installed program to guard deletes only if its help says so") {

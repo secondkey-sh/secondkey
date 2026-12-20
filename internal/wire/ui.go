@@ -165,6 +165,8 @@ type UIActivity struct {
 	Hosts    []string `json:"hosts"`
 	Keys     []string `json:"keys"`
 	Pending  int      `json:"pending"`
+	// More: stories that match were left out, since the answer holds only so many.
+	More bool `json:"more,omitempty"`
 }
 
 // UIKey is one enclave key on the first page: what it is, and whether it is unlocked right now.
@@ -265,6 +267,9 @@ type UIPasskey struct {
 	Current bool      `json:"current,omitempty"` // the one this sign-in was made with
 	// Holds: the keys whose broker half this passkey has a copy of.
 	Holds []string `json:"holds,omitempty"`
+	// Phones, Macs: whose Face ID and Touch ID this passkey allowed. They stop with it.
+	Phones []string `json:"phones,omitempty"`
+	Macs   []string `json:"macs,omitempty"`
 	// Accepted: a Mac said it accepts approvals from this passkey. AcceptedBy names the agents
 	// on those Macs. Unset means "not yet accepted" only when UIPasskeys.Reported is set: with
 	// no report from any Mac, nothing is known either way.
@@ -323,6 +328,13 @@ type Login struct {
 	Time time.Time `json:"time"`
 	Host string    `json:"host,omitempty"`
 	User string    `json:"user,omitempty"`
+}
+
+// ApproverRemoved is what stopped approving with an approver's passkeys: the phones and the Macs
+// they had allowed.
+type ApproverRemoved struct {
+	Phones []string `json:"phones,omitempty"`
+	Macs   []string `json:"macs,omitempty"`
 }
 
 // ApproverInfo is one approver as shown on the console.

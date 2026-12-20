@@ -130,6 +130,63 @@ function configured(env) {
 // Apple's reasons that mean the address will never work again, so the broker should forget it.
 const GONE = new Set(["BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "ExpiredToken"]);
 
+// callerOf names who a call comes from, for the limits. An IPv4 address is as it is. An IPv6
+// one is cut to its /64, because one person is given a whole /64 and could otherwise make
+// 2^64 callers; an IPv4 address written in IPv6 is the IPv4 address.
+export function callerOf(ip) {
+  const text = String(ip || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (!text) return "unknown";
+  if (!text.includes(":")) return text;
+  const mapped = /^(?:0{0,4}:){2,5}(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (mapped) return mapped[1];
+  let [head, tail] = text.split("::");
+  const groups = (t) => (t ? t.split(":") : []);
+  let words = groups(head);
+  if (tail !== undefined) {
+    const rest = groups(tail);
+    while (words.length + rest.length < 8) words.push("0");
+    words = words.concat(rest);
+  }
+  if (words.length !== 8) return text;
+  // ::ffff:7f00:1, the same address in hex groups.
+  if (words.slice(0, 5).every((w) => /^0+$|^$/.test(w)) && /^0*ffff$/.test(words[5])) {
+    const hi = parseInt(words[6], 16);
+    const lo = parseInt(words[7], 16);
+    return [hi >> 8, hi & 255, lo >> 8, lo & 255].join(".");
+  }
+  return "v6:" + words.slice(0, 4).map((w) => w.replace(/^0+(?=.)/, "")).join(":");
+}
+
+// readCapped reads a body as it arrives and stops at max bytes, so a chunked body with no
+// length cannot be held whole before it is refused. It returns null for one that is too long.
+export async function readCapped(request, max) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      try {
+        await reader.cancel();
+      } catch {
+        // It is refused either way.
+      }
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 // limited says whether a caller has asked too often. The limiter is Cloudflare's, when the
 // Worker has one; without it (a test, a self-hosted copy) nothing is limited.
 async function limited(limiter, key) {
@@ -145,10 +202,18 @@ async function wake(request, env, deps) {
   if (!configured(env)) {
     return json(503, { error: "this relay has no push key yet" });
   }
-  const raw = await request.text();
-  if (raw.length > MAX_BODY) {
+  // Who asks is limited before the body is read, and the whole relay's number comes last: a
+  // stranger who is over his own limit never spends it, so a real Mac's wake is the last thing
+  // that a flood of calls from many places can hurt.
+  const from = callerOf(request.headers.get("cf-connecting-ip"));
+  if (await limited(env.PER_CALLER, from)) {
+    return json(429, { error: "too many notifications; try again in a minute" });
+  }
+  const bytes = await readCapped(request, MAX_BODY);
+  if (bytes === null) {
     return json(413, { error: "the call is too long" });
   }
+  const raw = new TextDecoder().decode(bytes);
   let ask;
   try {
     ask = JSON.parse(raw);
@@ -171,8 +236,7 @@ async function wake(request, env, deps) {
   if (typeof kind !== "string" || !Object.hasOwn(KINDS, kind)) {
     return json(400, { error: "kind is one of " + Object.keys(KINDS).join(", ") });
   }
-  const from = request.headers.get("cf-connecting-ip") || "unknown";
-  if ((await limited(env.PER_PHONE, ask.address)) || (await limited(env.PER_CALLER, from))) {
+  if ((await limited(env.PER_PHONE, ask.address)) || (await limited(env.GLOBAL_WAKE, "wake"))) {
     return json(429, { error: "too many notifications; try again in a minute" });
   }
 
@@ -231,7 +295,7 @@ async function mailbox(request, env, deps, id, listen) {
   if (!env.MAILBOX) {
     return json(503, { error: "this relay carries no calls" });
   }
-  const from = request.headers.get("cf-connecting-ip") || "unknown";
+  const from = callerOf(request.headers.get("cf-connecting-ip"));
   const box = env.MAILBOX.get(env.MAILBOX.idFromName(id));
   if (listen) {
     if (request.method !== "GET" || (request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
@@ -242,7 +306,9 @@ async function mailbox(request, env, deps, id, listen) {
     if (why) {
       return json(403, { error: why });
     }
-    if (await limited(env.PER_CALLER, from)) {
+    // A Mac that listens connects once, and again after a lost network: a few a minute. A
+    // caller who opens more than that is not one.
+    if ((await limited(env.LISTEN_PER_CALLER, from)) || (await limited(env.PER_CALLER, from))) {
       return json(429, { error: "too many connections; try again in a minute" });
     }
     return box.fetch(request);
@@ -253,11 +319,15 @@ async function mailbox(request, env, deps, id, listen) {
   if (Number(request.headers.get("content-length") || 0) > MAX_FRAME) {
     return json(413, { error: "the frame is too long" });
   }
-  const frame = new Uint8Array(await request.arrayBuffer());
-  if (frame.length === 0 || frame.length > MAX_FRAME) {
-    return json(frame.length ? 413 : 400, { error: frame.length ? "the frame is too long" : "the frame is missing" });
+  if ((await limited(env.PER_CALLER, from)) || (await limited(env.PER_MAILBOX, id))) {
+    return json(429, { error: "too many calls; try again in a minute" });
   }
-  if ((await limited(env.PER_MAILBOX, id)) || (await limited(env.PER_CALLER, from))) {
+  const frame = await readCapped(request, MAX_FRAME);
+  if (frame === null || frame.length === 0) {
+    return json(frame === null ? 413 : 400, { error: frame === null ? "the frame is too long" : "the frame is missing" });
+  }
+  // The whole relay's number comes last, for the reason it does in a wake.
+  if (await limited(env.GLOBAL_MAILBOX, "mailbox")) {
     return json(429, { error: "too many calls; try again in a minute" });
   }
   // Nothing of the phone's goes on but the frame: not its address, not its headers.

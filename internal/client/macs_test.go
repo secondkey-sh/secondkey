@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
@@ -141,6 +142,12 @@ func TestAnApprovalFromAnotherMacOpensItsCopyOnlyWithItsChipsAnswerLockedToThisR
 			Answer: base64.StdEncoding.EncodeToString(answer), Proof: air.sign(intent),
 		}}
 	}
+	// The form of now: the key made of the chip's answer for this Mac's key.
+	viewKey := func(answer []byte) *wire.RequestView {
+		v := view(nil)
+		v.Grant.AnswerKey = base64.StdEncoding.EncodeToString(answer)
+		return v
+	}
 	seal := func(to []byte, info string, shared []byte) []byte {
 		out, err := sealbox.Seal(to, info, shared)
 		if err != nil {
@@ -171,7 +178,33 @@ func TestAnApprovalFromAnotherMacOpensItsCopyOnlyWithItsChipsAnswerLockedToThisR
 	p = newPending()
 	err := a.accept(view(seal(priv.PublicKey().Bytes(), info, shared)), p, []byte("wrapped"))
 	if err == nil || !strings.Contains(err.Error(), "does not accept the password") {
-		t.Fatalf("the copy did not open with the other Mac's answer: %v", err)
+		t.Fatalf("the copy did not open with the answer of an older Mac: %v", err)
+	}
+
+	// So it does with the key for this copy, which a Mac of now sends, and only in its own field
+	// and for its own purpose: neither form is ever read as the other.
+	eph, _ := sealbox.P256Ephemeral(copy)
+	key, _ := sealbox.P256BoxKey(shared, eph, air.boxPub(), wire.TouchIDHalfInfo("mac", "fleet"))
+	elsewhere, _ := sealbox.P256BoxKey(shared, eph, air.boxPub(), wire.TouchIDHalfInfo("mac", "other"))
+	to, keyInfo := priv.PublicKey().Bytes(), wire.AnswerKeyInfo("mac", "fleet", p.id)
+	p = newPending()
+	if err := a.accept(viewKey(seal(to, keyInfo, key)), p, []byte("wrapped")); err == nil || !strings.Contains(err.Error(), "does not accept the password") {
+		t.Fatalf("the copy did not open with the other Mac's key for it: %v", err)
+	}
+	for what, v := range map[string]*wire.RequestView{
+		"the key in the old field":                view(seal(to, keyInfo, key)),
+		"the key, sealed as the old form":         view(seal(to, info, key)),
+		"the bare answer in the new field":        viewKey(seal(to, info, shared)),
+		"the bare answer, sealed as the new form": viewKey(seal(to, keyInfo, shared)),
+		"the key made for another SSH key's copy": viewKey(seal(to, keyInfo, elsewhere)),
+		"the key, locked for another request":     viewKey(seal(to, wire.AnswerKeyInfo("mac", "fleet", "ba9876543210"), key)),
+		"the key, locked to another one-time key": viewKey(seal(stranger.PublicKey().Bytes(), keyInfo, key)),
+		"a key that is not one":                   viewKey(seal(to, keyInfo, []byte("short"))),
+	} {
+		p = newPending()
+		if err := a.accept(v, p, []byte("wrapped")); err == nil || !strings.Contains(err.Error(), "was not made for this request") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
 
@@ -246,12 +279,15 @@ func TestTheApprovingMacSignsOnlyATextForTheRequestItShowsAndLocksItsAnswerToTha
 	if err := json.Unmarshal(b.waitFor(t, "POST /v1/approvals/"+req.ID+"/touchid"), &sent); err != nil {
 		t.Fatal(err)
 	}
-	if sent.Proof.Local == nil || !bytes.Equal(sent.Proof.Local.PublicKey, k.pub) || bytes.Contains(sent.Answer, shared) {
+	if sent.Proof.Local == nil || !bytes.Equal(sent.Proof.Local.PublicKey, k.pub) || bytes.Contains(sent.AnswerKey, shared) || len(sent.Answer) != 0 {
 		t.Fatalf("sent %+v", sent)
 	}
-	got, err := sealbox.Open(asker, wire.MacAnswerInfo("mini", "fleet", req.ID), sent.Answer)
-	if err != nil || !bytes.Equal(got, shared) {
-		t.Fatalf("the Mac that asked cannot open the answer: %v", err)
+	got, err := sealbox.Open(asker, wire.AnswerKeyInfo("mini", "fleet", req.ID), sent.AnswerKey)
+	if err != nil || bytes.Equal(got, shared) {
+		t.Fatalf("the Mac that asked cannot open what came, or is sent the chip's bare answer: %v", err)
+	}
+	if _, err := sealbox.OpenP256Key(got, wire.TouchIDHalfInfo("mini", "fleet"), copy); err != nil {
+		t.Fatalf("what came does not open this Mac's copy: %v", err)
 	}
 	// A signature that is not by this Mac's key is not passed on.
 	forged := newTouchKey(t).sign(right)
@@ -262,6 +298,126 @@ func TestTheApprovingMacSignsOnlyATextForTheRequestItShowsAndLocksItsAnswerToTha
 	asTheApp(t, false)
 	if rep := prompt(); rep.Prompt != nil {
 		t.Error("another program got the prompt")
+	}
+}
+
+// otherAsked is a request of the Mac mini's that waits for this Mac's Touch ID, and the half of a
+// prompt and an approval that a test needs.
+func otherAsked(t *testing.T, change func(*wire.RequestView)) (a *KeyAgent, b *fakeBroker, k *touchKey, asker *ecdh.PrivateKey, req wire.RequestView, prompt func(ephemeral []byte) AgentReply, approve func(shared []byte) AgentReply) {
+	t.Helper()
+	a, b, _ = testAgent(t)
+	k = newTouchKey(t)
+	if err := saveTouchID(a.c.Home, k.state(nil)); err != nil {
+		t.Fatal(err)
+	}
+	asTheApp(t, true)
+	asker, _ = sealbox.NewKey()
+	req = wire.RequestView{
+		ID: "0123456789ab", Status: "pending", Agent: "mini", Hosts: []string{"web1"}, User: "root", Mode: "key",
+		Duration: "1h0m0s", Created: time.Now().Truncate(time.Second), Key: "fleet", Fingerprint: "SHA256:abc", Scope: "app", Program: "Terminal",
+	}
+	if change != nil {
+		change(&req)
+	}
+	shown := wire.ApprovalView{Request: req, Recipient: asker.PublicKey().Bytes(), Ready: true}
+	a.setOthers(a.allLinks()[0], []wire.ApprovalView{shown})
+	facts, _ := otherFacts(&shown)
+	intent := wire.ApproveIntent("approve", req.ID, wire.RequestHash(facts), time.Hour, nil)
+	prompt = func(ephemeral []byte) AgentReply {
+		b.answers["POST /v1/approvals/"+req.ID+"/touchid/challenge"] = wire.TouchIDChallenge{Intent: intent, Nonce: randomBytes(32), Ephemeral: ephemeral}
+		return a.control(&AgentRequest{Op: "touchid.prompt", ID: req.ID}, fromThisProcess(t, a))
+	}
+	approve = func(shared []byte) AgentReply {
+		proof := k.sign(intent)
+		return a.control(&AgentRequest{Op: "touchid.approve", ID: req.ID, Intent: proof.Intent, Nonce: proof.Nonce,
+			Signature: proof.Local.Signature, Shared: shared}, fromThisProcess(t, a))
+	}
+	return
+}
+
+func TestWhatAnApprovingMacSendsOpensNoCopyOfAnotherKeyThanTheOneShown(t *testing.T) {
+	// The broker shows a request for fleet with a one-time key of its own, and names the
+	// ephemeral key of the copy it holds of crown.
+	_, b, k, asker, req, prompt, approve := otherAsked(t, nil)
+	crown, _ := sealbox.SealP256(k.boxPub(), wire.TouchIDHalfInfo("mini", "crown"), randomBytes(32))
+	eph, _ := sealbox.P256Ephemeral(crown)
+	if rep := prompt(eph); rep.Prompt == nil {
+		t.Fatalf("prompt: %+v", rep)
+	}
+	shared := k.shared(t, crown)
+	if rep := approve(shared); rep.Error != "" {
+		t.Fatalf("approve: %+v", rep)
+	}
+	body := b.waitFor(t, "POST /v1/approvals/"+req.ID+"/touchid")
+	var sent wire.MacApproval
+	if err := json.Unmarshal(body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Answer) != 0 {
+		t.Fatal("the chip's bare answer left this Mac")
+	}
+	got, err := sealbox.Open(asker, wire.AnswerKeyInfo("mini", "fleet", req.ID), sent.AnswerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, info := range []string{wire.TouchIDHalfInfo("mini", "crown"), wire.TouchIDHalfInfo("mini", "fleet")} {
+		if _, err := sealbox.OpenP256Key(got, info, crown); err == nil {
+			t.Fatal("a touch for fleet opened the copy of crown")
+		}
+		if _, err := sealbox.OpenP256Shared(got, k.boxPub(), info, crown); err == nil {
+			t.Fatal("a touch for fleet gave the chip's answer for crown")
+		}
+	}
+}
+
+func TestAnApprovalForAMacOnAnOlderVersionSaysToUpdateItAndSendsNothingWeaker(t *testing.T) {
+	_, b, k, _, req, prompt, approve := otherAsked(t, nil)
+	copy, _ := sealbox.SealP256(k.boxPub(), wire.TouchIDHalfInfo("mini", "fleet"), randomBytes(32))
+	eph, _ := sealbox.P256Ephemeral(copy)
+	if rep := prompt(eph); rep.Prompt == nil {
+		t.Fatalf("prompt: %+v", rep)
+	}
+	call := "POST /v1/approvals/" + req.ID + "/touchid"
+	b.answers[call] = &APIError{Status: 400, Msg: `bad request body: json: unknown field "answer_key"`}
+	rep := approve(k.shared(t, copy))
+	if !strings.Contains(rep.Error, "Update SecondKey there") || !strings.Contains(rep.Error, "mini") {
+		t.Fatalf("an older broker's refusal reads %q", rep.Error)
+	}
+	n := 0
+	for _, c := range b.calls {
+		if c == call {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the approval was sent %d times, want once and nothing after it", n)
+	}
+}
+
+func TestTheWindowSaysAnyProgramWhenAnotherMacsUnlockIsForAnyProgram(t *testing.T) {
+	for what, c := range map[string]struct {
+		scope, program string
+		any            bool
+		says           string
+	}{
+		"any program":                              {"any", "", true, "any program on the Mac mini"},
+		"no scope, as from before scopes":          {"", "", true, "any program on the Mac mini"},
+		"a program named that the hash leaves out": {"", "Terminal", true, "any program on the Mac mini"},
+		"a program and what it starts":             {"session", "claude (process 7)", false, "claude (process 7) on the Mac mini"},
+		"an app":                                   {"app", "Terminal", false, "the app Terminal on the Mac mini"},
+	} {
+		a, _, _, _, _, prompt, _ := otherAsked(t, func(r *wire.RequestView) { r.Scope, r.Program = c.scope, c.program })
+		rep := prompt(nil)
+		if rep.Prompt == nil || rep.Prompt.For != c.says || rep.Prompt.AnyProgram != c.any || (c.any && rep.Prompt.Program != "") {
+			t.Errorf("%s: the window is told %+v", what, rep.Prompt)
+		}
+		// The row on that Mac's page in the app says the same.
+		a.mu.Lock()
+		rows := a.othersLocked()
+		a.mu.Unlock()
+		if len(rows) != 1 || rows[0].AnyProgram != c.any || (c.any && rows[0].Program != "") {
+			t.Errorf("%s: the row says %+v", what, rows)
+		}
 	}
 }
 

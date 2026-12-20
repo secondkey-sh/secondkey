@@ -60,7 +60,7 @@ func cmdNotify(args []string) error {
 		bad := 0
 		for _, s := range rep.Sent {
 			line, ok := sentLine(s)
-			fmt.Println(line)
+			say("%s\n", line)
 			if !ok {
 				bad++
 			}
@@ -104,7 +104,7 @@ func telegramChat(asJSON bool) error {
 	}
 	fmt.Printf("These wrote to @%s in the last day. Anyone who knows the bot's name can, so pick yours:\n", bot.Username)
 	for _, c := range bot.Chats {
-		fmt.Printf("  %d  %s\n", c.ID, c.Name)
+		say("  %d  %s\n", c.ID, c.Name)
 	}
 	return nil
 }

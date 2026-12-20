@@ -5,22 +5,25 @@
 
 import AppKit
 import CoreImage
+import CryptoKit
 import Foundation
 import SwiftUI
 
 // The rules the policy applies (wire.NameRE, wire.AddressRE, policy's userRE). Checked here too,
 // so nothing else can reach the command run as root.
 enum Check {
-    static func name(_ s: String) -> Bool { matches(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") }
-    static func address(_ s: String) -> Bool { matches(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$") }
-    static func user(_ s: String) -> Bool { matches(s, "^[a-z_][a-z0-9_.-]{0,31}$") }
+    static func name(_ s: String) -> Bool { whole(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") }
+    static func address(_ s: String) -> Bool { whole(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$") }
+    static func user(_ s: String) -> Bool { whole(s, "^[a-z_][a-z0-9_.-]{0,31}$") }
     static func ipv4(_ s: String) -> Bool {
         let p = s.split(separator: ".", omittingEmptySubsequences: false)
         return p.count == 4 && p.allSatisfy { $0.count <= 3 && UInt8($0) != nil }
     }
 
-    private static func matches(_ s: String, _ re: String) -> Bool {
-        s.range(of: re, options: .regularExpression) != nil
+    // Whether re covers all of s. In a pattern "$" may also stand before a line break at the end,
+    // so a value that ends in one could pass it: what matched must be the whole text.
+    static func whole(_ s: String, _ re: String) -> Bool {
+        s.range(of: re, options: .regularExpression) == s.startIndex..<s.endIndex
     }
 }
 
@@ -210,16 +213,40 @@ extension Store {
     func runAsAdmin(_ args: [String], prompt: String, program: String = Program.installed) throws -> String {
         try asRoot(program, Program.adminScript(args, prompt: prompt, program: program))
     }
+
+    // Writes an import plan to path and has `secondkey admin key import` add it to the policy, as an
+    // administrator. The file is the person's, and any program of theirs can write another in its
+    // place while the password is typed, so the command carries the hash of what was written here,
+    // and root adds that or nothing.
+    func importPlan<P: Encodable>(_ plan: P, path: String, prompt: String) throws {
+        let sum = try writePlan(plan, path: path)
+        do {
+            try runAsAdmin(forThisAgent(["admin", "key", "import", path, "--sha256", sum]), prompt: prompt)
+        } catch ProvisionError.failed(let said) where said.contains("not defined: -sha256") {
+            throw ProvisionError.failed("The SecondKey installed in /Library/SecondKey is older than this app, and nothing was changed. Install the new version first.")
+        }
+    }
+
+    @discardableResult
+    func writePlan<P: Encodable>(_ plan: P, path: String) throws -> String {
+        let dir = (path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try enc.encode(plan)
+        try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 extension Program {
     // The AppleScript that runs the program as root, once every word has passed the check.
     static func adminScript(_ args: [String], prompt: String, program: String = installed) throws -> String {
         let all = [program] + args
-        for a in all where a.range(of: "^[A-Za-z0-9._=:,/ -]+$", options: .regularExpression) == nil {
+        for a in all where !Check.whole(a, "^[A-Za-z0-9._=:,/ -]+$") {
             throw ProvisionError.badInput("The app will not run a command with \"\(a)\" in it.")
         }
-        guard prompt.range(of: "^[A-Za-z0-9._=:,/ '-]+$", options: .regularExpression) != nil else {
+        guard Check.whole(prompt, "^[A-Za-z0-9._=:,/ '-]+$") else {
             throw ProvisionError.badInput("The app will not show that text in the administrator dialog.")
         }
         let shell = all.map { "'\($0)'" }.joined(separator: " ") + " 2>&1"
@@ -290,22 +317,74 @@ extension Store {
         await refresh()
     }
 
+    // The last step of deleting or replacing a key in use, and of forgetting an access key, as an
+    // administrator: the installed `secondkey agent-admin`, which asks the local agent for that
+    // one thing. step is one of three words of this app's own.
+    func agentAdmin(_ step: String, _ name: String) throws {
+        let prompts = ["delete": "SecondKey wants to delete the key \(name) from this Mac. It cannot be undone.",
+                       "rotate": "SecondKey wants to replace the key \(name) with a new one. The old one is gone for good.",
+                       "forget-access-key": "SecondKey wants to forget the access key that \(name) keeps on this Mac."]
+        guard let prompt = prompts[step] else { throw ProvisionError.badInput("\(step) is not an administrator's step.") }
+        guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
+        try runAsAdmin(["agent-admin", step, name], prompt: prompt)
+    }
+
+    // Asks the local agent for something that cannot be undone, and has an administrator do it
+    // when the agent says it is for one. nil when it is done, else what went wrong.
+    func orAsAdmin(_ request: AgentRequest, _ step: String) async -> String? {
+        let c = client
+        switch await Task.detached(operation: { Result { try c.call(request) } }).value {
+        case .failure(let e): return e.localizedDescription
+        case .success(let rep):
+            guard let said = rep.error, !said.isEmpty else { return nil }
+            guard rep.needsAdmin == true, let name = request.key else { return said }
+            do { try agentAdmin(step, name) } catch { return error.localizedDescription }
+            return nil
+        }
+    }
+
     // Delete, rotate and take off run the same commands as in Terminal; each takes the key's
     // line off, or checks access, with your own ssh first, and refuses when that ssh cannot
-    // log in to a server, since SecondKey may be your only way in.
+    // log in to a server, since SecondKey may be your only way in. For a key in use the command
+    // stops before its last step (--prepare), which the administrator dialog then does.
     func removeAction(_ name: String, _ args: [String], doing: String, forceLabel: String?, then: (() async -> Void)? = nil) async {
         if args.starts(with: ["key", "rotate"]) { makingKeys([name]) }
         busy.insert(name)
         defer { busy.remove(name) }
         outputs[name] = Output(text: doing, ok: true, running: true, commands: [], kind: .remove)
-        let r = await Program.run(args, socket: client.path)
+        let key = keys.first { $0.name == name }
+        let step = key?.needsAdmin == true && args.first == "key" && ["delete", "rotate"].contains(args.dropFirst().first ?? "") ? args[1] : nil
+        let r = await Program.run(step == nil ? args : args + ["--prepare"], socket: client.path)
         let refusedForAccess = !r.ok && r.output.contains("--force") && !args.contains("--force")
         outputs[name] = Output(text: r.output.isEmpty ? (r.ok ? "Done." : "Failed.") : r.output, ok: r.ok, running: false,
                                commands: [args], kind: .remove,
                                force: refusedForAccess ? args + ["--force"] : nil,
                                forceLabel: refusedForAccess ? forceLabel : nil)
+        if r.ok, let step {
+            do {
+                try agentAdmin(step, name)
+                outputs[name]?.text = (r.output.isEmpty ? "" : r.output + "\n\n") + (step == "delete" ? "Deleted from this Mac and the broker." : "Replaced with a new key.")
+            } catch {
+                outputs[name] = Output(text: (r.output.isEmpty ? "" : r.output + "\n\n") + Store.notFinished(key, step, error), ok: false, running: false, commands: [], kind: .remove)
+                await refresh()
+                return
+            }
+        }
         if r.ok, let then { await then() }
         await refresh()
+    }
+
+    // What to say when the administrator's step was not done: the key is as it was, or off its
+    // servers and still here, and the person has to know which.
+    static func notFinished(_ key: AgentKey?, _ step: String, _ error: Error) -> String {
+        var said = error.localizedDescription
+        if case ProvisionError.cancelled = error { said = "Cancelled." }
+        guard let key else { return said }
+        if step == "delete" && key.status != "unconfirmed" && !key.noServers && !key.isGit {
+            return said + " The key \(key.name) is not deleted, but its line is already off its servers, so it opens nothing there. "
+                + "Delete it again to finish, or put it back with Put the key on its servers."
+        }
+        return said + " The key \(key.name) is as it was."
     }
 
     // `secondkey admin key remove NAME`, as an administrator: the key leaves the policy.
@@ -557,6 +636,13 @@ struct KeyActions: View {
 
     private var servers: String { key.hostNames.joined(separator: ", ") }
 
+    // A key in use is deleted or replaced only for an administrator; one not confirmed yet is not.
+    private var adminFor: String { key.needsAdmin == true ? " This asks for an administrator." : "" }
+    private var policyToo: String {
+        key.needsAdmin == true ? "This asks for an administrator, and so does removing it from the policy as well."
+            : "Removing it from the policy as well asks for an administrator."
+    }
+
     private var title: String {
         switch ask.what {
         case .delete: return "Delete the key \(key.name)?"
@@ -569,17 +655,15 @@ struct KeyActions: View {
     private var message: String {
         switch ask.what {
         case .delete where key.isSign:
-            return "The key is deleted from the chip and the broker; it cannot be undone. What it signed still checks wherever its line is kept. "
-                + "Removing it from the policy as well asks for an administrator."
+            return "The key is deleted from the chip and the broker; it cannot be undone. What it signed still checks wherever its line is kept. " + policyToo
         case .rotate where key.isSign:
             return "The old key stops working at once, and nothing new can be signed with it. You confirm the new one with your passkey, "
-                + "then give its line to whoever checks the signatures."
+                + "then give its line to whoever checks the signatures." + adminFor
         case .delete:
-            return "Its line comes off \(servers) first, with your own ssh. Then the key is deleted from the chip and the broker; it cannot be undone. "
-                + "Removing it from the policy as well asks for an administrator."
+            return "Its line comes off \(servers) first, with your own ssh. Then the key is deleted from the chip and the broker; it cannot be undone. " + policyToo
         case .rotate:
             return "The old key stops working at once. You confirm the new one with your passkey, then put it on \(servers) with your own ssh, "
-                + "which is checked first."
+                + "which is checked first." + adminFor
         case .policy:
             return "Nothing of the key is in the chip or on a server. This asks for an administrator."
         case nil: return ""

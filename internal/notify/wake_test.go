@@ -148,3 +148,10 @@ func TestARelayThatDoesNotKnowAKindYetIsAFailureAndNotAPhoneGone(t *testing.T) {
 		t.Fatalf("got %v, want a failure that says the relay is to be deployed again", err)
 	}
 }
+
+func TestAPlainHttpRelayAwayFromThisMacIsNotAsked(t *testing.T) {
+	err := Wake(context.Background(), "http://relay.example.com", wire.PhoneWake{Address: strings.Repeat("ab", 32), Env: "production"}, wire.WakeRequest)
+	if err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("a call went out over plain http: %v", err)
+	}
+}

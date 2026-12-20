@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Calls, checkPass, mailboxOf } from "../src/mailbox.js";
+import { Calls, FIRST_ANSWER_WITHIN, checkPass, mailboxOf } from "../src/mailbox.js";
 import { handle } from "../src/relay.js";
 import { mailboxes } from "./fake.mjs";
 
@@ -206,4 +206,49 @@ test("a relay with no mailboxes says so", async () => {
   const m = await mac();
   const res = await handle(new Request("https://relay.example/v1/mailbox/" + m.id, { method: "POST", body: "x" }), {});
   assert.equal(res.status, 503);
+});
+
+test("a listener that never answered is held for less time than one that has", async () => {
+  const m = await mac();
+  const r = relay();
+  const open = await r.listen(m.id, await m.pass());
+  const box = r.env.MAILBOX.get(m.id);
+  const withins = [];
+  const ask = box.calls.ask.bind(box.calls);
+  box.calls.ask = (send, frame, fresh) => (withins.push(fresh), ask(send, frame, fresh));
+  let reply = false;
+  answering(open.webSocket, () => (reply ? { status: 200, body: Buffer.from("ok") } : null));
+  box.calls.within = 20;
+  box.calls.first = 20;
+  const first = r.post(m.id, Buffer.from("x"));
+  assert.equal((await first).status, 504);
+  assert.equal(withins[0], true);
+  assert.equal(FIRST_ANSWER_WITHIN < 15000, true);
+  reply = true;
+  assert.equal((await r.post(m.id, Buffer.from("x"))).status, 200);
+  await r.post(m.id, Buffer.from("x"));
+  assert.equal(withins[2], false);
+});
+
+test("listening is limited for a caller before any work is done and after the pass is checked", async () => {
+  const m = await mac();
+  const asked = [];
+  const r = relay({ LISTEN_PER_CALLER: { limit: async ({ key }) => (asked.push(key), { success: false }) } });
+  assert.equal((await r.listen(m.id, await m.pass())).status, 429);
+  assert.equal(asked.length, 1);
+  assert.equal((await r.listen(m.id, "")).status, 403);
+  assert.equal(asked.length, 1);
+});
+
+test("a frame is limited by caller and mailbox before it is read, and the whole relay's number is last", async () => {
+  const m = await mac();
+  const asked = [];
+  const limiter = (name, ok) => ({ limit: async () => (asked.push(name), { success: ok }) });
+  let r = relay({ PER_CALLER: limiter("caller", true), PER_MAILBOX: limiter("mailbox", true), GLOBAL_MAILBOX: limiter("global", false) });
+  const open = await r.listen(m.id, await m.pass());
+  asked.length = 0;
+  const seen = answering(open.webSocket, () => ({ status: 200, body: Buffer.from("ok") }));
+  assert.equal((await r.post(m.id, Buffer.from("x"))).status, 429);
+  assert.deepEqual(asked, ["caller", "mailbox", "global"]);
+  assert.equal(seen.length, 0);
 });

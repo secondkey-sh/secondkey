@@ -37,12 +37,22 @@ func NewKey() (*ecdh.PrivateKey, error) { return ecdh.X25519().GenerateKey(rand.
 // ParseKey loads a private key made by NewKey from its Bytes.
 func ParseKey(b []byte) (*ecdh.PrivateKey, error) { return ecdh.X25519().NewPrivateKey(b) }
 
-func aead(shared, ephPub, recipientPub []byte, info string) (cipher.AEAD, error) {
+// boxKey is the AES key of one box: of these two keys, made for info.
+func boxKey(shared, ephPub, recipientPub []byte, info string) ([]byte, error) {
 	salt := append(append([]byte{}, ephPub...), recipientPub...)
-	key, err := hkdf.Key(sha256.New, shared, salt, "secondkey-sealbox-v1\n"+info, 32)
+	return hkdf.Key(sha256.New, shared, salt, "secondkey-sealbox-v1\n"+info, 32)
+}
+
+func aead(shared, ephPub, recipientPub []byte, info string) (cipher.AEAD, error) {
+	key, err := boxKey(shared, ephPub, recipientPub, info)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(key)
+	return gcm(key)
+}
+
+func gcm(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -146,10 +156,37 @@ func OpenP256Shared(shared, recipient []byte, info string, box []byte) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	key, err := P256BoxKey(shared, eph, recipient, info)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	return OpenP256Key(key, info, box)
+}
+
+// P256BoxKey is what opens a box made by SealP256 for recipient with this ephemeral key and this
+// info, and no other box: the key HKDF makes of the shared secret. A device that answers for a
+// box without seeing it hands this out, not the shared secret, which opens the box whatever it
+// is for.
+func P256BoxKey(shared, ephemeral, recipient []byte, info string) ([]byte, error) {
 	if len(shared) != 32 {
 		return nil, errors.New("bad shared secret")
 	}
-	a, err := aead(shared, eph, recipient, "p256\n"+info)
+	if len(ephemeral) != P256KeySize || len(recipient) != P256KeySize {
+		return nil, errors.New("bad key")
+	}
+	return boxKey(shared, ephemeral, recipient, "p256\n"+info)
+}
+
+// OpenP256Key decrypts a box made by SealP256 with the key P256BoxKey makes for it.
+func OpenP256Key(key []byte, info string, box []byte) ([]byte, error) {
+	if _, err := P256Ephemeral(box); err != nil {
+		return nil, err
+	}
+	if len(key) != 32 {
+		return nil, errors.New("bad box key")
+	}
+	a, err := gcm(key)
 	if err != nil {
 		return nil, err
 	}

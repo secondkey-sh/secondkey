@@ -243,7 +243,12 @@ func (c *Core) ApproverConfirm(name, fingerprint string) error {
 	if e == nil || e.pending == nil || c.now().After(e.expires) {
 		return fmt.Errorf("no passkey is waiting for confirmation for %q", name)
 	}
-	if got := passkey.Fingerprint(e.pending); got != fingerprint {
+	got := passkey.Fingerprint(e.pending)
+	if got != fingerprint && passkey.CodeNames(fingerprint, got) {
+		// Three groups are too few to tell it from a passkey made to look the same.
+		return fmt.Errorf("that is only the first three groups of the code. Type all five groups, as the phone shows them")
+	}
+	if got != fingerprint {
 		return fmt.Errorf("fingerprint does not match: the registered passkey is %s", got)
 	}
 	if err := c.log.Append("approver_enrolled", map[string]any{
@@ -272,23 +277,29 @@ func (c *Core) ApproverList() []wire.ApproverInfo {
 	return out
 }
 
-// ApproverRemove deletes every passkey of an approver and signs them out.
-func (c *Core) ApproverRemove(name string) error {
+// ApproverRemove deletes every passkey of an approver and signs them out. The phones and Macs
+// those passkeys allowed stop approving with them, and are named in what it returns.
+func (c *Core) ApproverRemove(name string) (wire.ApproverRemoved, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.st.Approvers[name]) == 0 {
-		return fmt.Errorf("%q has no passkeys", name)
+		return wire.ApproverRemoved{}, fmt.Errorf("%q has no passkeys", name)
 	}
-	if err := c.log.Append("approver_removed", map[string]any{"approver": name}); err != nil {
-		return err
+	var out wire.ApproverRemoved
+	out.Phones, out.Macs = c.allowedByLocked(c.st.Approvers[name])
+	if err := c.log.Append("approver_removed", map[string]any{"approver": name, "phones": out.Phones, "macs": out.Macs}); err != nil {
+		return wire.ApproverRemoved{}, err
 	}
+	c.disallowLocked(out.Phones, out.Macs)
 	delete(c.st.Approvers, name)
+	delete(c.enrols, name) // a link made before is theirs too
 	for k, s := range c.sessions {
 		if s.Approver == name {
 			delete(c.sessions, k)
 		}
 	}
-	return c.saveLocked()
+	c.broadcastLocked()
+	return out, c.saveLocked()
 }
 
 // FrontendConfig returns the settings the front end needs from the policy.

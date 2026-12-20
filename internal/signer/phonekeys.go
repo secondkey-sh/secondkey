@@ -183,45 +183,25 @@ func (c *Core) phoneActivityLocked(name string, in *wire.PhoneActivityAsk) (int,
 	if err != nil {
 		return 500, errBody("audit log: %v", err)
 	}
-	keys, agents := map[string]bool{}, map[string]bool{}
-	for _, st := range stories {
-		if st.Key != "" {
-			keys[st.Key] = true
-		}
-		if st.Agent != "" {
-			agents[st.Agent] = true
-		}
-	}
-	for k := range keys {
-		out.Keys = append(out.Keys, k)
-	}
-	for a := range agents {
-		out.Agents = append(out.Agents, a)
-	}
-	sort.Strings(out.Keys)
-	sort.Strings(out.Agents)
-	// What the answer takes without a story, with room for More; then whole stories, newest
-	// first, while they fit. A story is never cut.
-	out.More = true
-	b, _ := json.Marshal(out)
-	out.More = false
-	size := len(b)
+	out.Agents, _, out.Keys = c.storyNames(stories)
+	// Whole stories, newest first, while they fit. A story is never cut; one too long for any
+	// answer is left out, and More says that the approval site has what is not here.
+	fit := newFitter(wire.MaxPhoneActivity, jsonSize(out))
 	for i := len(stories) - 1; i >= 0; i-- {
 		st := stories[i]
 		if (in.Key != "" && st.Key != in.Key) || (in.Agent != "" && st.Agent != in.Agent) {
 			continue
 		}
 		ps := phoneStory(st)
-		b, err := json.Marshal(ps)
-		if err != nil {
-			return 500, errBody("%v", err)
+		take, full := fit.take(jsonSize(ps))
+		if take && len(out.Stories) < maxStories {
+			out.Stories = append(out.Stories, ps)
+			continue
 		}
-		if size+len(b)+1 > wire.MaxPhoneActivity || len(out.Stories) >= maxStories {
-			out.More = true
+		out.More = true
+		if full || len(out.Stories) >= maxStories {
 			break
 		}
-		size += len(b) + 1
-		out.Stories = append(out.Stories, ps)
 	}
 	return 200, out
 }

@@ -10,12 +10,12 @@ import SwiftUI
 let probePaneNames = [
     "menu", "keys", "servers", "git", "map", "passkeys", "agent", "settings", "settings:offered", "settings:approver",
     "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign",
-    "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
+    "touchid", "touchid:git", "touchid:mac", "touchid:mac:any", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add", "phone:add",
     "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups", "add:confirm", "add:confirm:one", "key:staging", "guide:open",
     "backup", "backup:start", "backup:found", "backup:several",
     "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
-    "server", "server:web-1", "servers:search",
+    "server", "server:web-1", "servers:search", "server:held", "update",
 ]
 
 // Draws one view by name: sets the store up for it and hands the view to draw, with its size
@@ -69,24 +69,27 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
             users: name == "touchid:aws" ? "aws" : "root",
             intent: "", nonce: Data(), blob: Data(), times: name == "touchid:many" ? nil : ["30m0s", "15m0s"])
         await draw(AnyView(TouchIDPromptView(prompt: prompt).environmentObject(store)), nil, wait)
-    } else if name == "touchid:mac" {
-        // The window on a Mac that approves for another: the request is the Mac mini's.
+    } else if name == "touchid:mac" || name == "touchid:mac:any" {
+        // The window on a Mac that approves for another: the request is the Mac mini's, for one
+        // program there, or (any) for all of them.
+        let any = name == "touchid:mac:any"
         let prompt = TouchIDPrompt(
-            id: "0123456789ad", key: "prod-fleet", for: "Claude Code on the Mac mini",
-            program: "Claude Code", reason: "restart nginx on web1 and web2 after the config change", duration: "1h0m0s",
+            id: "0123456789ad", key: "prod-fleet", for: any ? "any program on the Mac mini" : "Claude Code on the Mac mini",
+            program: any ? nil : "Claude Code", reason: "restart nginx on web1 and web2 after the config change", duration: "1h0m0s",
             servers: ["web1", "web2"], users: "root",
-            intent: "", nonce: Data(), blob: Data(), mac: "mini", times: ["1h0m0s", "30m0s", "15m0s"])
+            intent: "", nonce: Data(), blob: Data(), mac: "mini", times: ["1h0m0s", "30m0s", "15m0s"], anyProgram: any ? true : nil)
         await draw(AnyView(TouchIDPromptView(prompt: prompt).environmentObject(store)), nil, wait)
     } else if name == "settings:approver" || name == "menu:approver" {
         // A Mac with no key of its own, whose Touch ID approves for another Mac.
-        store.probeTouchID(name == "menu:approver" ? AgentTouchID(state: "approver", code: "a1b2-c3d4-e5f6")
-            : AgentTouchID(state: "allowed", code: "a1b2-c3d4-e5f6", links: [
+        store.probeTouchID(name == "menu:approver" ? AgentTouchID(state: "approver", code: "a1b2-c3d4-e5f6-0718-293a")
+            : AgentTouchID(state: "allowed", code: "a1b2-c3d4-e5f6-0718-293a", links: [
                 TouchIDLink(name: "mac-mini", site: "https://mac-mini.example.ts.net:9443", agent: "air", allowed: true),
                 TouchIDLink(name: "studio", site: "https://studio.example.ts.net:9443", agent: "air", allowed: false),
             ]))
         store.probeOthers([
             AgentOther(id: "0123456789ad", mac: "mini", key: "prod-fleet", program: "Claude Code", ready: true),
             AgentOther(id: "0123456789ae", mac: "mini", key: "github", program: "T3 Code", ready: false),
+            AgentOther(id: "0123456789af", mac: "mini", key: "backup", anyProgram: true, ready: true),
         ])
         if name == "menu:approver" {
             await draw(AnyView(MenuPanel().environmentObject(store)), nil, wait)
@@ -98,13 +101,14 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         // Another Mac this one approves for: mac, its page; mac:wait, before a passkey there
         // allowed it; map:approver, the map of a Mac with no key of its own; map:both, of
         // one with keys.
-        store.probeTouchID(AgentTouchID(state: "allowed", code: "a1b2-c3d4-e5f6", links: [
+        store.probeTouchID(AgentTouchID(state: "allowed", code: "a1b2-c3d4-e5f6-0718-293a", links: [
             TouchIDLink(name: "mac-mini", site: "https://mac-mini.example.ts.net:9443", agent: "air", allowed: name != "mac:wait"),
         ]))
         let waiting = [
             AgentOther(id: "0123456789ad", mac: "mac-mini", key: "prod-fleet", program: "Claude Code", ready: true,
                        seconds: 1800, servers: 14, users: "root", reason: "restart nginx on the edge hosts after the config change"),
             AgentOther(id: "0123456789ae", mac: "mac-mini", key: "gitlab", program: "T3 Code", ready: false, seconds: 7200, servers: 1, users: "git"),
+            AgentOther(id: "0123456789af", mac: "mac-mini", key: "backup", anyProgram: true, ready: true, seconds: 600, servers: 2, users: "root"),
         ]
         if name == "map:both" { store.probeOthersOnly(waiting) } else { store.probeOthers(name == "mac:wait" ? [] : waiting) }
         let fleet = (1...14).map { "edge-\($0)" }
@@ -116,8 +120,8 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
                 AgentMacKey(name: "prod-fleet", servers: fleet, users: ["root"], ready: true, online: true),
                 AgentMacKey(name: "gitlab", servers: ["git.example.com"], users: ["git"], ready: false, online: true),
                 AgentMacKey(name: "release", servers: ["sign-secondkey-release"], users: ["sign"], ready: true, online: true),
-                AgentMacKey(name: "netbird-with-a-rather-long-name", servers: ["nb-1", "nb-2"], users: ["root", "ubuntu"], ready: true, online: true,
-                            unlocked: true, left: 5400, by: "ivan", limited: ["nb-1"], programs: ["Terminal", "Claude Code"]),
+                AgentMacKey(name: "office-with-a-rather-long-name", servers: ["vpn-1", "vpn-2"], users: ["root", "ubuntu"], ready: true, online: true,
+                            unlocked: true, left: 5400, by: "ann", limited: ["vpn-1"], programs: ["Terminal", "Claude Code"]),
             ], display: name == "mac:wait" ? nil : "Studio Mac"),
         ], name == "mac:wait" ? [] : [
             AgentApproved(mac: "mac-mini", key: "github", program: "T3 Code", seconds: 1800, at: Int64(Date().timeIntervalSince1970) - 350),
@@ -126,7 +130,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = name.hasPrefix("map") ? Pane.map : Pane.otherMac("mac-mini")
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else if name == "settings:offered" {
-        store.probeTouchID(AgentTouchID(state: "offered", code: "a1b2-c3d4-e5f6"))
+        store.probeTouchID(AgentTouchID(state: "offered", code: "a1b2-c3d4-e5f6-0718-293a"))
         store.selection = Pane.settings
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else if name == "menu" {
@@ -134,21 +138,21 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
     } else if name == "add:result" {
         // The sheet's last step, with one server of three that still needs the person.
         let said = """
-            Hetzner-Netbird (key netbird), through ssh Hetzner-Netbird-old:
-            Hetzner-Netbird: ssh Hetzner-Netbird-old
-            Hetzner-Netbird: done; it accepts the key as root
+            office-vpn (key office), through ssh office-vpn-old:
+            office-vpn: ssh office-vpn-old
+            office-vpn: done; it accepts the key as root
 
-            Hetzner-NetbirdProxy (key netbird), through ssh Hetzner-NetbirdProxy-old:
-            Hetzner-NetbirdProxy: ssh Hetzner-NetbirdProxy-old
-            Hetzner-NetbirdProxy: done; it accepts the key as ubuntu
+            office-vpn-proxy (key office), through ssh office-vpn-proxy-old:
+            office-vpn-proxy: ssh office-vpn-proxy-old
+            office-vpn-proxy: done; it accepts the key as ubuntu
 
-            Hetzner-PublicReverseProxy (key netbird), through ssh Hetzner-PublicReverseProxy-old:
-            Hetzner-PublicReverseProxy: ssh Hetzner-PublicReverseProxy-old
-            Hetzner-PublicReverseProxy: the line was written, but the server does not accept the key as root
+            office-web (key office), through ssh office-web-old:
+            office-web: ssh office-web-old
+            office-web: the line was written, but the server does not accept the key as root
             secondkey: the key's line is on the server, but the server refuses the key. Check that its sshd reads ~/.ssh/authorized_keys and accepts ecdsa-sha2-nistp256 keys
-            secondkey: not done for Hetzner-PublicReverseProxy; run this again once that is fixed: secondkey import --plan FILE --install
+            secondkey: not done for office-web; run this again once that is fixed: secondkey import --plan FILE --install
             """
-        let servers = ["Hetzner-Netbird", "Hetzner-NetbirdProxy", "Hetzner-PublicReverseProxy"].map { PlannedServer(name: $0, key: "netbird") }
+        let servers = ["office-vpn", "office-vpn-proxy", "office-web"].map { PlannedServer(name: $0, key: "office") }
         let view = VStack(alignment: .leading, spacing: 14) {
             Text("Add servers").font(.title2.weight(.semibold))
             InstallOutcome(servers: servers, out: Output(text: said, ok: false, running: false, commands: []), retry: {})
@@ -173,12 +177,21 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         await draw(AnyView(BackupSheet(m: m).environmentObject(store)), nil, wait)
     } else if name == "passkey:add" {
         await draw(AnyView(AddPasskeySheet().environmentObject(store)), nil, wait)
+    } else if name == "update" {
+        // What an older installed SecondKey shows, with a package that has no signature beside it.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("secondkey-pane-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pkg = dir.appendingPathComponent("SecondKey-9.9.9.pkg")
+        try? Data("not a package".utf8).write(to: pkg)
+        let view = UpdateOffer(reason: "Starting and stopping the services from here needs a newer SecondKey than the one installed.", package: pkg).padding(20)
+        await draw(AnyView(view.environmentObject(store)), CGSize(width: 640, height: 220), wait)
     } else if name == "phone:add" {
         await draw(AnyView(AddPhoneSheet().environmentObject(store)), nil, wait)
     } else if name == "add:many" {
         // The last step for forty servers, six of them not done: the buttons must stay in
         // sight.
-        let servers = (1...40).map { PlannedServer(name: "Hetzner-server-\($0)", key: "prod-fleet") }
+        let servers = (1...40).map { PlannedServer(name: "fleet-server-\($0)", key: "prod-fleet") }
         let said = servers.enumerated().map { i, s in
             i % 7 == 3 ? "\(s.name): not done; ssh \(s.name)-old could not log in" : "\(s.name): done; it accepts the key as root"
         }.joined(separator: "\n")
@@ -205,6 +218,20 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
             ? AnyView(KeyUsersSheet(key: k, s: s).environmentObject(store))
             : AnyView(OpenOnlySheet(key: k, s: s).environmentObject(store))
         await draw(view, CGSize(width: name.hasPrefix("users:") ? 460 : 480, height: name.hasPrefix("users:") ? 300 : 290), wait)
+    } else if name == "server:held" {
+        // The part of a server's page for a name that means another place on this Mac.
+        let r = ServerRecord(name: "nas", address: "203.0.113.9", port: 22, keys: ["fleet"], users: ["root"], generated: 0,
+                             entries: [ServerEntry(alias: "nas", file: "/Users/ann/.ssh/config", line: 12, clash: false)],
+                             held: "your own ssh config has it at 192.168.1.20:22 (/Users/ann/.ssh/config:12)", held_at: "203.0.113.9:22")
+        await draw(AnyView(VStack(alignment: .leading, spacing: 18) {
+            ServerCard(server: r, generatedFile: "")
+            Panel(title: "Where it is written down") {
+                Label(ServerWritten.warning(r) ?? "", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                ServerWritten(server: r, generatedFile: "")
+                ServerUseName(server: r) {}
+            }
+            Spacer()
+        }.padding(24).environmentObject(store)), CGSize(width: 760, height: 420), wait)
     } else if name.hasPrefix("remove:") {
         // The sheet that takes a server out of a key: remove:KEY:SERVER.
         let parts = name.split(separator: ":").map(String.init)
@@ -227,6 +254,14 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.outputs[k.name] = Output(text: "\(server): ssh root@\(server)\nPermission denied (publickey).\n\(server): not done (exit status 255)",
                                       ok: false, running: false, commands: [["key", "uninstall", k.name, server]], kind: .remove,
                                       forceLabel: "Take it out anyway", forceServer: server)
+        store.selection = k.name
+        await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
+        store.outputs[k.name] = nil
+    } else if name.hasPrefix("cancelled:") {
+        // A key's page after the administrator dialog of its deletion was cancelled: cancelled:KEY.
+        guard let k = store.keys.first(where: { $0.name == String(name.dropFirst(10)) }) ?? store.keys.first else { return "no key to draw" }
+        store.outputs[k.name] = Output(text: "web-1: ssh root@web-1\nweb-1: the key's line is taken off\n\n" + Store.notFinished(k, "delete", ProvisionError.cancelled),
+                                      ok: false, running: false, commands: [], kind: .remove)
         store.selection = k.name
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
         store.outputs[k.name] = nil
@@ -267,7 +302,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         // The Add servers sheet's confirm step: add:confirm, two new keys, one confirmed and one
         // that waits; add:confirm:one, one new key.
         let st = AddState()
-        st.planKeys = name == "add:confirm" ? ["netbird", "staging"] : ["staging"]
+        st.planKeys = name == "add:confirm" ? ["office", "staging"] : ["staging"]
         st.phase = .confirm
         await draw(AnyView(AddServersSheet(state: st).environmentObject(store)), CGSize(width: 780, height: 600), wait)
     } else if name == "add" || name == "add:git" {
@@ -298,7 +333,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY cancelled:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

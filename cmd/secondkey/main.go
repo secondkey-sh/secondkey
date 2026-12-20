@@ -90,13 +90,15 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
   secondkey sign file NAME FILE...                 sign files with it, as ssh-keygen -Y sign does: writes
                                                    FILE.sig, after you approve an unlock (secondkey sign help)
   secondkey servers [--json]                       each server, its keys, and where it is written
+  secondkey servers use NAME                       let SecondKey take a name that means another place here now
                                                    down: the broker, SecondKey's and your ssh config
   secondkey key rotate NAME [--force]              a new key; first checks your own ssh reaches
-                                                   its servers, which installing it will need
+                                                   its servers, which installing it will need (with
+                                                   sudo, once the key is confirmed)
   secondkey key delete NAME [--force]              takes its line off the servers with your own ssh,
                                                    then deletes it; refuses if that ssh cannot
                                                    log in, which may mean SecondKey is your only
-                                                   way in
+                                                   way in (with sudo, once the key is confirmed)
   secondkey unlock NAME [--hosts A,B] [--for 2h] [--scope session|app|any] [--reason TEXT]
                                                    ask for the key to be unlocked, for all of its
                                                    hosts or only some; waits for approval
@@ -130,7 +132,9 @@ On the broker:
   secondkey serve [--listen :8443] [--tls-cert F --tls-key F]
                                                    the front end: agent API and web pages (holds no key)
   secondkey admin approver add NAME                enrol a passkey: prints a one-time link, then
-                                                   asks you to confirm the code the page shows
+                                                   asks you to confirm the code the page shows. This
+                                                   and the next stop when the site's tailnet address
+                                                   does not lead to this Mac (--unchecked-site: skip)
   secondkey admin approver code NAME               a one-time code that lets the Passkeys page add a
                                                    passkey; the page also needs a passkey signature.
                                                    Then waits, and offers the new passkey to this Mac
@@ -245,6 +249,8 @@ func main() {
 		err = cmdAgent()
 	case "agent-info":
 		err = cmdAgentInfo()
+	case "agent-admin":
+		err = cmdAgentAdmin(args)
 	case "qr":
 		// Draws a QR code for a link, for the set-up script.
 		if len(args) != 1 {
@@ -265,7 +271,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "secondkey:", err)
+		fmt.Fprintln(os.Stderr, "secondkey:", showText(err.Error()))
 		var api *client.APIError
 		switch {
 		case errors.Is(err, client.ErrDenied):
@@ -381,6 +387,7 @@ func cmdAdmin(args []string) error {
 	p.flags(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	noWait := fs.Bool("no-wait", false, "approver add: print the link and return without waiting")
+	unchecked := fs.Bool("unchecked-site", false, "approver add, code, confirm: do not look whether the approval site's tailnet address leads to this Mac's front end")
 	keyName := fs.String("key", "", "host-setup: install this enclave key instead of the CA")
 	servers := fs.String("servers", "", `key add: "web1=203.0.113.10 nas=192.168.1.20:2222 ibvm" (a bare name for a server the policy has; ubuntu@web1=... for a server logged in to as another user than --users)`)
 	users := fs.String("users", "root", "key add: the users the key logs in as on servers that name none, comma separated")
@@ -389,6 +396,7 @@ func cmdAdmin(args []string) error {
 	awsAccount := fs.String("aws", "", "key add: the key is for this AWS account (its twelve-digit number), not for servers")
 	signAs := fs.String("sign", "", "key add: the key signs files in this ssh-keygen namespace (secondkey-release), and logs in nowhere")
 	agentName := fs.String("agent", "", "key add, agent allow-from: the agent (needed only if the policy has several)")
+	planHash := fs.String("sha256", "", "key import: the plan's hash; a file with anything else in it is refused")
 	newTopic := fs.Bool("new-topic", false, "notify set ntfy: make a new topic even if the policy has one")
 	tokenFile := fs.String("token-file", "", "notify set telegram: a file with the bot's token (default: read it from standard input)")
 	chat := fs.String("chat", "", "notify set telegram: the chat id")
@@ -693,10 +701,11 @@ func cmdAdmin(args []string) error {
 		if len(pos) == 2 && pos[0] == "import" {
 			// A plan from `secondkey import` or the Mac app: new keys and new servers for
 			// existing ones, in one change of the policy file.
-			plan, err := wire.ReadImportPlan(pos[1])
+			plan, notes, err := rootPlan(pos[1], *planHash)
 			if err != nil {
 				return err
 			}
+			fmt.Print(notes)
 			var keys []policy.NewKey
 			for _, k := range plan.Keys {
 				nk := policy.NewKey{Name: k.Name, Agent: *agentName, Users: k.Users}
@@ -805,7 +814,7 @@ func cmdAdmin(args []string) error {
 		}
 		fmt.Printf("%s: %s\n", out.ID, out.Status)
 	case "approver":
-		return adminApprover(pos, rpc, *noWait, *asJSON)
+		return adminApprover(pos, rpc, *noWait, *asJSON, *unchecked)
 	case "phone":
 		return adminPhone(pos, rpc, *noWait, *asJSON, *phoneURL, p.policy)
 	case "agent":
@@ -857,14 +866,24 @@ func cmdAdmin(args []string) error {
 
 // adminApprover manages passkeys. Enrolment ends on the console on purpose: a passkey counts
 // only after the admin has compared the code shown by the page with the one shown here.
-func adminApprover(pos []string, rpc func(string, map[string]string, any) error, noWait, asJSON bool) error {
+func adminApprover(pos []string, rpc func(string, map[string]string, any) error, noWait, asJSON, unchecked bool) error {
 	if len(pos) == 0 {
 		return errors.New("usage: secondkey admin approver add NAME | code NAME | confirm NAME CODE | list | remove NAME | export [NAME]")
+	}
+	// Where the pages are, for a look at what that address leads to (sitecheck.go).
+	site := func() string {
+		var out wire.TrustList
+		_ = rpc("approver.export", map[string]string{"name": append(pos[1:], "")[0]}, &out)
+		return out.Origin
 	}
 	switch pos[0] {
 	case "code":
 		if len(pos) != 2 {
 			return errors.New("usage: secondkey admin approver code NAME")
+		}
+		at := site()
+		if err := lookAtSite(at, unchecked); err != nil {
+			return err
 		}
 		var out map[string]string
 		if err := rpc("approver.code", map[string]string{"name": pos[1]}, &out); err != nil {
@@ -886,6 +905,9 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 		code := ""
 		for deadline := time.Now().Add(10 * time.Minute); code == "" && time.Now().Before(deadline); {
 			time.Sleep(2 * time.Second)
+			if err := siteChanged(at, unchecked); err != nil {
+				return fmt.Errorf("it changed while this waited: %w\nIf a passkey was added just now, remove it on the Passkeys page once that is put right", err)
+			}
 			for _, c := range approverCodes(rpc, name) {
 				if !before[c] {
 					code = c
@@ -895,6 +917,9 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 		if code == "" {
 			fmt.Printf("No passkey was added in time. Once one is, let this Mac accept it: %s %s\n", client.TrustCommand(client.TrustHome()), name)
 			return nil
+		}
+		if err := lookAtSite(at, unchecked); err != nil {
+			return fmt.Errorf("this Mac does not accept the new passkey: %w\nRemove that passkey on the Passkeys page once this is put right", err)
 		}
 		fmt.Printf("A passkey was added. On the Passkeys page it has a code. Here it is:\n\n  %s\n\nDoes the page show the same code for the new passkey? [y/N] ", code)
 		var answer string
@@ -931,13 +956,23 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 		if len(pos) != 2 {
 			return errors.New("usage: secondkey admin approver remove NAME")
 		}
-		if err := rpc("approver.remove", map[string]string{"name": pos[1]}, nil); err != nil {
+		var gone wire.ApproverRemoved
+		if err := rpc("approver.remove", map[string]string{"name": pos[1]}, &gone); err != nil {
 			return err
 		}
 		fmt.Printf("%s: passkeys removed and signed out\n", pos[1])
+		for _, p := range gone.Phones {
+			say("Face ID on the phone %s no longer approves: one of those passkeys had allowed it. Another passkey can allow it again, on the Passkeys page.\n", p)
+		}
+		for _, m := range gone.Macs {
+			say("Touch ID on the Mac %s no longer approves: one of those passkeys had allowed it. Another passkey can allow it again, on the Passkeys page.\n", m)
+		}
 	case "confirm":
 		if len(pos) != 3 {
 			return errors.New("usage: secondkey admin approver confirm NAME CODE")
+		}
+		if err := lookAtSite(site(), unchecked); err != nil {
+			return err
 		}
 		if err := rpc("approver.confirm", map[string]string{"name": pos[1], "fingerprint": pos[2]}, nil); err != nil {
 			return err
@@ -948,6 +983,10 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 			return errors.New("usage: secondkey admin approver add NAME")
 		}
 		name := pos[1]
+		at := site()
+		if err := lookAtSite(at, unchecked); err != nil {
+			return err
+		}
 		var out map[string]string
 		if err := rpc("approver.add", map[string]string{"name": name}, &out); err != nil {
 			return err
@@ -963,6 +1002,9 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 		code := ""
 		for deadline := time.Now().Add(10 * time.Minute); code == "" && time.Now().Before(deadline); {
 			time.Sleep(time.Second)
+			if err := siteChanged(at, unchecked); err != nil {
+				return fmt.Errorf("no passkey was enrolled. It changed while this waited: %w", err)
+			}
 			var p map[string]string
 			if err := rpc("approver.pending", map[string]string{"name": name}, &p); err != nil {
 				return err
@@ -971,6 +1013,9 @@ func adminApprover(pos []string, rpc func(string, map[string]string, any) error,
 		}
 		if code == "" {
 			return errors.New("no passkey was created in time")
+		}
+		if err := lookAtSite(at, unchecked); err != nil {
+			return fmt.Errorf("the passkey was not enrolled: %w", err)
 		}
 		fmt.Printf("A passkey was created. Its code is:\n\n  %s\n\nIs that the code the page shows? [y/N] ", code)
 		var answer string
@@ -1037,10 +1082,10 @@ func printJSON(v any) error {
 }
 
 func printRequest(r wire.RequestView) {
-	fmt.Printf("%s  %s as %s on %d host(s) for %s, from %s\n", r.ID, r.Mode, r.User, len(r.Hosts), r.Duration, r.Agent)
-	fmt.Printf("    hosts:   %s\n", strings.Join(r.Hosts, ", "))
+	say("%s  %s as %s on %d host(s) for %s, from %s\n", r.ID, r.Mode, r.User, len(r.Hosts), r.Duration, r.Agent)
+	say("    hosts:   %s\n", strings.Join(r.Hosts, ", "))
 	if r.Command != "" {
-		fmt.Printf("    command: %s\n", strings.ReplaceAll(r.Command, "\n", "\n             "))
+		say("    command: %s\n", strings.ReplaceAll(r.Command, "\n", "\n             "))
 		if r.Repeat {
 			fmt.Println("    may run any number of times on each host")
 		} else {
@@ -1048,12 +1093,12 @@ func printRequest(r wire.RequestView) {
 		}
 	}
 	if r.Reason != "" {
-		fmt.Printf("    the agent says: %q\n", r.Reason)
+		say("    the agent says: %q\n", r.Reason)
 	}
 }
 
 func printGrant(id, mode, usr string, hosts int, ends time.Time, extra string) {
-	fmt.Printf("%s  %s as %s on %d host(s), ends in %s (%s)\n", id, mode, usr, hosts, time.Until(ends).Round(time.Second), extra)
+	say("%s  %s as %s on %d host(s), ends in %s (%s)\n", id, mode, usr, hosts, time.Until(ends).Round(time.Second), extra)
 }
 
 // ---- agent machine ----
@@ -1148,7 +1193,7 @@ func cmdStatus() error {
 			}
 		}
 		for _, r := range st.Pending {
-			fmt.Printf("%s  pending: %s as %s on %d host(s)\n", r.ID, r.Mode, r.User, len(r.Hosts))
+			say("%s  pending: %s as %s on %d host(s)\n", r.ID, r.Mode, r.User, len(r.Hosts))
 		}
 	}
 	// Enclave keys: the local agent knows them, whether it runs from this home or as a service.
@@ -1159,18 +1204,19 @@ func cmdStatus() error {
 	for _, k := range keys {
 		printAgentKey(k)
 	}
+	noteHeld(home)
 	if len(keys) > 0 {
 		// Whose approvals the local agent unlocks on. It is the Mac's own list, so it is shown
 		// as the agent has it, not as the broker describes it.
 		if rep, err := client.NewFront(home).Call(&client.AgentRequest{Op: "status"}, false); err == nil && rep.Error == "" {
 			if len(rep.Accepts) == 0 {
-				fmt.Printf("This Mac accepts no passkey yet, so no key can be unlocked. Run: %s\n", client.TrustCommand(client.TrustHome()))
+				say("This Mac accepts no passkey yet, so no key can be unlocked. Run: %s\n", client.TrustCommand(client.TrustHome()))
 			} else {
 				who := make([]string, len(rep.Accepts))
 				for i, p := range rep.Accepts {
 					who[i] = p.Approver + " " + p.Code
 				}
-				fmt.Printf("This Mac unlocks on approvals from %d passkey(s): %s\n", len(who), strings.Join(who, ", "))
+				say("This Mac unlocks on approvals from %d passkey(s): %s\n", len(who), strings.Join(who, ", "))
 			}
 		}
 	}
@@ -1213,7 +1259,7 @@ func cmdScopes() error {
 		return err
 	}
 	for _, s := range scopes {
-		fmt.Printf("%s as %s for up to %s on: %s\n", strings.Join(s.Modes, " or "), s.User, s.MaxTTL, strings.Join(s.Hosts, ", "))
+		say("%s as %s for up to %s on: %s\n", strings.Join(s.Modes, " or "), s.User, s.MaxTTL, strings.Join(s.Hosts, ", "))
 	}
 	return nil
 }
@@ -1221,13 +1267,13 @@ func cmdScopes() error {
 func printKey(k wire.KeyView) {
 	switch k.Status {
 	case "missing":
-		fmt.Printf("%s  not created yet (agent %s); run `secondkey key create %s` on that agent's Mac\n", k.Name, k.Agent, k.Name)
+		say("%s  not created yet (agent %s); run `secondkey key create %s` on that agent's Mac\n", k.Name, k.Agent, k.Name)
 	case "unconfirmed":
-		fmt.Printf("%s  waiting for an approver to confirm it on the first page  code %s\n", k.Name, wire.KeyCode(k.Fingerprint))
+		say("%s  waiting for an approver to confirm it on the first page  code %s\n", k.Name, wire.KeyCode(k.Fingerprint))
 	default:
-		fmt.Printf("%s  ready  %s\n", k.Name, k.Fingerprint)
+		say("%s  ready  %s\n", k.Name, k.Fingerprint)
 	}
-	fmt.Printf("    opens %s, %s\n", wire.OpensText(k.Hosts, k.Users), perUnlock(k.MaxTTL, k.DefaultTTL))
+	say("    opens %s, %s\n", wire.OpensText(k.Hosts, k.Users), perUnlock(k.MaxTTL, k.DefaultTTL))
 }
 
 // perUnlock says how long a key may be unlocked, from the broker's max_ttl and default_ttl.
@@ -1288,15 +1334,15 @@ func printAgentKey(k client.AgentKey) {
 		state = "locked; request " + k.Pending + " is waiting for approval"
 	}
 	if k.Cloud != nil {
-		fmt.Printf("key %s  %s, for AWS account %s", k.Name, state, k.Cloud.Account)
+		say("key %s  %s, for AWS account %s", k.Name, state, k.Cloud.Account)
 	} else if ns := k.Signs(); ns != nil {
-		fmt.Printf("key %s  %s, signs files as %s", k.Name, state, strings.Join(ns, ", "))
+		say("key %s  %s, signs files as %s", k.Name, state, strings.Join(ns, ", "))
 	} else {
-		fmt.Printf("key %s  %s, on %d host(s)", k.Name, state, len(k.Hosts))
+		say("key %s  %s, on %d host(s)", k.Name, state, len(k.Hosts))
 	}
 	if k.Fingerprint != "" {
 		// The short code is what the pages show; the long form is what ssh-keygen prints.
-		fmt.Printf("  code %s  %s", wire.KeyCode(k.Fingerprint), k.Fingerprint)
+		say("  code %s  %s", wire.KeyCode(k.Fingerprint), k.Fingerprint)
 	}
 	// Where the key's password is. Who keeps the other half is the broker's word.
 	switch {
@@ -1311,21 +1357,21 @@ func printAgentKey(k client.AgentKey) {
 	}
 	fmt.Println()
 	if len(k.PhonesNext) > 0 {
-		fmt.Printf("  the iPhone %s cannot approve it yet: it gets its copy at the key's next unlock approved with a passkey, or now with: secondkey phone ready\n", showName(strings.Join(k.PhonesNext, ", ")))
+		say("  the iPhone %s cannot approve it yet: it gets its copy at the key's next unlock approved with a passkey, or now with: secondkey phone ready\n", showName(strings.Join(k.PhonesNext, ", ")))
 	}
 	// What this Mac keeps under a key for a cloud account, from its own record.
 	switch {
 	case k.Cloud != nil && k.Cloud.Stored && k.Cloud.Role != "":
-		fmt.Printf("    keeps the access key %s of %s, and acts as the role %s\n", k.Cloud.KeyID, k.Cloud.Identity, k.Cloud.Role)
+		say("    keeps the access key %s of %s, and acts as the role %s\n", k.Cloud.KeyID, k.Cloud.Identity, k.Cloud.Role)
 	case k.Cloud != nil && k.Cloud.Stored:
-		fmt.Printf("    keeps the access key %s of %s\n", k.Cloud.KeyID, k.Cloud.Identity)
+		say("    keeps the access key %s of %s\n", k.Cloud.KeyID, k.Cloud.Identity)
 	case k.Cloud != nil && k.Status != "missing":
-		fmt.Printf("    keeps no access key yet; give it one: secondkey aws add %s\n", k.Name)
+		say("    keeps no access key yet; give it one: secondkey aws add %s\n", k.Name)
 	}
 	// The git host's own word, from the agent's login after an unlock.
 	for _, h := range k.Hosts {
 		if acc := k.Accounts[h.Name]; acc != "" {
-			fmt.Printf("    on %s it is the account %s\n", h.Name, acc)
+			say("    on %s it is the account %s\n", h.Name, acc)
 		}
 	}
 }
@@ -1348,18 +1394,26 @@ func cmdKey(args []string) error {
 	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
 		fmt.Println(strings.TrimPrefix(usage.Error(), "usage: "))
 		fmt.Println("  install: --via SSH-HOST reaches the server as `ssh SSH-HOST`, a name from your ~/.ssh/config")
+		fmt.Println("  delete, rotate: --prepare does all but the last step, which takes an administrator (for the menu bar app)")
 		return nil
 	}
 	// --force is for delete, rotate, remove-server and move-server: go on although your own ssh
 	// could not reach a server.
-	force := false
+	force, prepare := false, false
 	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool {
+		if a == "--prepare" {
+			prepare = true
+			return true
+		}
 		if a == "--force" || a == "-force" {
 			force = true
 			return true
 		}
 		return false
 	})
+	if len(args) == 0 || prepare && args[0] != "delete" && args[0] != "rotate" {
+		return usage
+	}
 	if force && args[0] != "delete" && args[0] != "rotate" && args[0] != "remove-server" && args[0] != "move-server" {
 		return usage
 	}
@@ -1381,14 +1435,15 @@ func cmdKey(args []string) error {
 			printAgentKey(k)
 			fmt.Printf("    opens %s, %s\n", wire.OpensText(k.Hosts, k.Users), perUnlock(k.MaxTTL, k.DefaultTTL))
 		}
+		noteHeld(f.Home)
 	case (args[0] == "create" || args[0] == "rotate") && len(args) == 2:
 		if args[0] == "rotate" {
-			if err := rotateGuard(f, name, force); err != nil {
+			if err := rotateGuard(f, name, force, prepare); err != nil || prepare {
 				return err
 			}
 		}
-		rep, err := f.Call(&client.AgentRequest{Op: "key." + args[0], Key: name}, true)
-		if err := agentErr(rep, err); err != nil {
+		rep, err := makeKey(f, args[0], name)
+		if err != nil {
 			return err
 		}
 		_, _ = f.Sync()
@@ -1476,7 +1531,7 @@ func cmdKey(args []string) error {
 	case args[0] == "uninstall" && len(args) >= 2:
 		return keyUninstallCmd(f, args[1:])
 	case args[0] == "delete" && len(args) == 2:
-		return keyDelete(f, name, force)
+		return keyDelete(f, name, force, prepare)
 	default:
 		return usage
 	}
@@ -1562,6 +1617,9 @@ func keyInstall(f *client.Front, args []string) error {
 	if k.NoServers() {
 		return notOnServers(&k)
 	}
+	if k.Authorized == "" && k.Status == "ready" {
+		return fmt.Errorf("key %s is not put on any server: the broker's line for it lets in another key, or asks the servers for more than a login. If somebody changed this key's options in the broker's policy by hand, put them back to restrict,pty. If nobody did, treat the broker as taken over", name)
+	}
 	if k.Authorized == "" {
 		return fmt.Errorf("key %s is not confirmed yet: confirm it on the first page with your passkey, then run this again", name)
 	}
@@ -1578,6 +1636,9 @@ func keyInstall(f *client.Front, args []string) error {
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
 	if err != nil {
 		return fmt.Errorf("key %s: %w", name, err)
+	}
+	if hosts, err = settleHeld(f.Home, hosts); err != nil {
+		return err
 	}
 	// The line must end with the mark this Mac works out itself, from its own name and key: the
 	// script deletes the lines that carry it, and a broker must not choose which.
@@ -1707,9 +1768,9 @@ func cmdLock(args []string) error {
 		}
 		return err
 	}
-	fmt.Printf("%s: locked; the unlock secret is forgotten and the grant given back\n", args[0])
+	say("%s: locked; the unlock secret is forgotten and the grant given back\n", args[0])
 	if rep.Warning != "" {
-		fmt.Printf("note: %s\n", rep.Warning)
+		say("note: %s\n", rep.Warning)
 	}
 	return nil
 }
@@ -1723,16 +1784,16 @@ func lockAll(f *client.Front) error {
 	}
 	for _, k := range rep.Keys {
 		if k.Unlocked {
-			fmt.Printf("%s: locked; the unlock secret is forgotten and the grant given back\n", k.Name)
+			say("%s: locked; the unlock secret is forgotten and the grant given back\n", k.Name)
 		} else {
-			fmt.Printf("%s: the request waiting for approval is withdrawn\n", k.Name)
+			say("%s: the request waiting for approval is withdrawn\n", k.Name)
 		}
 	}
 	if len(rep.Keys) == 0 {
 		fmt.Println("No key is unlocked, and none is waiting for an approval.")
 	}
 	if rep.Warning != "" {
-		fmt.Printf("note: %s\n", rep.Warning)
+		say("note: %s\n", rep.Warning)
 	}
 	_, _ = f.Sync()
 	return nil

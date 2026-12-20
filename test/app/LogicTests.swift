@@ -57,13 +57,14 @@ func logicTests() async {
         expectEqual(formatLeft(-5), "0:00")
     }
 
-    await Tests.run("the code to compare is the first six bytes of the fingerprint, in three groups") {
-        let raw = Data([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02] + Array(repeating: 0, count: 26))
+    await Tests.run("the code to compare is the first ten bytes of the fingerprint, in five groups") {
+        let raw = Data([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0xa3, 0x04, 0x05, 0xf6] + Array(repeating: 0, count: 22))
         let fp = "SHA256:" + raw.base64EncodedString().replacingOccurrences(of: "=", with: "")
-        expectEqual(keyCode(fp), "dead-beef-0102")
+        expectEqual(keyCode(fp), "dead-beef-0102-a304-05f6")
         expectEqual(keyCode(nil), nil)
         expectEqual(keyCode("SHA256:!!"), nil)
         expectEqual(keyCode("SHA256:AAAA"), nil, "too short")
+        expectEqual(keyCode("SHA256:" + Data(repeating: 1, count: 9).base64EncodedString()), nil, "a byte too short")
     }
 
     await Tests.run("names, addresses and users pass the policy's own rules and nothing else") {
@@ -75,11 +76,21 @@ func logicTests() async {
         for bad in ["", "Root", "1root", "a b", "a@b", String(repeating: "a", count: 33)] { expect(!Check.user(bad), "user \(bad)") }
         for ok in ["10.0.0.1", "255.255.255.255", "0.0.0.0"] { expect(Check.ipv4(ok), "ipv4 \(ok)") }
         for bad in ["256.0.0.1", "10.0.0", "10.0.0.1.2", "a.b.c.d", "10..0.1", "1000.0.0.1", "-1.0.0.0"] { expect(!Check.ipv4(bad), "ipv4 \(bad)") }
+        // A line break at the end is part of the value, not its end.
+        for end in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\nroot"] {
+            expect(!Check.name("prod" + end) && !Check.address("10.0.0.1" + end) && !Check.user("root" + end) && !Check.ipv4("10.0.0.1" + end),
+                   "takes a value that ends in \(String(reflecting: end))")
+            expect(!Phone.validName("iphone" + end) && !Sign.validNamespace("file" + end), "takes a name that ends in \(String(reflecting: end))")
+            expect((try? Program.adminScript(["admin", "prod" + end], prompt: "ok")) == nil, "runs as root a word that ends in \(String(reflecting: end))")
+            expect((try? Program.terminalScript([["key", "prod" + end]])) == nil, "writes in a script a word that ends in \(String(reflecting: end))")
+        }
+        // The pattern's own idea of the end does not count, whichever the system has.
+        expect(!Check.whole("prod\n", "^prod(?=\n)"), "a match of a part passes for the whole")
     }
 
     await Tests.run("an ssh target is user@address or address, and nothing a shell would read") {
-        for ok in ["mini", "ivan@mini.local", "_x@10.0.0.2"] { expect(SSHTarget.valid(ok), ok) }
-        for bad in ["", "@mini", "ivan@", "a@b@c", "ivan@mini;id", "-oProxyCommand=x", "Ivan@mini", "ivan@mini host"] {
+        for ok in ["mini", "ann@mini.local", "_x@10.0.0.2"] { expect(SSHTarget.valid(ok), ok) }
+        for bad in ["", "@mini", "ann@", "a@b@c", "ann@mini;id", "-oProxyCommand=x", "Ann@mini", "ann@mini host"] {
             expect(!SSHTarget.valid(bad), bad)
         }
     }
@@ -87,7 +98,7 @@ func logicTests() async {
     await Tests.run("another Mac's picture is a guess from its name") {
         expectEqual(macSymbol("Mac mini"), "macmini")
         expectEqual(macSymbol("studio"), "macstudio")
-        expectEqual(macSymbol("Ivans-MacBook-Air"), "laptopcomputer")
+        expectEqual(macSymbol("Anns-MacBook-Air"), "laptopcomputer")
         expectEqual(macSymbol("office"), "desktopcomputer")
         expect(["laptopcomputer", "desktopcomputer"].contains(macSymbol(nil)), "this Mac is a laptop or not")
     }
@@ -175,8 +186,8 @@ func logicTests() async {
     }
 
     await Tests.run("a command for another Mac goes through ssh -t to that Mac, its program, quoted") {
-        let s = try Program.terminalScript([["aws", "add"]], holdOnFailure: true, via: "ivan@mini.local")
-        expectContains(s, "'/usr/bin/ssh' '-t' '--' 'ivan@mini.local' '\(Program.installed)' 'aws' 'add' ||")
+        let s = try Program.terminalScript([["aws", "add"]], holdOnFailure: true, via: "ann@mini.local")
+        expectContains(s, "'/usr/bin/ssh' '-t' '--' 'ann@mini.local' '\(Program.installed)' 'aws' 'add' ||")
         try Program.openOnOtherMac("mini", ["git", "add", "github"])
         expectContains(TestRecord.terminalScripts.last, "'/usr/bin/ssh' '-t' '--' 'mini' '\(Program.installed)' 'git' 'add' 'github'")
     }
@@ -199,9 +210,9 @@ func logicTests() async {
     }
 
     await Tests.run("pairing an iPhone opens the command as root in a terminal, and only for a name that is one") {
-        try Phone.pair("ivans-iphone")
+        try Phone.pair("anns-iphone")
         // The walk through the keys follows as you, never as root, and only once pairing went well.
-        expectContains(TestRecord.terminalScripts.last, "\nsudo '\(Program.installed)' 'admin' 'phone' 'add' 'ivans-iphone' && '\(Program.installed)' 'phone' 'ready'\n")
+        expectContains(TestRecord.terminalScripts.last, "\nsudo '\(Program.installed)' 'admin' 'phone' 'add' 'anns-iphone' && '\(Program.installed)' 'phone' 'ready'\n")
         expectEqual(TestRecord.terminalScripts.count, 1, "one window")
         for bad in ["", "-x", "a b", "a;id", "$(id)", "--url=http://evil", "a/b", String(repeating: "a", count: 33), "телефон"] {
             do { try Phone.pair(bad); expect(false, "opened a terminal for \(String(reflecting: bad))") } catch {}
@@ -249,11 +260,13 @@ func logicTests() async {
 
     await Tests.run("the Servers page finds by every word typed, shows what needs attention or is open, and orders as people read") {
         func server(_ name: String, _ address: String, keys: [String], users: [String], generated: Int = 1,
-                    entries: [[String: Any]] = []) throws -> ServerRecord {
-            try JSONDecoder().decode(ServerRecord.self, from: JSONSerialization.data(withJSONObject: [
+                    entries: [[String: Any]] = [], held: String? = nil) throws -> ServerRecord {
+            var json: [String: Any] = [
                 "name": name, "address": address, "port": 22, "keys": keys, "users": users,
                 "generated": generated, "entries": entries,
-            ]))
+            ]
+            if let held { json["held"] = held; json["held_at"] = address + ":22" }
+            return try JSONDecoder().decode(ServerRecord.self, from: JSONSerialization.data(withJSONObject: json))
         }
         let all = [
             try server("web10", "10.0.0.10", keys: ["prod"], users: ["root"]),
@@ -276,6 +289,9 @@ func logicTests() async {
         expectEqual(names("fleet root"), [], "every word must be found")
         expectEqual(names("", .attention), ["db1", "voffice"], "another name, and not in SecondKey's ssh_config")
         expectEqual(names("", .open), ["web2", "web10"], "a key unlocked for it")
+        let held = try server("nas", "203.0.113.9", keys: ["fleet"], users: ["root"], generated: 0, held: "your own ssh config has it at 192.168.1.20:22")
+        expectEqual(held.held_at, "203.0.113.9:22", "the address to say yes to")
+        expectEqual(ServerWritten.warning(held), "its name is already taken here", "a name left out of ssh_config says why")
         expectEqual(names("", .all, .key), ["db1", "voffice", "web2", "web10"], "by key, then name")
         expectEqual(names("", .all, .address), ["db1", "web2", "web10", "voffice"], "addresses in number order")
     }

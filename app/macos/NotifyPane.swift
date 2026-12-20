@@ -163,7 +163,7 @@ final class NotifyModel: ObservableObject {
     }
 
     static func looksLikeToken(_ t: String) -> Bool {
-        t.range(of: "^[0-9]{5,}:[A-Za-z0-9_-]{30,}$", options: .regularExpression) != nil
+        Check.whole(t, "^[0-9]{5,}:[A-Za-z0-9_-]{30,}$")
     }
 
     // Asks Telegram, through `secondkey notify telegram-chat`, who has written to the bot, so
@@ -238,7 +238,7 @@ final class NotifyModel: ObservableObject {
                 guard Self.looksLikeToken(t) else {
                     throw ProvisionError.badInput("That does not look like a bot token from @BotFather.")
                 }
-                guard ch.range(of: "^-?[0-9]{1,20}$", options: .regularExpression) != nil else {
+                guard Check.whole(ch, "^-?[0-9]{1,20}$") else {
                     throw ProvisionError.badInput("The chat id is a number.")
                 }
                 // The token is a secret: in a file only you and root read, for a moment, never
@@ -281,7 +281,7 @@ struct TelegramBot: Decodable {
     var chats: [TelegramChat]
     // The bot's page in Telegram, where Start is; nil for a name that is not a bot's name.
     var link: URL? {
-        guard username.range(of: "^[A-Za-z0-9_]{3,40}$", options: .regularExpression) != nil else { return nil }
+        guard Check.whole(username, "^[A-Za-z0-9_]{3,40}$") else { return nil }
         return URL(string: "https://t.me/" + username)
     }
 }

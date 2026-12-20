@@ -90,9 +90,9 @@ func pushSetup(t *testing.T, status int, answer bool) (*settings, *phone, *atomi
 	mux := http.NewServeMux()
 	newUI("", cfg).routes(mux)
 	p.site = mux
-	old2 := ackWait
-	ackWait = 300 * time.Millisecond
-	t.Cleanup(func() { ackWait = old2 })
+	old2 := ackWait.get()
+	ackWait.set(300 * time.Millisecond)
+	t.Cleanup(func() { ackWait.set(old2) })
 	return cfg, p, &ntfy
 }
 
@@ -122,7 +122,7 @@ func TestNtfyIsSentWhenNoPhoneSaysItShowedTheNotification(t *testing.T) {
 	if p.got.Load() != 1 || ntfy.Load() != 1 {
 		t.Fatalf("push %d, ntfy %d: want both", p.got.Load(), ntfy.Load())
 	}
-	if time.Since(start) < ackWait {
+	if time.Since(start) < ackWait.get() {
 		t.Error("ntfy went out before the phone had its time to answer")
 	}
 }
@@ -131,7 +131,7 @@ func TestNtfyIsSentAtOnceWhenThePushServiceRefuses(t *testing.T) {
 	cfg, _, ntfy := pushSetup(t, http.StatusBadRequest, false)
 	start := time.Now()
 	sendAndWait(t, cfg)
-	if ntfy.Load() != 1 || time.Since(start) >= ackWait {
+	if ntfy.Load() != 1 || time.Since(start) >= ackWait.get() {
 		t.Fatalf("ntfy %d after %s: want it at once", ntfy.Load(), time.Since(start))
 	}
 }
@@ -164,14 +164,16 @@ func TestACodeThatWasNotSentIsRefusedAndACodeWorksOnce(t *testing.T) {
 func stands(t *testing.T) *atomic.Value {
 	var now atomic.Value
 	now.Store(wire.RequestOutcome{Status: "pending"})
-	old := outcome
-	outcome = func(_ *settings, id string) (wire.RequestOutcome, bool) {
+	old := outcomeHook.Load()
+	var hook outcomeFunc = func(_ *settings, id string) (wire.RequestOutcome, bool) {
 		return now.Load().(wire.RequestOutcome), id == "0123456789ab"
 	}
-	t.Cleanup(func() { outcome = old })
-	oldEvery, oldHold := tidyEvery, holdMax
-	tidyEvery, holdMax = 20*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { tidyEvery, holdMax = oldEvery, oldHold })
+	outcomeHook.Store(&hook)
+	t.Cleanup(func() { outcomeHook.Store(old) })
+	oldEvery, oldHold := tidyEvery.get(), holdMax.get()
+	tidyEvery.set(20 * time.Millisecond)
+	holdMax.set(300 * time.Millisecond)
+	t.Cleanup(func() { tidyEvery.set(oldEvery); holdMax.set(oldHold) })
 	return &now
 }
 
@@ -201,7 +203,7 @@ func TestAtTheMacThePhoneIsToldOnlyIfTouchIDDidNotAnswerInTime(t *testing.T) {
 	for p.got.Load() == 0 && time.Since(start) < 3*time.Second {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if p.got.Load() != 1 || time.Since(start) < holdMax {
+	if p.got.Load() != 1 || time.Since(start) < holdMax.get() {
 		t.Fatalf("pushes %d after %s: want one, after the hold", p.got.Load(), time.Since(start))
 	}
 	now.Store(wire.RequestOutcome{Status: "denied", By: "page"})

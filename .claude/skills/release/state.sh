@@ -36,7 +36,7 @@ echo "head:            $(git log -1 --format='%h %s' | cut -c1-80)  on $(git bra
 dirty=$(git status --porcelain --untracked-files=no | grep -v ' site/' || true)
 pages_dirty=$(git status --porcelain -- site)
 if [ -n "$dirty" ]; then
-  echo "uncommitted:     commit first: release.sh would put these in the package, and no tag could name them:"
+  echo "uncommitted:     commit first: release.sh builds from the commit alone, so these would not be in the package:"
   echo "$dirty" | sed 's/^/                 /'
 else
   echo "uncommitted:     nothing that goes in the package"

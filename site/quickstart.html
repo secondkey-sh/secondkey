@@ -51,7 +51,11 @@
 <p>In Terminal (Apple silicon):</p>
 <div class="code"><pre><code><span class="cmd">curl -fsSL https://secondkey.secondstack.ai/install.sh | sh</span></code></pre></div>
 <p>It downloads the newest package, checks that it is signed with the SecondKey release key, and installs it; it asks for your password. Run it again later to upgrade. It puts the programs in <code>/Library/SecondKey</code> and the menu bar app in <code>/Applications</code>.</p>
-<p>Or download <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.10.1/SecondKey-0.10.1.pkg" download>SecondKey-0.10.1.pkg</a> and install it yourself with <code>sudo installer -pkg ~/Downloads/SecondKey-0.10.1.pkg -target /</code>. The package has no Apple signature; to install it from Finder, right-click it and choose <strong>Open</strong>.</p>
+<p>Or download <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg" download>SecondKey-0.11.0.pkg</a> and <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg.sig" download>its signature</a> and install it yourself. Check it first; the second command must say <code>Good "secondkey-release" signature</code>:</p>
+<div class="code"><pre><code><span class="cmd">curl -fL -o ~/Downloads/secondkey-signers https://secondkey.secondstack.ai/release-signers</span>
+<span class="cmd">ssh-keygen -Y verify -f ~/Downloads/secondkey-signers -I secondkey-release -n secondkey-release -s ~/Downloads/SecondKey-0.11.0.pkg.sig &lt; ~/Downloads/SecondKey-0.11.0.pkg</span>
+<span class="cmd">sudo installer -pkg ~/Downloads/SecondKey-0.11.0.pkg -target /</span></code></pre></div>
+<p>The package has no Apple signature, so Finder and <code>installer</code> do not check it for you.</p>
 <details>
 <summary>Build from source instead</summary>
 <p>You need Go and the Xcode Command Line Tools (<code>xcode-select --install</code>).</p>
@@ -74,7 +78,7 @@
 <p>Then follow the script:</p>
 <ol>
   <li>It prints an ntfy topic name. In the ntfy app, allow notifications, tap <strong>+</strong>, enter the name, and tap <strong>Subscribe</strong>. Press Enter. It sends a test notification and asks whether it arrived.</li>
-  <li>It shows a QR code. Scan it with the iPhone and create a passkey. The page then shows a short code, like <code>5233-1110-8dd0</code>, and the terminal shows one too. If they are the same, type <code>y</code>. Your yes is what lets this passkey approve: the Mac keeps its own list of the passkeys it unlocks for, and only you, at the Mac, can add to it.</li>
+  <li>It shows a QR code. Scan it with the iPhone and create a passkey. The page then shows a short code, like <code>5233-1110-8dd0-6f3a-b27c</code>, and the terminal shows one too. If they are the same, type <code>y</code>. Your yes is what lets this passkey approve: the Mac keeps its own list of the passkeys it unlocks for, and only you, at the Mac, can add to it.</li>
   <li>It creates the key in the Mac's Secure Enclave and shows a second QR code with a short code. Open the page and check that the key shows the same code. Leave <strong>Only my passkeys</strong> chosen, unless you would rather a lost phone did not cost you the key (see <a href="/guide.html#keep">the guide</a>), and tap <strong>Confirm with passkey</strong>.</li>
   <li>It offers to put the key on your server. Press Enter. It connects with your usual SSH key, adds one line to <code>~/.ssh/authorized_keys</code>, and checks that the server accepts the key. If your key is in 1Password, or you reach the server under another name in <code>~/.ssh/config</code>, this step cannot work under <code>sudo</code>: run the command it prints, <code>secondkey key install work</code>, in your own terminal.</li>
   <li>It offers to make <code>ssh web1</code> use the key. Press Enter. It adds one line at the top of <code>~/.ssh/config</code> and keeps the old file as <code>~/.ssh/config.before-secondkey</code>.</li>

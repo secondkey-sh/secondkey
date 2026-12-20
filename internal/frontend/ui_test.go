@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,13 +81,13 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		{Name: "certonly", Address: "10.0.0.11", Port: 22},
 	}}
 	passkeys := wire.UIPasskeys{Approver: "admin", Passkeys: []wire.UIPasskey{
-		{Code: "0f21-b65c-6a3e", Name: "iPhone", Added: now, Used: now, Current: true, Holds: []string{"fleet", "crown"}, Accepted: true, AcceptedBy: []string{"mac"}},
-		{Code: "1c6b-fe41-a57b", Added: now},
-	}, Reported: true, ReportedBy: []string{"mac"}, ReportedAt: now, Unknown: []string{"9d3e-0a11-77c2"},
-		PushKey: "BPushKey", Pushes: []wire.UIPush{{ID: "p1", Added: now, Service: "Apple", By: "0f21-b65c-6a3e", ByName: "iPhone", Shown: now},
-			{ID: "p2", Added: now, Service: "Apple", By: "0f21-b65c-6a3e", Missed: 3}},
-		TouchID: []wire.UITouchID{{Agent: "mac", Code: "aa11-bb22-cc33", Offered: now}, {Agent: "laptop", Code: "dd44-ee55-ff66", Offered: now, Allowed: true, AllowedBy: "admin"}},
-		Phones:  []wire.UIPhone{{Name: "ivans-iphone", Code: "1a2b-3c4d-5e6f", Added: now}, {Name: "ipad", Code: "7a8b-9c0d-1e2f", Added: now, Allowed: true, AllowedBy: "admin"}}}
+		{Code: "0f21-b65c-6a3e-0d1e-2f3a", Name: "iPhone", Added: now, Used: now, Current: true, Holds: []string{"fleet", "crown"}, Phones: []string{"ipad"}, Macs: []string{"laptop"}, Accepted: true, AcceptedBy: []string{"mac"}},
+		{Code: "1c6b-fe41-a57b-0d1e-2f3a", Added: now},
+	}, Reported: true, ReportedBy: []string{"mac"}, ReportedAt: now, Unknown: []string{"9d3e-0a11-77c2-0d1e-2f3a"},
+		PushKey: "BPushKey", Pushes: []wire.UIPush{{ID: "p1", Added: now, Service: "Apple", By: "0f21-b65c-6a3e-0d1e-2f3a", ByName: "iPhone", Shown: now},
+			{ID: "p2", Added: now, Service: "Apple", By: "0f21-b65c-6a3e-0d1e-2f3a", Missed: 3}},
+		TouchID: []wire.UITouchID{{Agent: "mac", Code: "aa11-bb22-cc33-0d1e-2f3a", Offered: now}, {Agent: "laptop", Code: "dd44-ee55-ff66-0d1e-2f3a", Offered: now, Allowed: true, AllowedBy: "admin"}},
+		Phones:  []wire.UIPhone{{Name: "ivans-iphone", Code: "1a2b-3c4d-5e6f-0d1e-2f3a", Added: now}, {Name: "ipad", Code: "7a8b-9c0d-1e2f-0d1e-2f3a", Added: now, Allowed: true, AllowedBy: "admin"}}}
 	activity := wire.UIActivity{Approver: "admin", Keys: []string{"fleet"}, Stories: []wire.Story{
 		{ID: "s1", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Fingerprint: "SHA256:abc", Hosts: []string{"keya"}, Status: "live", Requested: "20m0s", Scope: "session", Program: "claude (process 4121) in T3 Code", Approver: "admin", Passkey: true, Decided: now, Granted: "10m0s", Ends: now, Released: true, Signatures: 2, SignedHosts: []string{"keya"}, Logins: []wire.Login{{Time: now, Host: "keya", User: "root"}, {Time: now}}},
 		{ID: "s2", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Hosts: []string{"keya"}, Status: "revoked", Opened: true, Ended: now, EndedBy: "admin"},
@@ -187,19 +190,19 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		t.Error("hosts: only a server added on the pages can be removed there")
 	}
 	out = render("passkeys", map[string]any{"V": passkeys})
-	for _, want := range []string{"iPhone", "0f21-b65c-6a3e", "signed in with this one", `data-act="add_passkey"`, `data-act="remove_passkey"`, `data-act="rename_passkey"`,
-		"holds a copy for fleet, crown", `name="code"`, "sudo secondkey admin approver code admin",
+	for _, want := range []string{"iPhone", "0f21-b65c-6a3e-0d1e-2f3a", "signed in with this one", `data-act="add_passkey"`, `data-act="remove_passkey"`, `data-act="rename_passkey"`,
+		"holds a copy for fleet, crown", "It allowed Face ID on the phone <b>ipad</b>, Touch ID on the Mac <b>laptop</b>. That stops approving when this passkey is removed", `name="code"`, "sudo secondkey admin approver code admin",
 		"This Mac accepts it", "Not yet accepted by the Mac", "sudo secondkey trust add",
-		"The Mac accepts a passkey that is not on this page", "9d3e-0a11-77c2", "sudo secondkey trust remove CODE",
+		"The Mac accepts a passkey that is not on this page", "9d3e-0a11-77c2-0d1e-2f3a", "sudo secondkey trust remove CODE",
 		"Notifications on this phone", `data-push-key="BPushKey"`, `data-act="add_push"`, "Add to Home Screen",
 		"A device on Apple's push service", "with iPhone", `data-act="remove_push" data-id="p1"`,
 		// Touch ID: the code to compare, a passkey to allow, and what it lets through, in words.
-		"Touch ID on the Mac", "aa11-bb22-cc33", `data-act="allow_touch_id" data-code="aa11-bb22-cc33"`, "shows this same code",
-		"A key kept only with passkeys needs a passkey once more", "sudo secondkey trust add</code> on that Mac", `data-act="remove_touch_id" data-code="dd44-ee55-ff66"`, "allowed by admin",
+		"Touch ID on the Mac", "aa11-bb22-cc33-0d1e-2f3a", `data-act="allow_touch_id" data-code="aa11-bb22-cc33-0d1e-2f3a"`, "shows this same code, all five groups", "shows only the first three groups",
+		"A key kept only with passkeys needs a passkey once more", "sudo secondkey trust add</code> on that Mac", `data-act="remove_touch_id" data-code="dd44-ee55-ff66-0d1e-2f3a"`, "allowed by admin",
 		// Face ID on an iPhone: the same, and that the app is closed and whose face counts.
-		"Face ID on the iPhone", "ivans-iphone", `data-act="allow_phone" data-code="1a2b-3c4d-5e6f"`, `data-act="remove_phone" data-code="1a2b-3c4d-5e6f"`,
-		"Anyone whose face opens that phone", "you just paired it at the Mac", `data-act="remove_phone" data-code="7a8b-9c0d-1e2f"`,
-		"The app is not open source", "the Mac still checks every approval", "sudo secondkey trust remove 7a8b-9c0d-1e2f",
+		"Face ID on the iPhone", "ivans-iphone", `data-act="allow_phone" data-code="1a2b-3c4d-5e6f-0d1e-2f3a"`, `data-act="remove_phone" data-code="1a2b-3c4d-5e6f-0d1e-2f3a"`,
+		"Anyone whose face opens that phone", "you just paired it at the Mac", `data-act="remove_phone" data-code="7a8b-9c0d-1e2f-0d1e-2f3a"`,
+		"The app is not open source", "the Mac still checks every approval", "sudo secondkey trust remove 7a8b-9c0d-1e2f-0d1e-2f3a",
 		`data-push-test="p1"`, "It last showed a notification", "It has not said it showed the last 3 notifications", "turn notifications on again"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("passkeys: %q is missing", want)
@@ -211,6 +214,8 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	// With no report from any Mac, the page says nothing either way.
 	quiet := passkeys
 	quiet.Reported, quiet.Unknown, quiet.Phones = false, nil, nil
+	quiet.Passkeys = slices.Clone(passkeys.Passkeys)
+	quiet.Passkeys[0].Phones = nil
 	if out = render("passkeys", map[string]any{"V": quiet}); strings.Contains(out, "accepted by the Mac") || strings.Contains(out, "This Mac accepts") {
 		t.Error("passkeys: says what the Mac accepts without a report from it")
 	}
@@ -496,16 +501,24 @@ func TestANewKeysCardOpensByItsNameInTheAddressAndTheLinkSurvivesTheSignIn(t *te
 	if !strings.Contains(out, `id="k-fleet"`) {
 		t.Error("a confirmed key's card has no id either")
 	}
+	// The button carries the code its card shows, and the script sends it, so the signer can
+	// refuse when the key was replaced since the page was opened.
+	if !strings.Contains(out, `data-id="web-new.1" data-code="`+fresh.Code+`"`) {
+		t.Error("the Confirm button does not carry the code of the key it confirms")
+	}
 
 	js, err := files.ReadFile("assets/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, confirm, ok := strings.Cut(string(js), `action === 'confirm_key') {`); !ok || !strings.Contains(confirm[:min(len(confirm), 300)], `req.code = button.dataset.code;`) {
+		t.Error("app.js: confirming a key does not send the code the page shows")
+	}
 	for _, want := range []string{
 		// The card the address names is marked and brought into view.
 		`/^#[rk]-/.test(location.hash)`, `decodeURIComponent(location.hash.slice(1))`, `card.classList.add('focus')`,
 		// The sign-in goes back to the page with the card's name.
-		`location.href = (signin.dataset.next || '/') + location.hash`,
+		`location.href = to + location.hash`, `next.origin === location.origin`,
 		// The page that finds its sign-in over goes to the sign-in with its query and the card's name.
 		`'/signin?next=' + encodeURIComponent(location.pathname + location.search) + location.hash; return;`,
 	} {
@@ -525,5 +538,106 @@ func TestANewKeysCardOpensByItsNameInTheAddressAndTheLinkSurvivesTheSignIn(t *te
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/signin?next=%2F", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `data-next="/"`) {
 		t.Errorf("GET /signin?next=/: %d, no data-next", rec.Code)
+	}
+}
+
+func TestASignInSendsOnlyToAPlaceOnThisSite(t *testing.T) {
+	for _, bad := range []string{"//evil.example/x", "/\t/evil.example/x", "/\n/evil.example", "/\r/evil.example", "/\\evil.example", "https://evil.example", "evil", "/a\x00b", "/\x7f"} {
+		if got := safeNext(bad); got != "/" {
+			t.Errorf("safeNext(%q) = %q", bad, got)
+		}
+	}
+	for _, ok := range []string{"/", "/activity?x=1", "/passkeys/add/abc"} {
+		if got := safeNext(ok); got != ok {
+			t.Errorf("safeNext(%q) = %q", ok, got)
+		}
+	}
+}
+
+// The approval page must show nothing of a request that the passkey does not sign (rule 3).
+// This draws the real card for a request whose every field is a marker of its own, in each
+// shape the card takes, and fails on a marker of a field that the request hash lacks.
+func TestNothingOnTheApprovalCardIsOutsideTheRequestHash(t *testing.T) {
+	hashed := map[string]bool{}
+	facts := reflect.TypeOf(wire.RequestFacts{})
+	for i := range facts.NumField() {
+		hashed[facts.Field(i).Name] = true
+	}
+	// Hash is the hash itself, which the page keeps for the passkey to sign.
+	derived := map[string]bool{"Hash": true}
+	// Words the template chooses by, so they are real values, not markers.
+	real := map[string]bool{"Mode": true, "Scope": true, "Duration": true}
+	typ := reflect.TypeOf(wire.RequestView{})
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if !hashed[f.Name] && !derived[f.Name] {
+			switch f.Name {
+			case "Status", "Grant", "Repeated", "NotifyAfter":
+			default:
+				t.Errorf("RequestView.%s is neither in the request hash nor listed here as not shown: decide which", f.Name)
+			}
+		}
+	}
+	marker := func(name string) string { return "MARK" + strings.ToUpper(name) + "ZZ" }
+	u := newUI("", &settings{})
+	shown := map[string]bool{}
+	for _, mode := range []string{"key", "session", "command", "auto"} {
+		for _, scope := range []string{"", "session", "app", "any"} {
+			for _, user := range []string{"MARKUSERZZ", "root@MARKHOSTSZZ", "aws", "sign", "git"} {
+				v := wire.RequestView{Mode: mode, Scope: scope, Duration: "10m0s", Created: time.Now(), Repeat: true, Repeated: true, NotifyAfter: 987654}
+				rv := reflect.ValueOf(&v).Elem()
+				for i := range typ.NumField() {
+					f := typ.Field(i)
+					if real[f.Name] {
+						continue
+					}
+					switch rv.Field(i).Kind() {
+					case reflect.String:
+						rv.Field(i).SetString(marker(f.Name))
+					case reflect.Slice:
+						if f.Name == "Hosts" {
+							rv.Field(i).Set(reflect.ValueOf([]string{marker("Hosts"), "sign-" + marker("Hosts")}))
+						}
+					}
+				}
+				v.User = user
+				v.Status = "pending"
+				v.Grant = &wire.GrantView{ID: "MARKGRANTIDZZ", Agent: "MARKGRANTAGENTZZ", Approver: "MARKGRANTAPPROVERZZ", Note: "MARKGRANTNOTEZZ", Certificate: "MARKGRANTCERTZZ", Command: "MARKGRANTCOMMANDZZ"}
+				var b bytes.Buffer
+				data := map[string]any{"V": wire.UIHome{Approver: "admin", Pending: []wire.RequestView{v}}, "Title": "Home", "SignedIn": true, "Page": "home", "Approver": "admin", "Pending": 1, "State": "x"}
+				if err := u.pages["home"].Execute(&b, data); err != nil {
+					t.Fatal(err)
+				}
+				html := b.String()
+				for _, m := range regexp.MustCompile(`MARK[A-Z]+ZZ`).FindAllString(html, -1) {
+					shown[m] = true
+				}
+				for _, bad := range []string{"987654", "MARKGRANT"} {
+					if strings.Contains(html, bad) {
+						t.Errorf("the card for a %s request shows %s, which the hash does not cover", mode, bad)
+					}
+				}
+			}
+		}
+	}
+	for m := range shown {
+		name := strings.TrimSuffix(strings.TrimPrefix(m, "MARK"), "ZZ")
+		ok := false
+		for f := range hashed {
+			if strings.ToUpper(f) == name {
+				ok = true
+			}
+		}
+		if name == "HASH" {
+			ok = true
+		}
+		if !ok {
+			t.Errorf("the approval card shows %s, which the request hash does not cover", m)
+		}
+	}
+	for _, must := range []string{"MARKREASONZZ", "MARKCOMMANDZZ", "MARKAGENTZZ", "MARKKEYZZ", "MARKPROGRAMZZ"} {
+		if !shown[must] {
+			t.Errorf("the card never showed %s: the test is not reading the card", must)
+		}
 	}
 }

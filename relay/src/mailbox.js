@@ -28,6 +28,11 @@ export const MAX_FRAME = 64 * 1024;
 // held open: a call that waits keeps the mailbox running, and running time is what is scarce.
 export const ANSWER_WITHIN = 15000;
 
+// How long to wait on a connection that has never answered anything. A Mac answers a call in a
+// moment; one that never has is more likely somebody's own mailbox made to hold the relay's
+// time, so it is given less to hold.
+export const FIRST_ANSWER_WITHIN = 4000;
+
 const PASS_FOR = "secondkey-mailbox";
 // A pass is for one connection attempt; one that claims to last longer was not made by a signer.
 const PASS_AT_MOST = 15 * 60;
@@ -89,14 +94,16 @@ export async function checkPass(id, pass, now) {
 // same eight bytes, a status in two bytes, and its answer. The eight bytes only pair an answer
 // with its call; they are no secret.
 export class Calls {
-  constructor(within = ANSWER_WITHIN) {
+  constructor(within = ANSWER_WITHIN, first = FIRST_ANSWER_WITHIN) {
     this.within = within;
+    this.first = first;
     this.waiting = new Map();
   }
 
   // ask sends one frame with send and resolves with the Mac's { status, body }: 503 when it
   // cannot be sent or the Mac goes away, 504 when the Mac does not answer in time.
-  ask(send, frame) {
+  ask(send, frame, fresh = false) {
+    const within = fresh ? this.first : this.within;
     const id = crypto.getRandomValues(new Uint8Array(8));
     const name = hex(id);
     const out = new Uint8Array(8 + frame.length);
@@ -108,7 +115,7 @@ export class Calls {
         this.waiting.delete(name);
         resolve(answer);
       };
-      const timer = setTimeout(() => done({ status: 504, body: null }), this.within);
+      const timer = setTimeout(() => done({ status: 504, body: null }), within);
       this.waiting.set(name, done);
       try {
         send(out);
@@ -118,11 +125,14 @@ export class Calls {
     });
   }
 
-  // answer takes what the Mac sent. An answer to no waiting call is dropped.
+  // answer takes what the Mac sent and says whether it answered a waiting call. An answer to
+  // no waiting call is dropped.
   answer(bytes) {
-    if (bytes.length < 10) return;
+    if (bytes.length < 10) return false;
     const done = this.waiting.get(hex(bytes.subarray(0, 8)));
-    if (done) done({ status: (bytes[8] << 8) | bytes[9], body: bytes.slice(10) });
+    if (!done) return false;
+    done({ status: (bytes[8] << 8) | bytes[9], body: bytes.slice(10) });
+    return true;
   }
 
   // drop ends every waiting call: the Mac went away.
@@ -142,9 +152,9 @@ export const NOT_LISTENING = "this Mac is not connected to the relay";
 
 // carry takes a phone's frame to the Mac through send (null: no Mac listens) and makes the
 // phone's answer of what comes back.
-export async function carry(calls, send, frame) {
+export async function carry(calls, send, frame, fresh) {
   if (!send) return json(503, { error: NOT_LISTENING });
-  const { status, body } = await calls.ask(send, frame);
+  const { status, body } = await calls.ask(send, frame, fresh);
   if (body === null) {
     return status === 504
       ? json(504, { error: "this Mac did not answer in time" })
@@ -165,6 +175,9 @@ export class Mailbox {
   constructor(state) {
     this.state = state;
     this.calls = new Calls();
+    // The connections that have answered a call. Kept beside the connection too, where
+    // Cloudflare allows, so that it survives the object's sleep.
+    this.answered = new WeakSet();
     // How a connection is handed back to the Mac. Node, where the tests run, makes no answer
     // with this status, so a test puts its own here.
     this.accepted = (client) => new Response(null, { status: 101, webSocket: client });
@@ -195,12 +208,28 @@ export class Mailbox {
     // After a sleep nothing is remembered but the connections themselves.
     const open = this.open();
     const to = this.current && this.current.readyState === 1 ? this.current : open[open.length - 1];
-    return carry(this.calls, to ? (bytes) => to.send(bytes) : null, frame);
+    return carry(this.calls, to ? (bytes) => to.send(bytes) : null, frame, Boolean(to) && !this.hasAnswered(to));
+  }
+
+  hasAnswered(ws) {
+    if (this.answered.has(ws)) return true;
+    try {
+      return Boolean(ws.deserializeAttachment && ws.deserializeAttachment()?.answered);
+    } catch {
+      return false;
+    }
   }
 
   webSocketMessage(ws, message) {
     if (typeof message === "string") return;
-    this.calls.answer(new Uint8Array(message));
+    if (this.calls.answer(new Uint8Array(message)) && !this.answered.has(ws)) {
+      this.answered.add(ws);
+      try {
+        if (ws.serializeAttachment) ws.serializeAttachment({ answered: true });
+      } catch {
+        // The answer is remembered in memory anyway.
+      }
+    }
   }
 
   webSocketClose(ws) {

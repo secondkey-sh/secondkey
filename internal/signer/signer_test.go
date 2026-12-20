@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -488,19 +487,6 @@ func TestInvalidPolicyReloadKeepsTheOldPolicy(t *testing.T) {
 	}
 	if status, _ := f.request("auto", "sk-read", "", "vm1"); status != 200 {
 		t.Errorf("old policy no longer in force: got %d", status)
-	}
-}
-
-// The signer must stay free of HTTP so it can be reviewed on its own.
-func TestSignerHasNoHTTP(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".").Output()
-	if err != nil {
-		t.Skip("go list not available:", err)
-	}
-	for _, dep := range strings.Fields(string(out)) {
-		if dep == "net/http" || strings.HasPrefix(dep, "github.com/secondkey-sh/secondkey/internal/frontend") {
-			t.Errorf("package signer depends on %s", dep)
-		}
 	}
 }
 

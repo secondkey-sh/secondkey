@@ -91,21 +91,38 @@ rename their entry to `NAME-old`, which keeps working. Tell them to accept: othe
 entries mix, and with the key locked `ssh NAME` falls through to the old entry's keys and a
 password prompt. VIA is then `NAME-old`.
 
-## 3. Download the installer
+## 3. Download nothing yourself
+
+The command in step 4 downloads the package, checks that the SecondKey release key signed it, and
+installs the copy it checked. Do not download a package for the person to install: nothing would
+check it.
+
+If the person would rather not run a script from the site, they can do the same by hand, in their
+own terminal. The third command must say `Good "secondkey-release" signature`; if it does not, they
+stop there:
 
 ```sh
-curl -fL -o ~/Downloads/SecondKey-0.10.1.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.10.1/SecondKey-0.10.1.pkg
+cd ~/Downloads && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg && curl -fLO https://github.com/secondkey-sh/secondkey/releases/download/v0.11.0/SecondKey-0.11.0.pkg.sig
+curl -fL -o secondkey-signers https://secondkey.secondstack.ai/release-signers
+ssh-keygen -Y verify -f secondkey-signers -I secondkey-release -n secondkey-release -s SecondKey-0.11.0.pkg.sig < SecondKey-0.11.0.pkg
+sudo installer -pkg SecondKey-0.11.0.pkg -target /
 ```
+
+Then step 4 is only its second half, from `sudo /Library/SecondKey/setup.sh`.
 
 ## 4. Give the person one command to run
 
-Fill in KEY, NAME, ADDRESS and USER from step 2:
+Fill in KEY, NAME, ADDRESS and USER from step 2. The person runs it in their own terminal: it asks
+for their Mac password, which you must not ask for or type.
 
 ```sh
-sudo installer -pkg ~/Downloads/SecondKey-0.10.1.pkg -target / && sudo /Library/SecondKey/setup.sh --key KEY --servers "NAME=ADDRESS" --users USER --notify ntfy --no-install --ssh-config 2>&1 | tee ~/secondkey-setup.log
+curl -fsSL https://secondkey.secondstack.ai/install.sh | sh && sudo /Library/SecondKey/setup.sh --key KEY --servers "NAME=ADDRESS" --users USER --notify ntfy --no-install --ssh-config 2>&1 | tee ~/secondkey-setup.log
 ```
 
-The package is not signed. `installer` installs it anyway; only Finder warns about it.
+It must end its first part with `SecondKey VERSION is installed`. If it says `nothing installed`,
+the package or its signature was not right: stop, and tell the person what it said. Do not look
+for another way to install it. If it says `nothing to do`, a newer SecondKey is
+installed already: the person runs the second half alone.
 
 The set-up runs in seven numbered steps. Lines with ✓ are done, lines with ! need a look, and
 "▸ On your iPhone" marks what the person does on the phone. Tell the person what it will ask of
@@ -238,6 +255,10 @@ settings. If their own SSH cannot log in to a server, it stops: SecondKey may be
 in, and deleting the key would lock them out. Do not use `--force` to get past that unless the
 person says so. `secondkey key uninstall KEY SERVER` takes a line off without deleting the key.
 
+Deleting or replacing a confirmed key, or forgetting the AWS access key under one, takes an
+administrator's password, because none of them can be got back. `secondkey key delete`, `key rotate`
+and `aws remove` refuse without a terminal and change nothing: give the person the command to run.
+
 # Uninstall
 
 The person runs:
@@ -268,8 +289,7 @@ replaces it.
 **Before version 0.4.3**, `purge` left more behind. Install the newest package first, then purge:
 
 ```sh
-curl -fL -o ~/Downloads/SecondKey-0.10.1.pkg https://github.com/secondkey-sh/secondkey/releases/download/v0.10.1/SecondKey-0.10.1.pkg
-sudo installer -pkg ~/Downloads/SecondKey-0.10.1.pkg -target / && sudo /Library/SecondKey/setup.sh purge
+curl -fsSL https://secondkey.secondstack.ai/install.sh | sh && sudo /Library/SecondKey/setup.sh purge
 ```
 
 # If something does not work

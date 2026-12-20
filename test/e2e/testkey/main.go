@@ -114,7 +114,7 @@ func main() {
 		}
 		check(t.act(wire.UIRequest{Action: "open", Agent: *agent, User: *usr, Hosts: strings.Split(*hosts, ","), Duration: *dur, Note: *note}))
 	case "confirm":
-		check(t.act(wire.UIRequest{Action: "confirm_key", ID: arg(), Keep: *keep}))
+		check(t.confirm(arg(), *keep))
 	case "handover":
 		check(t.act(wire.UIRequest{Action: "seal_key", ID: arg()}))
 	case "hold":
@@ -223,6 +223,24 @@ func (t *tool) signin() error {
 }
 
 func (t *tool) act(in wire.UIRequest) error { return t.actOut(in, nil) }
+
+// confirm confirms a new key under the code the page shows for it, as the page does.
+func (t *tool) confirm(key, keep string) error {
+	res, err := t.http.Get(t.base + "/")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	page, err := io.ReadAll(res.Body)
+	if err != nil {
+		return err
+	}
+	code, err := softkey.ConfirmCode(string(page), key)
+	if err != nil {
+		return err
+	}
+	return t.act(wire.UIRequest{Action: "confirm_key", ID: key, Code: code, Keep: keep})
+}
 
 // actOut does what the page does for one action: the passkey signs, derives its secret where
 // the action needs it, and releases a half kept with passkeys (softkey.Page).

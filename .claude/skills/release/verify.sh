@@ -72,8 +72,8 @@ left=$(git status --porcelain --untracked-files=no)
 pages=$(git status --porcelain -- site)
 if [ -n "$pages" ]; then echo "pages:  to commit as \"site for $VERSION\":"; echo "$pages" | sed 's/^/        /'; fi
 if [ "$left" != "$pages" ]; then
-  echo "WARNING: more than the pages is uncommitted. If it was so when release.sh ran, the package"
-  echo "         holds code no commit has, and the tag cannot name it. Tell the owner."
+  echo "WARNING: more than the pages is uncommitted. It is not in the release, which is built from"
+  echo "         the tagged commit alone. Tell the owner."
   git status --porcelain --untracked-files=no | grep -v ' site/' | sed 's/^/         /'
 fi
 ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo '?')

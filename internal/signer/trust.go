@@ -25,12 +25,15 @@ import (
 type trustReport struct {
 	codes []string
 	at    time.Time
+	// answerKey: see wire.TrustReport.
+	answerKey bool
 }
 
 const maxTrustCodes = 64
 
-// passkeyCodeRE is the shape of passkey.Fingerprint.
-var passkeyCodeRE = regexp.MustCompile(`^[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$`)
+// passkeyCodeRE is the shape of passkey.Fingerprint, or of its first three groups, as a Mac from
+// before codes had five sends them.
+var passkeyCodeRE = regexp.MustCompile(`^[0-9a-f]{4}(-[0-9a-f]{4}){2}((-[0-9a-f]{4}){2})?$`)
 
 // trustReported remembers the codes of the passkeys an agent's Mac accepts. It is that
 // machine's own account of itself, for display: nothing the signer decides rests on it.
@@ -47,14 +50,14 @@ func (c *Core) trustReported(agent string, body []byte) (int, any) {
 	// The codes reach the approver's screen, so nothing but a code may pass.
 	for _, code := range in.Codes {
 		if !passkeyCodeRE.MatchString(code) {
-			return 400, errBody("a passkey's code looks like ab12-cd34-ef56")
+			return 400, errBody("a passkey's code looks like ab12-cd34-ef56-ab78-cd90")
 		}
 	}
 	codes := slices.Clone(in.Codes)
 	slices.Sort(codes)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.trust[agent] = &trustReport{codes: slices.Compact(codes), at: c.now()}
+	c.trust[agent] = &trustReport{codes: slices.Compact(codes), at: c.now(), answerKey: in.AnswerKey}
 	return 200, struct{}{}
 }
 
@@ -74,10 +77,12 @@ func (c *Core) trustLocked(out *wire.UIPasskeys) {
 	out.Reported, out.ReportedBy = true, agents
 	// A code a Mac accepts and the signer has no passkey for: one removed on the pages, which
 	// stays on the Mac's list until it is removed there too.
+	// What a Mac reports is shown and decides nothing, so three groups from an older one do.
 	known := map[string]bool{}
 	for _, a := range c.pol.Approvers {
 		for _, k := range c.st.Approvers[a.Name] {
-			known[passkey.Fingerprint(&k.Credential)] = true
+			code := passkey.Fingerprint(&k.Credential)
+			known[code], known[passkey.ShortCode(code)] = true, true
 		}
 	}
 	for _, agent := range agents {
@@ -86,7 +91,7 @@ func (c *Core) trustLocked(out *wire.UIPasskeys) {
 			out.ReportedAt = r.at
 		}
 		for i := range out.Passkeys {
-			if p := &out.Passkeys[i]; slices.Contains(r.codes, p.Code) {
+			if p := &out.Passkeys[i]; slices.ContainsFunc(r.codes, func(code string) bool { return passkey.CodeNames(code, p.Code) }) {
 				p.Accepted, p.AcceptedBy = true, append(p.AcceptedBy, agent)
 			}
 		}

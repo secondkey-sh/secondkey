@@ -104,6 +104,9 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     var accounts: [String: String]?
     // For a key for a cloud account: which, and what this Mac keeps under it.
     var cloud: AgentCloud?
+    // Deleting or replacing the key, or the access key it keeps, is for an administrator: it
+    // cannot be got back, and any program of yours could ask for it.
+    var needsAdmin: Bool?
 
     var id: String { name }
     // A key for an AWS account: nothing to log in to, and nothing to install. The aws command
@@ -177,6 +180,8 @@ struct AcceptedPasskey: Decodable, Hashable {
 // Mirrors AgentReply in internal/client/agent.go.
 struct AgentReply: Decodable {
     var error: String?
+    // With an error: nothing was done, and an administrator may have it done.
+    var needsAdmin: Bool?
     var id: String?
     var status: String?
     var left: Int64?
@@ -259,6 +264,8 @@ struct AgentOther: Decodable, Hashable, Identifiable {
     var mac: String
     var key: String
     var program: String?
+    // The unlock is for every program on that Mac, not for one it names.
+    var anyProgram: Bool? = nil
     var ready: Bool
     // What it asks for, as that Mac's broker showed it.
     var seconds: Int64?
@@ -364,6 +371,8 @@ struct TouchIDPrompt: Decodable, Hashable, Identifiable {
     // The times the window may offer, the time asked first. Picking another asks the agent for a
     // new prompt, with a new text from the broker: the app never changes a text itself.
     var times: [String]? = nil
+    // Every program of that Mac may use the key, not only the one that asked.
+    var anyProgram: Bool? = nil
 }
 
 enum AgentError: LocalizedError {
@@ -524,10 +533,10 @@ struct AgentClient {
 func keyCode(_ fingerprint: String?) -> String? {
     guard var b64 = fingerprint?.replacingOccurrences(of: "SHA256:", with: "") else { return nil }
     while b64.count % 4 != 0 { b64 += "=" }
-    guard let raw = Data(base64Encoded: b64), raw.count >= 6 else { return nil }
-    let h = raw.prefix(6).map { String(format: "%02x", $0) }.joined()
-    let c = Array(h)
-    return String(c[0..<4]) + "-" + String(c[4..<8]) + "-" + String(c[8..<12])
+    // Five groups of four digits: fewer could be matched by somebody who searches for a key.
+    guard let raw = Data(base64Encoded: b64), raw.count >= 10 else { return nil }
+    let hash = Array(raw)
+    return (0..<5).map { String(format: "%02x%02x", hash[2 * $0], hash[2 * $0 + 1]) }.joined(separator: "-")
 }
 
 // Go's time.Duration.String, as the broker sends max_ttl ("2h0m0s"), to seconds.
@@ -599,7 +608,7 @@ func placeIcon(_ server: String) -> String { isAWSAccount(server) ? "cloud" : "s
 enum Sign {
     static let user = "sign"
     static func validNamespace(_ s: String) -> Bool {
-        s.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,58}$", options: .regularExpression) != nil
+        Check.whole(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,58}$")
     }
     static func server(_ namespace: String) -> String { "sign-" + namespace }
     // The namespace a server's name stands for; "" for any other name.

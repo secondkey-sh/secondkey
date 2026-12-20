@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,7 @@ func trustCmd(args []string) error {
 		fs := flag.NewFlagSet("trust add", flag.ContinueOnError)
 		var p brokerPaths
 		p.flags(fs)
+		unchecked := fs.Bool("unchecked-site", false, "do not look whether the approval site's tailnet address leads to this Mac's front end")
 		pos, err := parse(fs, args[1:])
 		if err != nil {
 			return err
@@ -63,7 +65,7 @@ func trustCmd(args []string) error {
 		if len(pos) > 1 {
 			return errors.New(trustUsage)
 		}
-		return trustAdd(home, p.run, append(pos, "")[0])
+		return trustAdd(home, p.run, append(pos, "")[0], *unchecked)
 	case "remove":
 		if len(args) != 2 {
 			return errors.New(trustUsage)
@@ -184,7 +186,7 @@ func showName(s string) string {
 	return s
 }
 
-func trustAdd(home, runDir, approver string) error {
+func trustAdd(home, runDir, approver string, unchecked bool) error {
 	list, err := client.LoadTrust(home)
 	if err != nil {
 		return sudoHint(home, err, "add")
@@ -202,6 +204,11 @@ func trustAdd(home, runDir, approver string) error {
 	if len(list.Passkeys) > 0 && (list.RPID != offered.RPID || list.Origin != offered.Origin) {
 		return fmt.Errorf("this Mac's list is for the approval page at %s, and these passkeys sign for %s. One Mac accepts passkeys of one page. If the page moved, remove the old passkeys first (secondkey trust list, then trust remove CODE) and run this again",
 			showName(list.Origin), showName(offered.Origin))
+	}
+
+	// The codes are compared with what that page shows, so see that it is this Mac's.
+	if err := lookAtSite(offered.Origin, unchecked); err != nil {
+		return err
 	}
 
 	// The answers come from the person, not from whatever was piped in.
@@ -240,7 +247,7 @@ func trustAdd(home, runDir, approver string) error {
 		}
 		shown++
 		if shown == 1 {
-			fmt.Printf("On the phone, open the approval page (%s) and go to Passkeys. Each passkey has a code there.\n\n", showName(offered.Origin))
+			fmt.Printf("On the phone, open the approval page (%s) and go to Passkeys. Each passkey has a code there.\nCompare all five groups of it. A page that shows only three is of an older SecondKey: update that one first.\n\n", showName(offered.Origin))
 		}
 		fmt.Printf("Passkey of %s, code:\n\n  %s\n\nDoes the phone show the same code for this passkey? [y/N] ", showName(p.Approver), p.Code)
 		line, _ := in.ReadString('\n')
@@ -321,7 +328,7 @@ func trustAddMacs(home string, list, offered *wire.TrustList, in *bufio.Reader) 
 			fmt.Printf("Skipped Touch ID on the Mac %s: no passkey on this Mac's list has allowed it (%v).\n", showName(m.Agent), err)
 			continue
 		}
-		fmt.Printf("\nTouch ID on the Mac %s asks to approve unlocks of this Mac's keys. Its code:\n\n  %s\n\nOn that Mac, open the SecondKey app, Settings. Does it show the same code?\nWith a yes, anyone with a finger enrolled on that Mac can approve an unlock of any key here. [y/N] ", showName(m.Agent), m.Code)
+		fmt.Printf("\nTouch ID on the Mac %s asks to approve unlocks of this Mac's keys. Its code:\n\n  %s\n\nOn that Mac, open the SecondKey app, Settings. Does it show the same code, all five groups?\n%s\nWith a yes, anyone with a finger enrolled on that Mac can approve an unlock of any key here. [y/N] ", showName(m.Agent), m.Code, olderShowsThree("that Mac"))
 		line, _ := in.ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Println("Not added.")
@@ -335,6 +342,13 @@ func trustAddMacs(home string, list, offered *wire.TrustList, in *bufio.Reader) 
 		added++
 	}
 	return added
+}
+
+// olderShowsThree is said wherever a person compares a code with an app that may be from before
+// codes had five groups. Three can be made to match by somebody with other keys, so they are
+// never enough to say yes to.
+func olderShowsThree(where string) string {
+	return fmt.Sprintf("An older app shows only the first three groups, which is too few to go by: then answer no, update SecondKey on %s, and do this again.", where)
 }
 
 // trustAccept puts the offered passkey with this code on the list without asking: the caller
@@ -404,12 +418,56 @@ func trustHost(home, name string) error {
 	return nil
 }
 
+// trustNamed is the whole code of what a person names on the list by its code, or by the first
+// three groups of it, as codes were before and as an older app shows them. Naming something to
+// take away needs no more than that, as long as it names one thing. With nothing by that name
+// the code comes back as it was.
+func trustNamed(list *wire.TrustList, code string) (string, error) {
+	if list == nil {
+		return code, nil
+	}
+	var all []string
+	for _, p := range list.Passkeys {
+		all = append(all, p.Code)
+	}
+	for _, m := range list.Macs {
+		all = append(all, m.Code)
+	}
+	for _, p := range list.Phones {
+		all = append(all, p.Code)
+	}
+	var short []string
+	for _, c := range all {
+		switch {
+		case plainCode(c) == plainCode(code):
+			return c, nil
+		case plainCode(passkey.ShortCode(c)) == plainCode(code) && !slices.Contains(short, c):
+			short = append(short, c)
+		}
+	}
+	switch len(short) {
+	case 0:
+		return code, nil
+	case 1:
+		return short[0], nil
+	}
+	return "", fmt.Errorf("%s is the start of more than one code on this Mac's list: %s. Type all five groups of the one to remove", code, strings.Join(short, ", "))
+}
+
+// plainCode is a code as it is compared with one a person typed.
+func plainCode(s string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "-", ""))
+}
+
 func trustRemove(home, code string) error {
 	list, err := client.LoadTrust(home)
 	if err != nil {
 		return sudoHint(home, err, "remove "+code)
 	}
-	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "-", "")) }
+	if code, err = trustNamed(list, code); err != nil {
+		return err
+	}
+	plain := plainCode
 	var keep []wire.TrustedPasskey
 	removed := ""
 	if list != nil {

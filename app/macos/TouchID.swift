@@ -225,6 +225,7 @@ struct TouchIDPromptView: View {
         VStack(spacing: 12) {
             hero
             if times.count > 1 { timeChoice }
+            if prompt.anyProgram == true { anyProgram }
             facts
             if let r = prompt.reason, !r.isEmpty { reason(r) }
             Divider().padding(.top, 2)
@@ -275,6 +276,16 @@ struct TouchIDPromptView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+    }
+
+    // An unlock that is not tied to a program opens the key to all of them: said apart from the
+    // line under the name, as the approval page does, so it is not taken for one program's.
+    private var anyProgram: some View {
+        Label("**Any program** on \(prompt.mac.map { "the Mac \($0)" } ?? "this Mac") can use the key, not only the one that asked.",
+              systemImage: "exclamationmark.triangle")
+            .font(.callout).foregroundStyle(.orange)
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
     }
 
     // The time, as a chip among the facts when there is no choice.

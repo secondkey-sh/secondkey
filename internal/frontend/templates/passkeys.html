@@ -23,6 +23,7 @@
       <button type="button" data-act="rename_passkey">Rename with passkey</button>
       <button class="danger" type="button" data-act="remove_passkey"{{if le (len $.V.Passkeys) 1}} disabled{{end}}>Remove with passkey</button>
     </div>
+    {{if or .Phones .Macs}}<p class="hint">It allowed {{range $i, $n := .Phones}}{{if $i}}, {{end}}Face ID on the phone <b>{{$n}}</b>{{end}}{{if and .Phones .Macs}}, {{end}}{{range $i, $n := .Macs}}{{if $i}}, {{end}}Touch ID on the Mac <b>{{$n}}</b>{{end}}. That stops approving when this passkey is removed. Another passkey can allow it again, below.</p>{{end}}
     {{if le (len $.V.Passkeys) 1}}<p class="hint">This is your only passkey. Add another before removing it.</p>{{end}}
   </details>
   <p class="status" role="status"></p>
@@ -43,7 +44,7 @@
     </details>
     {{else}}
     <p class="means">The Mac asks to approve unlocks with Touch ID. Its code is <span class="fp">{{.Code}}</span>.</p>
-    <p class="hint">Allow only if the SecondKey app on the Mac shows this same code and you just turned this on there. Anyone at the Mac with your fingerprint could then approve unlocks of its keys, and of the keys of any other Mac of yours that accepts it, for as long as asked, on all the servers asked for. Asked <time datetime="{{rfc .Offered}}" data-rel>{{utc .Offered}}</time>.</p>
+    <p class="hint">Allow only if the SecondKey app on the Mac shows this same code, all five groups, and you just turned this on there. If it shows only the first three groups, it is an older SecondKey: update it there first. Anyone at the Mac with your fingerprint could then approve unlocks of its keys, and of the keys of any other Mac of yours that accepts it, for as long as asked, on all the servers asked for. Asked <time datetime="{{rfc .Offered}}" data-rel>{{utc .Offered}}</time>.</p>
     <div class="actions">
       <button class="primary" type="button" data-act="allow_touch_id" data-code="{{.Code}}">Allow with passkey</button>
       <button type="button" data-act="remove_touch_id" data-code="{{.Code}}">Refuse with passkey</button>
@@ -70,7 +71,7 @@
     </details>
     {{else}}
     <p class="means">The SecondKey app on an iPhone asks to approve unlocks with Face ID. Its code is <span class="fp">{{.Code}}</span>.</p>
-    <p class="hint">Allow only if the app on your iPhone shows this same code and you just paired it at the Mac. Anyone whose face opens that phone could then approve unlocks of the keys of any Mac of yours that accepts it, for as long as asked, on all the servers asked for. Paired <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time>.</p>
+    <p class="hint">Allow only if the app on your iPhone shows this same code, all five groups, and you just paired it at the Mac. If it shows only the first three groups, it is an older app: update it first. Anyone whose face opens that phone could then approve unlocks of the keys of any Mac of yours that accepts it, for as long as asked, on all the servers asked for. Paired <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time>.</p>
     <div class="actions">
       <button class="primary" type="button" data-act="allow_phone" data-code="{{.Code}}">Allow with passkey</button>
       <button type="button" data-act="remove_phone" data-code="{{.Code}}">Refuse with passkey</button>
@@ -118,7 +119,7 @@
       <button class="primary" type="button" data-act="add_passkey">Add with passkey</button>
     </div>
     <p class="status" role="status"></p>
-    <p class="hint">A page alone cannot add a passkey, so a page that was tampered with cannot add one either. A passkey that can hold keys' passwords is one this version of SecondKey made; one made earlier cannot be given that later, so add a new one. If every passkey is lost, <code>sudo secondkey admin approver add {{.Approver}}</code> enrols one from the Mac alone.</p>
+    <p class="hint">A page alone cannot add a passkey. But while you add one, a page that was tampered with could put its own in place of yours, and the codes would still match. The Mac checks that this address leads to it before it takes a passkey; it cannot see a page service that was taken over. A passkey that can hold keys' passwords is one this version of SecondKey made; one made earlier cannot be given that later, so add a new one. If every passkey is lost, <code>sudo secondkey admin approver add {{.Approver}}</code> enrols one from the Mac alone.</p>
     </details>
   </article>
 </section>

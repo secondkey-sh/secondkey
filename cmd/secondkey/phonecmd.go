@@ -184,7 +184,7 @@ func phoneAdd(name string, rpc func(string, map[string]string, any) error, noWai
 		a := strings.ToLower(strings.TrimSpace(line))
 		return a == "y" || a == "yes"
 	}
-	fmt.Printf("A phone answered. The app shows a code. Here it is:\n\n  %s\n\nDoes the app show the same code?\nWith a yes, anyone whose face opens that phone can approve an unlock of any key here. [y/N] ", p.Code)
+	fmt.Printf("A phone answered. The app shows a code. Here it is:\n\n  %s\n\nDoes the app show the same code, all five groups?\n%s\nWith a yes, anyone whose face opens that phone can approve an unlock of any key here. [y/N] ", p.Code, olderShowsThree("the phone"))
 	if !yes() {
 		_ = rpc("phone.remove", map[string]string{"name": name}, nil)
 		return errors.New("not paired: the phone was taken off again. If the codes differ, somebody else's phone scanned the code, or the app is not the real one; do not go on until you know which")
@@ -309,7 +309,7 @@ func trustAddPhones(list, offered *wire.TrustList, in *bufio.Reader) int {
 			fmt.Printf("Skipped Face ID on the iPhone %s: no passkey on this Mac's list has allowed it (%v).\n", showName(p.Name), err)
 			continue
 		}
-		fmt.Printf("\nFace ID on the iPhone %s asks to approve unlocks of this Mac's keys. Its code:\n\n  %s\n\nOn that phone, open the SecondKey app. Does it show the same code?\nWith a yes, anyone whose face opens that phone can approve an unlock of any key here. [y/N] ", showName(p.Name), p.Code)
+		fmt.Printf("\nFace ID on the iPhone %s asks to approve unlocks of this Mac's keys. Its code:\n\n  %s\n\nOn that phone, open the SecondKey app. Does it show the same code, all five groups?\n%s\nWith a yes, anyone whose face opens that phone can approve an unlock of any key here. [y/N] ", showName(p.Name), p.Code, olderShowsThree("the phone"))
 		line, _ := in.ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Println("Not added.")

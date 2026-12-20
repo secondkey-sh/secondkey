@@ -28,8 +28,8 @@ import (
 // list, after comparing their code. The signer releases the half the same way it does on the
 // Mac's own Touch ID: the half it keeps, locked to the request's one-time key, or, for a key
 // kept only with passkeys, the copy the asking Mac's agent locked to the approving Mac's box key
-// at the key's last unlock. That Mac's chip works out what opens the copy; its answer comes with
-// the approval, locked to the request's one-time key, and is passed on unopened.
+// at the key's last unlock. That Mac's chip works out what opens the copy; that comes with the
+// approval, locked to the request's one-time key, and is passed on unopened.
 
 // maxMacCopies bounds how many other Macs a key keeps a copy for.
 const maxMacCopies = 8
@@ -162,6 +162,7 @@ func (c *Core) setName(agent string, body []byte) (int, any) {
 	if err := decodeStrict(body, &in); err != nil {
 		return 400, errBody("bad request body: %v", err)
 	}
+	in.Name = wire.PlainText(in.Name)
 	if in.Name != "" && !wire.ValidDisplayName(in.Name) {
 		return 400, errBody("a Mac's name is one line of at most %d characters, with no space at either end", wire.MaxDisplayName)
 	}
@@ -311,10 +312,11 @@ func (c *Core) macApprove(approver, id string, body []byte) (int, any) {
 	if held != nil && (len(n.ephemeral) == 0 || !bytes.Equal(held[:sealbox.P256KeySize], n.ephemeral)) {
 		return 409, errBody("the key's halves changed; open the request again")
 	}
-	// The chip's answer is of use only with the copy: with a half the signer keeps there is
-	// none to pass on.
-	if (held == nil) != (len(in.Answer) == 0) || len(in.Answer) > 256 {
+	if !wellAnswered(held, in.AnswerKey, in.Answer) {
 		return 400, errBody("the approval came without what opens this Mac's copy of the key's half; update the SecondKey app on that Mac")
+	}
+	if err := c.takesAnswerLocked(r.Agent, in.AnswerKey); err != nil {
+		return 409, errBody("%v", err)
 	}
 	code := wire.TouchIDCode(t.PublicKey, t.BoxKey)
 	evidence := map[string]any{
@@ -324,13 +326,34 @@ func (c *Core) macApprove(approver, id string, body []byte) (int, any) {
 	if held != nil {
 		// Released below as the unlock's box: the signer cannot open it, nor the answer.
 		evidence["copy"] = "mac"
-		r.sealed, r.answer = bytes.Clone(held), bytes.Clone(in.Answer)
+		r.sealed, r.answerKey, r.answer = bytes.Clone(held), bytes.Clone(in.AnswerKey), bytes.Clone(in.Answer)
 	}
 	kept := &wire.Proof{Intent: proof.Intent, Nonce: proof.Nonce, Local: &wire.LocalAssertion{PublicKey: t.PublicKey, Signature: proof.Local.Signature}}
 	if _, err := c.grantLocked(r, wire.MacApprover(approver), n.dur, "", evidence, kept); err != nil {
 		return 500, errBody("%v", err)
 	}
 	return 200, struct{}{}
+}
+
+// wellAnswered says whether an approval from another Mac or a phone came with what it must: with
+// a copy released (held), what opens it, in the form of now or of before and never both; with a
+// half the signer keeps, nothing, since there is nothing to open.
+func wellAnswered(held, answerKey, answer []byte) bool {
+	if held == nil {
+		return len(answerKey) == 0 && len(answer) == 0
+	}
+	return (len(answerKey) == 0) != (len(answer) == 0) && len(answerKey) <= 256 && len(answer) <= 256
+}
+
+// takesAnswerLocked refuses an answer of the form of now when the Mac that asked said it runs a
+// SecondKey of before, which cannot read it: the unlock would fail there after the approval. It
+// only refuses. Nothing here asks the approving side for the older form, which says more than
+// the request shown needs. A Mac that has said nothing yet is let through, and refuses itself.
+func (c *Core) takesAnswerLocked(agent string, answerKey []byte) error {
+	if said := c.trust[agent]; len(answerKey) > 0 && said != nil && !said.answerKey {
+		return fmt.Errorf("the Mac that asked, %s, runs an older SecondKey that cannot take this approval. Update SecondKey on %s, or approve this one with your passkey", agent, agent)
+	}
+	return nil
 }
 
 // dropMacLocked forgets what a Mac's Touch ID keys could open or approve for other Macs.
@@ -355,7 +378,7 @@ func byTouchID(approver string) bool {
 func (c *Core) macsLocked() []wire.TrustedMac {
 	var out []wire.TrustedMac
 	for agent, t := range c.st.TouchID {
-		if c.pol.Agent(agent) == nil || !t.Allowed || len(t.BoxKey) == 0 || t.Proof == nil {
+		if c.pol.Agent(agent) == nil || !c.touchIDAllowedLocked(t) || len(t.BoxKey) == 0 {
 			continue
 		}
 		out = append(out, wire.TrustedMac{

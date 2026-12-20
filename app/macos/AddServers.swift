@@ -31,7 +31,8 @@ struct ImportCandidate: Decodable, Identifiable {
     }
 }
 
-private struct CandidateList: Decodable { let candidates: [ImportCandidate] }
+// note: why another file was read as text, without ssh.
+private struct CandidateList: Decodable { let candidates: [ImportCandidate]; let note: String? }
 
 // The plan as wire.ImportPlan reads it.
 private struct PlanServer: Encodable { let name: String; let address: String; let port: Int; let user: String; let rename: Bool; let file: String? }
@@ -160,6 +161,7 @@ final class AddState: ObservableObject {
             error = (r.err + r.out).isEmpty ? "ssh could not read the chosen entries." : r.err + r.out
             return false
         }
+        if let n = list.note, !n.isEmpty { checkNotes.append(n + ".") }
         for got in list.candidates {
             guard let i = candidates.firstIndex(where: { $0.alias == got.alias }) else { continue }
             let was = candidates[i]
@@ -666,12 +668,7 @@ struct AddServersSheet: View {
     // passkey, then the servers.
     private func run(_ plan: Plan, groups: [(name: String, user: String, servers: [Pick], new: Bool)], prompt: String) {
         do {
-            let dir = (s.planPath as NSString).deletingLastPathComponent
-            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let enc = JSONEncoder()
-            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try enc.encode(plan).write(to: URL(fileURLWithPath: s.planPath), options: .atomic)
-            try store.runAsAdmin(store.forThisAgent(["admin", "key", "import", s.planPath]), prompt: prompt)
+            try store.importPlan(plan, path: s.planPath, prompt: prompt)
         } catch {
             s.error = error.localizedDescription
             return

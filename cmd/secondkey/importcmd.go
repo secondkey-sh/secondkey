@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/secondkey-sh/secondkey/internal/client"
+	"github.com/secondkey-sh/secondkey/internal/ownfile"
 	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
@@ -55,7 +58,7 @@ func cmdImport(args []string) error {
 	f := client.NewFront(home)
 
 	if *planPath != "" {
-		plan, err := wire.ReadImportPlan(*planPath)
+		plan, sum, err := readPlan(*planPath)
 		if err != nil {
 			return err
 		}
@@ -65,7 +68,8 @@ func cmdImport(args []string) error {
 		case *installOnly:
 			return importInstall(f, plan)
 		}
-		return importAll(f, plan, *planPath)
+		fmt.Print("What the plan adds to the policy:\n" + planText(plan) + "\n")
+		return importAll(f, plan, *planPath, sum)
 	}
 
 	keys, err := f.Sync()
@@ -85,7 +89,8 @@ func cmdImport(args []string) error {
 			}
 		}
 	}
-	opts := client.EntryOptions{Progress: report, Fast: *fast}
+	note := ""
+	opts := client.EntryOptions{Progress: report, Fast: *fast, Note: func(s string) { note = s }}
 	if *only != "" {
 		opts.Only = map[string]bool{}
 		for _, n := range strings.Split(*only, ",") {
@@ -106,7 +111,14 @@ func cmdImport(args []string) error {
 	if *list {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"candidates": cands})
+		out := map[string]any{"candidates": cands}
+		if note != "" {
+			out["note"] = note
+		}
+		return enc.Encode(out)
+	}
+	if note != "" {
+		fmt.Printf("note: %s.\n\n", showText(note))
 	}
 	if !isTerminal(os.Stdin) {
 		return errors.New("choosing servers needs a terminal; or write a plan and run: secondkey import --plan FILE")
@@ -116,12 +128,75 @@ func cmdImport(args []string) error {
 		return err
 	}
 	path := filepath.Join(home, "import-plan.json")
-	b, _ := json.MarshalIndent(plan, "", "  ")
-	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+	sum, err := savePlan(path, plan)
+	if err != nil {
 		return err
 	}
 	fmt.Printf("The plan is in %s; to finish it later: secondkey import --plan %s\n\n", path, path)
-	return importAll(f, plan, path)
+	return importAll(f, plan, path, sum)
+}
+
+// A plan is a file of the person's that root reads a little later, once a password has been
+// typed, and in between any program of theirs can write another in its place. So the command
+// that runs as root names the plan by its hash, and root adds that one or none.
+
+// savePlan writes a plan for root to read and returns its hash.
+func savePlan(path string, plan *wire.ImportPlan) (sum string, err error) {
+	b, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	b = append(b, '\n')
+	return planSum(b), os.WriteFile(path, b, 0o600)
+}
+
+// readPlan reads a plan once, from a plain file and never through a link: what is checked, what
+// is used and what the hash is of are the same bytes.
+func readPlan(path string) (plan *wire.ImportPlan, sum string, err error) {
+	b, _, err := ownfile.Read(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if plan, err = wire.ParseImportPlan(b); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	return plan, planSum(b), nil
+}
+
+func planSum(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// rootPlan is the plan `secondkey admin key import` adds. want is its hash, as the program that
+// wrote it gives it; with none, as when a person types the command, notes says what the plan holds.
+func rootPlan(path, want string) (plan *wire.ImportPlan, notes string, err error) {
+	plan, sum, err := readPlan(path)
+	switch {
+	case want != "" && (err != nil || !strings.EqualFold(sum, want)):
+		// A plan that was swapped for something else may fail to read for that reason alone.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "", err
+		}
+		return nil, "", fmt.Errorf("%s is not the plan this command was given: it was changed since. Nothing was added. Look at who changed it, then start again", path)
+	case err != nil:
+		return nil, "", err
+	case want == "":
+		notes = "Adding what the plan holds:\n" + planText(plan)
+	}
+	return plan, notes, nil
+}
+
+// planText is what a plan adds, a line for each server, with its address.
+func planText(plan *wire.ImportPlan) string {
+	var b strings.Builder
+	for _, k := range plan.Keys {
+		fmt.Fprintf(&b, "  key %s\n", k.Name)
+		for _, s := range k.Servers {
+			fmt.Fprintf(&b, "    %s at %s%s as %s\n", s.Name, s.Address, portText(s.Port), strings.Join(k.UsersOn(s), ", "))
+		}
+	}
+	return b.String()
 }
 
 // choose lists the servers and asks which to bring in, then shows the keys they would get.
@@ -143,7 +218,7 @@ func choose(cands []client.SSHCandidate, keys []client.AgentKey) (*wire.ImportPl
 		case c.Jump != "":
 			why = "behind a jump host (" + c.Jump + "): not imported yet"
 		}
-		fmt.Printf("     %-28s %s\n", c.Alias, why)
+		say("     %-28s %s\n", c.Alias, why)
 	}
 	if len(can) == 0 {
 		fmt.Println("No server in the ssh config can be brought in.")
@@ -151,7 +226,7 @@ func choose(cands []client.SSHCandidate, keys []client.AgentKey) (*wire.ImportPl
 	}
 	fmt.Println()
 	for i, c := range can {
-		fmt.Printf("  %2d %-28s %s@%s%s  -> key %s\n", i+1, c.Alias, c.User, c.Address, portText(c.Port), c.Suggest)
+		say("  %2d %-28s %s@%s%s  -> key %s\n", i+1, c.Alias, c.User, c.Address, portText(c.Port), c.Suggest)
 	}
 	in := bufio.NewReader(os.Stdin)
 	fmt.Print("\nWhich servers? Numbers like 1,3-5, or all (Enter to stop): ")
@@ -167,7 +242,7 @@ func choose(cands []client.SSHCandidate, keys []client.AgentKey) (*wire.ImportPl
 		if hasKey(keys, k.Name) {
 			kind = "existing key, more servers"
 		}
-		fmt.Printf("  %s (%s): %s\n", k.Name, kind, k.Opens())
+		say("  %s (%s): %s\n", k.Name, kind, k.Opens())
 	}
 	fmt.Print("\nYour entries for these servers are renamed NAME-old, so that ssh NAME goes through\nSecondKey. Go ahead? [Y/n] ")
 	line, _ = in.ReadString('\n')
@@ -257,8 +332,9 @@ func planFor(can []client.SSHCandidate, picked []int, keys []client.AgentKey) *w
 }
 
 // importAll runs every step: the policy with sudo, the keys, the confirmations, the servers.
-func importAll(f *client.Front, plan *wire.ImportPlan, path string) error {
-	if err := importPolicy(f, path); err != nil {
+// sum is the hash of the plan's file.
+func importAll(f *client.Front, plan *wire.ImportPlan, path, sum string) error {
+	if err := importPolicy(f, path, sum); err != nil {
 		return err
 	}
 	if err := importKeys(f, plan); err != nil {
@@ -270,9 +346,10 @@ func importAll(f *client.Front, plan *wire.ImportPlan, path string) error {
 	return importInstall(f, plan)
 }
 
-// importPolicy has root add the plan to the policy, through sudo at this terminal.
-func importPolicy(f *client.Front, path string) error {
-	args := []string{"admin", "key", "import", path}
+// importPolicy has root add the plan to the policy, through sudo at this terminal: the plan whose
+// hash is sum, and no other that may be in the file by then.
+func importPolicy(f *client.Front, path, sum string) error {
+	args := []string{"admin", "key", "import", path, "--sha256", sum}
 	// The keys are for this Mac's agent. A policy with one agent needs no name; one with
 	// several refuses a key that names none, so the local agent says what it is called there.
 	if info, err := f.Call(&client.AgentRequest{Op: "info"}, false); err == nil && info.Error == "" && wire.ValidName(info.Agent) {
@@ -375,7 +452,7 @@ func importInstall(f *client.Front, plan *wire.ImportPlan) error {
 		return err
 	}
 	if err := client.IncludeUs(f.Home); err != nil {
-		fmt.Printf("note: %v\n", err)
+		say("note: %v\n", err)
 	}
 	var failed []string
 	for _, pk := range plan.Keys {
@@ -384,7 +461,7 @@ func importInstall(f *client.Front, plan *wire.ImportPlan) error {
 			ready = ready || (k.Name == pk.Name && k.Status == "ready" && k.Authorized != "")
 		}
 		if !ready {
-			fmt.Printf("key %s is not confirmed yet; confirm it on your phone, then run this again\n", pk.Name)
+			say("key %s is not confirmed yet; confirm it on your phone, then run this again\n", pk.Name)
 			failed = append(failed, pk.Name)
 			continue
 		}
@@ -392,15 +469,15 @@ func importInstall(f *client.Front, plan *wire.ImportPlan) error {
 			args := []string{pk.Name, s.Name}
 			if s.File != "" {
 				via := viaName(s)
-				fmt.Printf("\n%s (key %s), through ssh %s:\n", s.Name, pk.Name, via)
+				say("\n%s (key %s), through ssh %s:\n", s.Name, pk.Name, via)
 				args = append(args, "--via", via)
 			} else {
 				// Typed in by hand: no entry of the person's to go through; key install finds
 				// one for the address if there is one, else logs in as the key's user.
-				fmt.Printf("\n%s (key %s):\n", s.Name, pk.Name)
+				say("\n%s (key %s):\n", s.Name, pk.Name)
 			}
 			if err := keyInstall(f, args); err != nil {
-				fmt.Printf("%s: %v\n", s.Name, err)
+				say("%s: %v\n", s.Name, err)
 				failed = append(failed, s.Name)
 			}
 		}
@@ -429,10 +506,10 @@ func viaName(s wire.ImportServer) string {
 	}
 	renamed, err := client.RenameSSHHost(s.File, s.Name)
 	if err != nil {
-		fmt.Printf("%s: your entry was not renamed (%v); ssh %s may mix it with SecondKey's\n", s.Name, err, s.Name)
+		say("%s: your entry was not renamed (%v); ssh %s may mix it with SecondKey's\n", s.Name, err, s.Name)
 		return s.Name
 	}
-	fmt.Printf("%s: your entry is now %s (a copy of the file as it was is beside it)\n", s.Name, renamed)
+	say("%s: your entry is now %s (a copy of the file as it was is beside it)\n", s.Name, renamed)
 	return renamed
 }
 
@@ -444,11 +521,14 @@ func readText(path string) string {
 // cmdServers shows each server SecondKey knows, the keys that open it, and every place it is
 // written down: the broker, SecondKey's ssh_config, and the person's ssh configs.
 func cmdServers(args []string) error {
+	if len(args) > 0 && args[0] == "use" {
+		return serversUse(args[1:])
+	}
 	fs := flag.NewFlagSet("servers", flag.ContinueOnError)
 	config := fs.String("config", "", "the ssh config to read (default: ~/.ssh/config)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if pos, err := parse(fs, args); err != nil || len(pos) > 0 {
-		return errors.New("usage: secondkey servers [--config FILE] [--json]")
+		return errors.New("usage: secondkey servers [--config FILE] [--json] | use NAME [--at ADDRESS:PORT]")
 	}
 	home := client.Home()
 	f := client.NewFront(home)
@@ -474,26 +554,118 @@ func cmdServers(args []string) error {
 		return p
 	}
 	for _, s := range servers {
-		fmt.Printf("%s  %s%s  key %s as %s\n", s.Name, s.Address, portText(s.Port), strings.Join(s.Keys, ", "), strings.Join(s.Users, ", "))
+		say("%s  %s%s  key %s as %s\n", s.Name, s.Address, portText(s.Port), strings.Join(s.Keys, ", "), strings.Join(s.Users, ", "))
 		fmt.Println("    in the broker's policy")
 		if s.Generated > 0 {
-			fmt.Printf("    %s:%d (SecondKey's)\n", short(filepath.Join(home, "ssh_config")), s.Generated)
-		} else {
+			say("    %s:%d (SecondKey's)\n", short(filepath.Join(home, "ssh_config")), s.Generated)
+		} else if s.Held == "" {
 			fmt.Println("    not in SecondKey's ssh_config yet")
+		}
+		if s.Held != "" {
+			say("    left out of SecondKey's ssh_config: %s. If the server at %s is yours, run: secondkey servers use %s\n", s.Held, s.HeldAt, s.Name)
 		}
 		for _, e := range s.Entries {
 			note := ""
 			switch {
+			case s.Held != "" && e.Alias == s.Name:
+				note = ": where the name goes now"
 			case e.Clash:
 				note = ": the same name as SecondKey's entry, so the two mix; rename it " + e.Alias + "-old"
 			case e.Alias != s.Name+"-old":
 				note = ": another name for the same address, which goes around SecondKey"
 			}
-			fmt.Printf("    %s:%d as %s%s\n", short(e.File), e.Line, e.Alias, note)
+			say("    %s:%d as %s%s\n", short(e.File), e.Line, e.Alias, note)
 		}
 	}
 	if len(others) > 0 {
-		fmt.Printf("\n%d more servers in your ssh config are not in SecondKey; secondkey import brings them in.\n", len(others))
+		say("\n%d more servers in your ssh config are not in SecondKey; secondkey import brings them in.\n", len(others))
 	}
 	return nil
+}
+
+// serversUse lets SecondKey take a name that already means another place on this Mac. The person
+// says yes to the address they are shown: at the terminal, or with --at, as the app does after
+// its own question.
+func serversUse(args []string) error {
+	fs := flag.NewFlagSet("servers use", flag.ContinueOnError)
+	at := fs.String("at", "", "the address you were shown, as ADDRESS:PORT; with it nothing is asked")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: secondkey servers use NAME [--at ADDRESS:PORT]")
+	}
+	home := client.Home()
+	if _, err := client.NewFront(home).Sync(); err != nil {
+		return err
+	}
+	held := client.Held(home, pos[0])
+	if held == nil {
+		return fmt.Errorf("%s is not held: ssh goes through SecondKey for it already, or no key here opens it. secondkey servers lists them", pos[0])
+	}
+	if *at != "" && *at != held.At() {
+		return fmt.Errorf("the broker now says %s is at %s, not %s. Look again: secondkey servers", held.Name, held.At(), *at)
+	}
+	if *at == "" {
+		if !isTerminal(os.Stdin) {
+			return fmt.Errorf("%s. With no terminal to ask at, add the address you mean to say yes to: --at ADDRESS:PORT", held.Text())
+		}
+		if !askHeld(held, bufio.NewReader(os.Stdin)) {
+			fmt.Println("Nothing was changed.")
+			return nil
+		}
+	}
+	if err := client.UseName(home, *held); err != nil {
+		return err
+	}
+	fmt.Printf("ssh %s now goes to %s, through SecondKey.\n", held.Name, held.At())
+	return nil
+}
+
+// askHeld asks a person whether a name that means another place now is to be SecondKey's.
+func askHeld(h *client.HeldName, in *bufio.Reader) bool {
+	say("\nThe broker says the server %s is at %s, but %s.\nWith a yes, ssh, git and other programs on this Mac go to %s when they are told %s. Say no if you did not add this server.\nUse the name for it? [y/N] ", h.Name, h.At(), h.Why, h.At(), h.Name)
+	line, _ := in.ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
+}
+
+// settleHeld asks about each of hosts whose name is held, and returns those that may be used.
+func settleHeld(home string, hosts []wire.HostAddr) ([]wire.HostAddr, error) {
+	var out []wire.HostAddr
+	var in *bufio.Reader
+	for _, h := range hosts {
+		held := client.Held(home, h.Name)
+		if held == nil {
+			out = append(out, h)
+			continue
+		}
+		if !isTerminal(os.Stdin) {
+			say("%s: left out. %s\n", h.Name, held.Text())
+			continue
+		}
+		if in == nil {
+			in = bufio.NewReader(os.Stdin)
+		}
+		if !askHeld(held, in) {
+			fmt.Printf("%s: left out, and nothing was changed for it\n", h.Name)
+			continue
+		}
+		if err := client.UseName(home, *held); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no server is left to put the key on")
+	}
+	return out, nil
+}
+
+// noteHeld says on standard error which names are held.
+func noteHeld(home string) {
+	for _, h := range client.HeldNames(home) {
+		fmt.Fprintln(os.Stderr, "note: "+showText(h.Text()))
+	}
 }

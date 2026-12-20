@@ -191,9 +191,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 }
 
 func quickMailbox(t *testing.T) {
-	ask, ping := mailboxAsk, mailboxPing
-	mailboxAsk, mailboxPing = 30*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { mailboxAsk, mailboxPing = ask, ping })
+	ask, ping := mailboxAsk.get(), mailboxPing.get()
+	mailboxAsk.set(30 * time.Millisecond)
+	mailboxPing.set(100 * time.Millisecond)
+	t.Cleanup(func() { mailboxAsk.set(ask); mailboxPing.set(ping) })
 }
 
 // The whole second way: a phone that can reach only the relay pairs and calls through it, the
@@ -203,7 +204,7 @@ func TestAPhoneThatReachesOnlyTheRelayPairsAndCallsAndTheRelayCanDoNothingWithIt
 	relay := realRelay(t)
 	quickMailbox(t)
 	s := startSigner(t, relay)
-	go listenAtRelay(s.ctx, s.front, &phoneLimit{})
+	go listenAtRelay(s.ctx, s.front, &phoneLimits{})
 
 	// With no phone and no pairing code out, the front end is told not to listen.
 	var pass wire.MailboxPass
@@ -244,7 +245,7 @@ func TestAPhoneThatReachesOnlyTheRelayPairsAndCallsAndTheRelayCanDoNothingWithIt
 		t.Fatalf("pairing through the relay: %v", err)
 	}
 	st, err := p.Status()
-	if err != nil || st.Code != p.Code() || st.Relay != relay || st.Mailbox != pair.Mailbox {
+	if err != nil || st.FullCode != p.Code() || st.Relay != relay || st.Mailbox != pair.Mailbox {
 		t.Fatalf("status through the relay: %+v %v", st, err)
 	}
 	if list, err := p.List("", 0); err != nil || len(list.Requests) != 0 {
@@ -327,7 +328,7 @@ func TestNobodyWithoutTheSignersPassListensOnAMacsMailbox(t *testing.T) {
 	if pass.Off || pass.Mailbox != code.Mailbox {
 		t.Fatalf("pass: %+v", pass)
 	}
-	limit := &phoneLimit{}
+	limit := &phoneLimits{}
 	for what, bad := range map[string]wire.MailboxPass{
 		"no pass":             {Relay: relay, Mailbox: pass.Mailbox, Pass: "x"},
 		"another mailbox":     {Relay: relay, Mailbox: strings.Repeat("0a", 16), Pass: pass.Pass},

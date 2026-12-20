@@ -124,9 +124,12 @@ public struct PhoneRequest: Codable, Equatable, Identifiable {
         return text
     }
 
-    /// What the chip's answer for this phone's copy is for: the Mac that asked, the key and
-    /// this request (`wire.MacAnswerInfo`).
-    var answerInfo: String { "touch-id-answer\n\(agent)\n\(key)\n\(id)" }
+    /// What this phone's copy of the key's half is locked for (`wire.TouchIDHalfInfo`).
+    var halfInfo: String { "touch-id-half\n\(agent)\n\(key)" }
+
+    /// What the key that opens this phone's copy is for, on its way: the Mac that asked, the key
+    /// and this request (`wire.AnswerKeyInfo`).
+    var answerKeyInfo: String { "touch-id-answer-key\n\(agent)\n\(key)\n\(id)" }
 }
 
 /// One waiting request as a phone is told of it. `ready`: the Mac can release the key's half
@@ -182,10 +185,25 @@ public struct PhoneList: Decodable, Equatable {
 /// were mailboxes learns of it so, and a way that was turned off at the Mac is dropped.
 public struct PhoneStatus: Decodable, Equatable {
     public var name: String
+    /// The first three groups of this phone's code, which is all a Mac from before knows. Do not
+    /// show it: show `phoneCode`, worked out here.
     public var code: String
+    /// The whole code, from a Mac of now.
+    public var fullCode: String?
     public var allowed: Bool
     public var relay: String?
     public var mailbox: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name, code, allowed, relay, mailbox
+        case fullCode = "full_code"
+    }
+
+    /// Whether the Mac has the keys this code is of, as far as it says.
+    func names(_ whole: String) -> Bool {
+        if let fullCode { return fullCode == whole }
+        return code == whole || code == shortCode(whole)
+    }
 
     /// The way through the relay, if the Mac named one that is well-formed.
     public var way: RelayWay? { RelayWay(relay: relay ?? "", mailbox: mailbox ?? "") }
@@ -231,10 +249,10 @@ struct Proof: Encodable {
 }
 
 /// An approval or a denial ready to send: Face ID's signature, and for a key kept only with
-/// passkeys the chip's answer that opens this phone's copy, locked to the request's one-time
-/// key so that only the Mac that asked can use it.
+/// passkeys what opens this phone's copy, locked to the request's one-time key so that only the
+/// Mac that asked can use it.
 public struct PhoneDecision: Encodable {
     var id: String
     var proof: Proof
-    var answer: Data?
+    var answer_key: Data?
 }

@@ -23,6 +23,18 @@ public enum SealBox {
             sharedInfo: Data(("secondkey-sealbox-v1\n" + info).utf8), outputByteCount: 32)
     }
 
+    /// What opens a copy of a key's half that a Mac locked to this phone's box key, and no other
+    /// copy (`sealbox.P256BoxKey`): made of the chip's shared secret with the copy's one-time
+    /// key, for what the copy is for. This is what leaves the phone, never the shared secret,
+    /// which opens whatever copy the one-time key was taken from.
+    static func copyKey(shared: Data, ephemeral: Data, boxKey: Data, info: String) throws -> Data {
+        guard shared.count == 32, ephemeral.count == p256KeySize, boxKey.count == p256KeySize else { throw Failure.doesNotOpen }
+        let key = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: shared), salt: ephemeral + boxKey,
+            info: Data(("secondkey-sealbox-v1\np256\n" + info).utf8), outputByteCount: 32)
+        return key.withUnsafeBytes { Data($0) }
+    }
+
     static let nonce = try! AES.GCM.Nonce(data: Data(count: 12))
 
     /// Encrypts `message` to `recipient`, an X25519 public key.

@@ -75,7 +75,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	}
 
 	var (
-		mode      string // "", "tamper", "old" or "impostor": who answers the phone's frames
+		mode      string // "", "tamper", "old", "older" or "impostor": who answers the phone's frames
 		boxKey    []byte // the phone's box key, as it said
 		phone     string // its code
 		v         wire.RequestView
@@ -86,6 +86,8 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 		tampered  string
 		askedHash []byte
 		said      []string
+
+		approvesSent int // at the older signer
 	)
 	carry := func(frame []byte) []byte {
 		switch mode {
@@ -138,6 +140,29 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			raw, _ := json.Marshal(body)
 			out, _ := channel.SealReply(req, &channel.Reply{Status: status, Body: raw})
 			return out
+		case "older":
+			// A signer from before the key for one copy: it takes an approval as it was then.
+			req, err := channel.OpenRequest(f.core.phoneBox, frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if req.Op == "approve" {
+				approvesSent++
+			}
+			var before struct {
+				ID     string     `json:"id"`
+				Proof  wire.Proof `json:"proof"`
+				Answer []byte     `json:"answer,omitempty"`
+			}
+			status, body := 0, any(nil)
+			if err := decodeStrict(req.Body, &before); req.Op == "approve" && err != nil {
+				status, body = 400, errBody("bad request body: %v", err)
+			} else {
+				status, body = f.core.phoneCall(context.Background(), req)
+			}
+			raw, _ := json.Marshal(body)
+			out, _ := channel.SealReply(req, &channel.Reply{Status: status, Body: raw})
+			return out
 		case "impostor":
 			// Somebody who carries the frames and cannot read them: any answer of theirs is
 			// sealed to a key that is not the call's.
@@ -180,6 +205,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 		},
 		"widen":  func() { mode, tampered = "tamper", v.ID },
 		"old":    func() { mode = "old" },
+		"older":  func() { mode = "older" },
 		"honest": func() { mode = "" },
 		"tamper": func() {
 			v, recip, open = ask("crown", "", "another text to sign")
@@ -246,12 +272,12 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 				}
 			case words[2] == "ready":
 				// The phone's copy, opened with its answer, which only this request's key opens.
-				answer, _ := b64.DecodeString(got.Grant.Answer)
-				shared, err := open(answer, wire.MacAnswerInfo("ops-agent", "crown", v.ID))
+				answer, _ := b64.DecodeString(got.Grant.AnswerKey)
+				key, err := open(answer, wire.AnswerKeyInfo("ops-agent", "crown", v.ID))
 				if err != nil {
 					t.Fatalf("the phone's answer does not open with the request's one-time key: %v", err)
 				}
-				made, err := sealbox.OpenP256Shared(shared, boxKey, wire.TouchIDHalfInfo("ops-agent", "crown"), sealed)
+				made, err := sealbox.OpenP256Key(key, wire.TouchIDHalfInfo("ops-agent", "crown"), sealed)
 				if err != nil || !bytes.Equal(made, half) || !bytes.Equal(xor(made, split.half), split.password) {
 					t.Fatalf("the copy and the phone's answer do not make the password: %v", err)
 				}
@@ -294,6 +320,10 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 		case "signed-nothing-for-more":
 			if f.core.st.Grants[v.ID] != nil || f.core.st.Requests[v.ID].Status != StatusPending {
 				t.Fatal("a request was decided for all its servers when one was chosen")
+			}
+		case "older-mac":
+			if approvesSent != 1 || f.core.st.Requests[v.ID].Status != StatusPending || !strings.Contains(words[1], "Update_SecondKey_on_the_Mac") {
+				t.Fatalf("at an older Mac the phone sent %d approvals and says %q", approvesSent, words[1])
 			}
 		case "mac-too-old":
 			if f.core.st.Requests[v.ID].Status != StatusPending {
@@ -414,7 +444,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the phone ended badly: %v\n%s", err, stderr.String())
 	}
-	want := "pairing code allowed unallowed-reads told told-no-more told allowed approved keys keys-unchanged activity not-a-name keys-have locked lock-not-a-name approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old keys-mac-too-old lock-mac-too-old approved-only activity-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
+	want := "pairing code allowed unallowed-reads told told-no-more told allowed approved keys keys-unchanged activity not-a-name keys-have locked lock-not-a-name older-mac approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old keys-mac-too-old lock-mac-too-old approved-only activity-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
 	if got := strings.Join(said, " "); got != want {
 		t.Fatalf("the phone did\n  %s\nwant\n  %s", got, want)
 	}

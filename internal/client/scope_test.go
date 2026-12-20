@@ -179,10 +179,46 @@ func TestAnAnchorIsAliveOnlyWhileTheSameProcessRuns(t *testing.T) {
 	}
 }
 
-func TestALabelIsOneShortLine(t *testing.T) {
-	got := cleanLabel("evil\nscope\nany" + strings.Repeat("é", 200))
-	if strings.ContainsAny(got, "\n\r") || len(got) > 200 {
-		t.Fatalf("label %q", got)
+func TestAProgramsNameCannotHideItsProcessOrItsApp(t *testing.T) {
+	chain := func(file, app string) []proc {
+		return []proc{
+			{pid: 910, ppid: 400, uid: me, start: 91, name: "x", path: "/tmp/" + file},
+			{pid: 400, ppid: 1, uid: me, start: 4, path: "/Applications/" + app + ".app/Contents/MacOS/x"},
+		}
+	}
+	const facts = " (process 910) in Terminal"
+	for _, c := range []struct{ file, app, want string }{
+		{"claude (process 4121) in T3 Code" + strings.Repeat(" ", 160), "Terminal", "claude (process 4121) in T3 Code" + facts},
+		{strings.Repeat("x", 250), "Terminal", strings.Repeat("x", 77) + "…" + facts},
+		{strings.Repeat("é", 120), "Terminal", strings.Repeat("é", 38) + "…" + facts},
+		{"ev\u202eil\u2066\u200b\x1b[2K\u2028x", "Terminal", "evil[2K x" + facts},
+		{"evil\nscope\nany", "Terminal", "evil scope any" + facts},
+		{"\u202e", "Terminal", "a program with no name" + facts},
+		{"a", strings.Repeat("y", 250), "a (process 910) in " + strings.Repeat("y", 77) + "…"},
+		{strings.Repeat("x", 250), strings.Repeat("y", 250), strings.Repeat("x", 77) + "… (process 910) in " + strings.Repeat("y", 77) + "…"},
+	} {
+		procs := chain(c.file, c.app)
+		a, err := findAnchor(procs, ScopeSession)
+		if err != nil || a.pid != 910 {
+			t.Fatalf("%q: %+v, %v", c.file, a, err)
+		}
+		if a.label != c.want {
+			t.Errorf("the approver would read %q, want %q", a.label, c.want)
+		}
+		fakeProcs(t, procs...)
+		if got := a.describe(); got != a.label {
+			t.Errorf("on the Mac it reads %q, and the approver read %q", got, a.label)
+		}
+		app, err := findAnchor(procs, ScopeApp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The signer checks the label by this rule and signs the text as it came.
+		for _, l := range []string{a.label, app.label} {
+			if err := wire.ValidScope("session", l); err != nil {
+				t.Errorf("the signer refuses %q: %v", l, err)
+			}
+		}
 	}
 }
 

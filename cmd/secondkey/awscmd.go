@@ -33,7 +33,8 @@ as that role, not as the user.
 credentials is what the aws command runs to get credentials (credential_process): they come
 only while the key is unlocked for the program that asks, and end with the unlock; AWS makes
 none for less than 15 minutes. profile prints the lines for ~/.aws/config. remove forgets the
-access key and leaves the key.`
+access key and leaves the key. It cannot be read back, so remove, and add over another access
+key, take an administrator (sudo) where the local agent runs as a service.`
 
 func cmdAWS(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "-help" || args[0] == "help" {
@@ -108,10 +109,13 @@ func cmdAWS(args []string) error {
 		if name == "" {
 			return errors.New(awsUsage)
 		}
-		rep, err := f.Call(&client.AgentRequest{Op: "cloud.remove", Key: name}, false)
-		if err := agentErr(rep, err); err != nil {
+		if !wire.ValidName(name) {
+			return fmt.Errorf("%q is not a key name", name)
+		}
+		if _, err := lastStep(f, "forget-access-key", name); err != nil {
 			return err
 		}
+		_, _ = f.Sync()
 		fmt.Printf("Key %s keeps no access key any more. The key itself is still there; to remove it too: secondkey key delete %s\n", name, name)
 		fmt.Println("The access key still works at AWS. If it is not used anywhere else, delete it in the IAM console.")
 		return nil
@@ -239,12 +243,12 @@ func awsAdd(f *client.Front, name, region, role string) error {
 			}
 		}
 		path := filepath.Join(f.Home, "aws-plan.json")
-		b, _ := json.MarshalIndent(plan, "", "  ")
-		if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		sum, err := savePlan(path, plan)
+		if err != nil {
 			return err
 		}
 		fmt.Printf("Key %s, for AWS account %s, unlocked for at most 1 hour at a time.\n\n", name, account)
-		if err := importPolicy(f, path); err != nil {
+		if err := importPolicy(f, path, sum); err != nil {
 			return err
 		}
 	}
@@ -254,7 +258,19 @@ func awsAdd(f *client.Front, name, region, role string) error {
 	if err := waitConfirmed(f, plan, "secondkey import --plan FILE --install"); err != nil {
 		return err
 	}
-	rep, err := f.Call(&client.AgentRequest{Op: "cloud.add", Key: name, AccessKey: id, Secret: []byte(secret), Region: region, Role: role}, false)
+	store := func() (*client.AgentReply, error) {
+		return f.Call(&client.AgentRequest{Op: "cloud.add", Key: name, AccessKey: id, Secret: []byte(secret), Region: region, Role: role}, false)
+	}
+	rep, err := store()
+	if err == nil && rep.NeedsAdmin {
+		// It keeps another access key, which goes only for an administrator. This one is known
+		// to work by now, so nothing but its storing is left once that one is gone.
+		fmt.Printf("Key %s keeps another access key, which this one replaces.\n", name)
+		if _, err := lastStep(f, "forget-access-key", name); err != nil {
+			return fmt.Errorf("the new access key was not stored, and the old one is still there: %w", err)
+		}
+		rep, err = store()
+	}
 	if err := agentErr(rep, err); err != nil {
 		return err
 	}

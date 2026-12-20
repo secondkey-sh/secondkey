@@ -96,7 +96,7 @@ func TestAPhoneIsPairedAtTheConsoleAndCallsThroughTheFrontSocketWhichCannotPairO
 	if _, err := p.Enrol(pair.Token); err != nil {
 		t.Fatalf("pair: %v", err)
 	}
-	if st, err := p.Status(); err != nil || st.Allowed || st.Code != p.Code() {
+	if st, err := p.Status(); err != nil || st.Allowed || st.FullCode != p.Code() {
 		t.Fatalf("status: %+v %v", st, err)
 	}
 

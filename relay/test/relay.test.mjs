@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { handle, KINDS } from "../src/relay.js";
+import { callerOf, handle, KINDS, readCapped } from "../src/relay.js";
 
 const ADDRESS = "ab".repeat(32);
 
@@ -221,7 +221,7 @@ test("a caller over the limit is told to wait and nothing is sent", async () => 
   const limiter = (ok) => ({ limit: async ({ key }) => (asked.push(key), { success: ok }) });
   let r = await relay(undefined, { PER_PHONE: limiter(false), PER_CALLER: limiter(true) });
   assert.equal((await r.call({ address: ADDRESS, env: "production" })).status, 429);
-  assert.deepEqual(asked, [ADDRESS]);
+  assert.equal(asked.includes(ADDRESS), true);
   assert.equal(r.seen.length, 0);
 
   r = await relay(undefined, { PER_PHONE: limiter(true), PER_CALLER: limiter(false) });
@@ -237,4 +237,64 @@ test("only POST to /v1/wake does anything", async () => {
   assert.equal(about.status, 200);
   assert.match(await about.text(), /approves nothing/);
   assert.equal(r.seen.length, 0);
+});
+
+test("an IPv6 caller counts by its /64 and an IPv4 one as it is", () => {
+  assert.equal(callerOf("203.0.113.9"), "203.0.113.9");
+  assert.equal(callerOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), callerOf("2001:db8:1:2::1"));
+  assert.equal(callerOf("2001:db8:1:2::1"), callerOf("2001:0db8:0001:0002:0:0:0:ffff"));
+  assert.notEqual(callerOf("2001:db8:1:2::1"), callerOf("2001:db8:1:3::1"));
+  assert.equal(callerOf("::ffff:203.0.113.9"), "203.0.113.9");
+  assert.equal(callerOf("::ffff:cb00:7109"), "203.0.113.9");
+  assert.equal(callerOf(""), "unknown");
+  assert.equal(callerOf(null), "unknown");
+});
+
+test("a stranger's fresh addresses and fresh IPv6 hosts all count against one caller", async () => {
+  const keys = [];
+  const limiter = { limit: async ({ key }) => (keys.push(key), { success: true }) };
+  const r = await relay(undefined, { PER_CALLER: limiter });
+  for (let i = 0; i < 5; i++) {
+    const address = i.toString(16).padStart(64, "0");
+    await handle(
+      new Request("https://relay.example/v1/wake", {
+        method: "POST",
+        headers: { "cf-connecting-ip": "2001:db8:5:5:" + (i + 1).toString(16) + "::" + (i + 7).toString(16) },
+        body: JSON.stringify({ address, env: "production" }),
+      }),
+      r.env,
+      { now: () => 1_800_000_000_000, fetch: async () => new Response(null, { status: 200 }) },
+    );
+  }
+  assert.equal(new Set(keys).size, 1);
+});
+
+test("the whole relay's number is spent only by a call that passed the caller's own limit", async () => {
+  const asked = [];
+  const limiter = (name, ok) => ({ limit: async () => (asked.push(name), { success: ok }) });
+  let r = await relay(undefined, { PER_CALLER: limiter("caller", false), PER_PHONE: limiter("phone", true), GLOBAL_WAKE: limiter("global", true) });
+  assert.equal((await r.call({ address: ADDRESS, env: "production" })).status, 429);
+  assert.deepEqual(asked, ["caller"]);
+  asked.length = 0;
+  r = await relay(undefined, { PER_CALLER: limiter("caller", true), PER_PHONE: limiter("phone", true), GLOBAL_WAKE: limiter("global", false) });
+  assert.equal((await r.call({ address: ADDRESS, env: "production" })).status, 429);
+  assert.deepEqual(asked, ["caller", "phone", "global"]);
+  assert.equal(r.seen.length, 0);
+});
+
+test("a body is read with a running cap, with or without a length", async () => {
+  const chunks = (n) =>
+    new ReadableStream({
+      pull(c) {
+        c.enqueue(new Uint8Array(1000));
+        if (--n === 0) c.close();
+      },
+    });
+  const big = new Request("https://relay.example/", { method: "POST", body: chunks(50), duplex: "half" });
+  assert.equal(await readCapped(big, 4096), null);
+  const small = new Request("https://relay.example/", { method: "POST", body: chunks(2), duplex: "half" });
+  assert.equal((await readCapped(small, 4096)).length, 2000);
+  const r = await relay();
+  const res = await handle(new Request("https://relay.example/v1/wake", { method: "POST", body: chunks(50), duplex: "half" }), r.env, {});
+  assert.equal(res.status, 413);
 });

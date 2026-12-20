@@ -74,7 +74,13 @@ type session struct {
 	Passkey  string    `json:"passkey,omitempty"` // the code of the passkey that signed in
 }
 
-const maxChallenges = 256
+const (
+	// maxChallenges: prompts of signed-in people at a time, and the links to add a passkey.
+	maxChallenges = 256
+	// maxSignins: the same for sign-ins. Anybody who reaches the site can ask for one, so they
+	// have a table of their own, large enough that a prompt lasts while a person answers it.
+	maxSignins = 4096
+)
 
 func (c *Core) rpLocked() (passkey.RP, error) {
 	if c.pol.Broker.Origin == "" {
@@ -85,24 +91,26 @@ func (c *Core) rpLocked() (passkey.RP, error) {
 
 // newChallengeLocked issues a challenge. For sign-in and actions it is SHA-256(nonce || intent),
 // so the signature is bound to the intent and cannot be replayed for another one.
-func (c *Core) newChallengeLocked(ch *challenge) (wire.UIChallenge, error) {
+// A full table drops its oldest, so nobody is refused because of others: an action of a
+// signed-in person least of all, for a lock must always go through.
+func (c *Core) newChallengeLocked(ch *challenge) wire.UIChallenge {
 	now := c.now()
-	if len(c.challenges) >= maxChallenges {
-		for k, old := range c.challenges {
-			if now.After(old.expires) {
-				delete(c.challenges, k)
+	table, most := c.challengesFor(ch.kind)
+	for len(table) >= most {
+		oldest := ""
+		for k, old := range table {
+			if oldest == "" || old.expires.Before(table[oldest].expires) {
+				oldest = k
 			}
 		}
-		if len(c.challenges) >= maxChallenges {
-			return wire.UIChallenge{}, errors.New("too many sign-ins in progress; try again in a minute")
-		}
+		delete(table, oldest)
 	}
 	ch.nonce = make([]byte, 32)
 	rand.Read(ch.nonce)
 	ch.value = wire.Challenge(ch.nonce, ch.intent)
 	ch.expires = now.Add(2 * time.Minute)
 	id := newID()
-	c.challenges[id] = ch
+	table[id] = ch
 	out := wire.UIChallenge{
 		ChallengeID: id,
 		Challenge:   base64.RawURLEncoding.EncodeToString(ch.value),
@@ -116,13 +124,22 @@ func (c *Core) newChallengeLocked(ch *challenge) (wire.UIChallenge, error) {
 	if ch.boxFor != "" {
 		out.Salt = wire.PRFSalt(ch.boxFor)
 	}
-	return out, nil
+	return out
+}
+
+// challengesFor is the table a kind of challenge is kept in, and how many it holds.
+func (c *Core) challengesFor(kind string) (map[string]*challenge, int) {
+	if kind == "signin" {
+		return c.signins, maxSignins
+	}
+	return c.challenges, maxChallenges
 }
 
 // takeChallengeLocked returns a challenge once. A second use, or a use after two minutes, fails.
 func (c *Core) takeChallengeLocked(id, kind string) (*challenge, error) {
-	ch := c.challenges[id]
-	delete(c.challenges, id)
+	table, _ := c.challengesFor(kind)
+	ch := table[id]
+	delete(table, id)
 	if ch == nil || ch.kind != kind || c.now().After(ch.expires) {
 		return nil, errors.New("this passkey prompt has expired; try again")
 	}
@@ -189,11 +206,7 @@ func (c *Core) HandleUI(op string, payload []byte) (int, any) {
 	switch op {
 	case "signin.begin":
 		// A sign-in does not ask the passkey for its secret: only an action that needs it does.
-		ch, err := c.newChallengeLocked(&challenge{kind: "signin", intent: "secondkey-intent-v1\nsignin"})
-		if err != nil {
-			return 429, errBody("%v", err)
-		}
-		return 200, ch
+		return 200, c.newChallengeLocked(&challenge{kind: "signin", intent: "secondkey-intent-v1\nsignin"})
 	case "signin.finish":
 		ch, err := c.takeChallengeLocked(in.ChallengeID, "signin")
 		if err != nil {
@@ -225,6 +238,10 @@ func (c *Core) HandleUI(op string, payload []byte) (int, any) {
 		return 200, wire.UISession{Approver: s.Approver, Expires: s.Expires}
 	case "signout":
 		delete(c.sessions, hashToken(in.Token))
+		// Sessions outlast a restart, so the end of one has to be written down too.
+		if err := c.saveLocked(); err != nil {
+			return 500, errBody("%v", err)
+		}
 		return 200, struct{}{}
 	case "inbox":
 		return 200, wire.UIInbox{Approver: s.Approver, Pending: c.pendingLocked(), Live: len(c.liveGrantsLocked())}
@@ -267,6 +284,7 @@ func (c *Core) HandleUI(op string, payload []byte) (int, any) {
 // actBeginLocked validates an action and issues the challenge that authorises exactly it.
 func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 	ch := &challenge{kind: "act", approver: s.Approver, action: in.Action, id: in.ID}
+	in.Note = wire.PlainText(in.Note) // it is signed, and shown in the history
 	switch in.Action {
 	case "approve", "deny":
 		r := c.st.Requests[in.ID]
@@ -314,6 +332,15 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 			return 409, errBody("this key is already confirmed")
 		}
 		ch.key, ch.agent, ch.fp = ek.Name, ek.Agent, fingerprint(ek.PublicKey)
+		// The code the person compared, as the page showed it: the Mac may have made the key anew
+		// since, and that one nobody looked at.
+		switch in.Code {
+		case wire.KeyCode(ch.fp):
+		case "":
+			return 409, errBody("this page is from before SecondKey was updated; reload it, compare the key's code again and confirm")
+		default:
+			return 409, errBody("this key was replaced since the page was opened; reload the page and compare its new code")
+		}
 		keep := "broker"
 		switch {
 		case in.Keep == "passkeys" && len(ek.Secret) == 0:
@@ -433,10 +460,7 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 	default:
 		return 400, errBody("unknown action")
 	}
-	out, err := c.newChallengeLocked(ch)
-	if err != nil {
-		return 429, errBody("%v", err)
-	}
+	out := c.newChallengeLocked(ch)
 	out.Unlock = ch.unlock
 	return 200, out
 }
@@ -507,13 +531,13 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 		if approvalIntent(ch, r) != ch.intent {
 			return 409, errBody("the request changed; reload the page")
 		}
-		if len(ch.hosts) > 0 {
-			r.Hosts = ch.hosts // the approver's narrower choice, which the signature covers
-		}
 		if ch.action == "approve" {
-			if r.sealed, err = c.sealedFromLocked(ch, in); err != nil {
+			sealed, err := c.sealedFromLocked(ch, in)
+			if err != nil {
 				return 400, errBody("%v", err)
 			}
+			// only: the approver's narrower choice, which the signature covers.
+			r.sealed, r.only = sealed, ch.hosts
 		}
 		if ch.action == "deny" {
 			if err := c.denyLocked(r, who, evidence); err != nil {
@@ -673,11 +697,13 @@ func (c *Core) enrolBeginLocked(token string) (int, any) {
 	if e == nil {
 		return 404, errBody("this enrolment link is not valid, was already used, or has expired")
 	}
-	ch := &challenge{kind: "enrol", approver: e.name, intent: "secondkey-intent-v1\nenrol\n" + e.name}
-	out, err := c.newChallengeLocked(ch)
-	if err != nil {
-		return 429, errBody("%v", err)
+	// One at a time for a link: whoever holds it must not push out what others are signing.
+	for k, old := range c.challenges {
+		if old.kind == "enrol" && old.approver == e.name {
+			delete(c.challenges, k)
+		}
 	}
+	out := c.newChallengeLocked(&challenge{kind: "enrol", approver: e.name, intent: "secondkey-intent-v1\nenrol\n" + e.name})
 	out.UserID = base64.RawURLEncoding.EncodeToString(e.userID)
 	out.UserName = e.name
 	return 200, out

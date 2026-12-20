@@ -19,6 +19,17 @@ func (k *Key) Code() string {
 	return passkey.Fingerprint(&passkey.Credential{PublicKey: der})
 }
 
+// ConfirmCode reads from the first page the code it shows beside Confirm for a new key: what a
+// person compares, and what the page sends with the confirmation (data-code in home.html).
+func ConfirmCode(page, key string) (string, error) {
+	_, rest, ok := strings.Cut(page, `data-act="confirm_key" data-id="`+key+`" data-code="`)
+	code, _, end := strings.Cut(rest, `"`)
+	if !ok || !end || code == "" {
+		return "", errors.New("the page asks nobody to confirm key " + key)
+	}
+	return code, nil
+}
+
 // Signed is what the approval page sends to finish an action.
 type Signed struct {
 	Assertion *passkey.Assertion

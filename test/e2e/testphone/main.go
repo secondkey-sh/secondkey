@@ -55,7 +55,7 @@ func main() {
 		st, err := p.Enrol(pair.Token)
 		check(err)
 		check(p.Save(*file))
-		fmt.Println(st.Code)
+		fmt.Println(st.FullCode)
 		return
 	}
 	p, err := softphone.Load(*file)
@@ -97,7 +97,7 @@ func main() {
 		if p.Relay != "" {
 			way = "relay " + p.Relay + " mailbox " + p.Mailbox
 		}
-		fmt.Println(st.Name, st.Code, state, way)
+		fmt.Println(st.Name, st.FullCode, state, way)
 	case "list":
 		list, err := p.List("", 0)
 		check(err)

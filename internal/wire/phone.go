@@ -215,12 +215,16 @@ func PhoneLocker(name string) string { return "a tap on " + name }
 // pairing code says for a phone paired now. Empty when the Mac does not listen there. A phone
 // keeps what it is told last, so a phone paired before there were mailboxes learns of it, and
 // a Mac whose mailbox changed is found again.
+//
+// FullCode is the phone's code, all five groups. Code is its first three: an app from before
+// compares exactly that with what it works out itself, and would refuse to pair otherwise.
 type PhoneStatus struct {
-	Name    string `json:"name"`
-	Code    string `json:"code"`
-	Allowed bool   `json:"allowed"`
-	Relay   string `json:"relay,omitempty"`
-	Mailbox string `json:"mailbox,omitempty"`
+	Name     string `json:"name"`
+	Code     string `json:"code"`
+	FullCode string `json:"full_code,omitempty"`
+	Allowed  bool   `json:"allowed"`
+	Relay    string `json:"relay,omitempty"`
+	Mailbox  string `json:"mailbox,omitempty"`
 }
 
 // PhoneEnrol is the body of "enrol": the keys the app made, the one-time token of the pairing
@@ -273,12 +277,14 @@ func FewerServers(asked, chosen []string) ([]string, error) {
 }
 
 // PhoneDecision is the body of "approve" and "deny": Face ID's signature over the challenge.
-// Answer, on an approval of a key kept only with passkeys, is the chip's answer that opens the
-// phone's copy of the half, locked to the request's one-time key (MacAnswerInfo).
+// AnswerKey, on an approval of a key kept only with passkeys, is what opens the phone's copy of
+// the half and no other, locked to the request's one-time key; Answer is the chip's bare answer,
+// which an app from before sends in its place. Both are as in MacApproval.
 type PhoneDecision struct {
-	ID     string `json:"id"`
-	Proof  Proof  `json:"proof"`
-	Answer []byte `json:"answer,omitempty"`
+	ID        string `json:"id"`
+	Proof     Proof  `json:"proof"`
+	AnswerKey []byte `json:"answer_key,omitempty"`
+	Answer    []byte `json:"answer,omitempty"`
 }
 
 // The relay is the one public service of SecondKey: it holds the key Apple takes notifications

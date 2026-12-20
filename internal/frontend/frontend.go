@@ -11,10 +11,13 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/secondkey-sh/secondkey/internal/notify"
@@ -42,14 +45,14 @@ func Serve(ctx context.Context, o Options) error {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	cfg := &settings{socket: socket}
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { relay(w, r, socket, cfg) })
-	phones := &phoneLimit{}
+	phones := &phoneLimits{}
 	mux.HandleFunc("POST /v1/phone", phoneRoute(socket, phones))
 	newUI(socket, cfg).routes(mux)
 	go watchAlerts(ctx, cfg)
 	go listenAtRelay(ctx, socket, phones)
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           mux,
+		Handler:           hostGuard(cfg, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
@@ -70,6 +73,54 @@ func Serve(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// hostGuard refuses a page asked for under a name that is not this site's. A web page can make
+// its own name point at 127.0.0.1 (DNS rebinding) and then talk to these pages as if it were
+// the site, and the one thing that gives it away is the name in Host. Every other way of
+// reaching the pages is let through, because the people who use them reach them in many ways:
+//
+//   - an address (an IP, or an IP in brackets): a page cannot be given an address for a name
+//     of its own, and a Mac, a container or another machine is often reached by one;
+//   - localhost, and names under it;
+//   - the host of public_url, which is what passkeys are bound to, with any port;
+//   - anything, when the policy has no public_url or the signer has not said yet.
+//
+// The agent API, the phone's route and /healthz are not pages and are let through: the agent
+// machine and the phone reach them by whatever address the broker has, and they check
+// everything they are given.
+func hostGuard(cfg *settings, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !hostAllowed(r.Host, cfg.get(r.Context()).PublicURL) {
+			http.Error(w, "this is not the address of this site", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hostAllowed(host, publicURL string) bool {
+	name := strings.ToLower(host)
+	if h, _, err := net.SplitHostPort(name); err == nil {
+		name = h
+	}
+	name = strings.TrimSuffix(strings.Trim(name, "[]"), ".")
+	// A browser always sends a host, so none is no rebinding.
+	if name == "" || publicURL == "" {
+		return true
+	}
+	if net.ParseIP(name) != nil || name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return true
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Hostname() == "" {
+		return true
+	}
+	return name == strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // settings caches what the signer says about the policy, for at most 30 seconds, so a policy
@@ -226,7 +277,7 @@ func announce(cfg *settings, raw []byte) {
 		return
 	}
 	if v.NotifyAfter > 0 {
-		time.Sleep(min(time.Duration(v.NotifyAfter)*time.Second, holdMax))
+		time.Sleep(min(time.Duration(v.NotifyAfter)*time.Second, holdMax.get()))
 		if o, ok := outcome(cfg, v.ID); ok && o.Status != "pending" {
 			return // answered at the Mac in time: the phone need not hear of it
 		}
@@ -395,15 +446,38 @@ func wakeApps(cfg *settings, c wire.FrontendConfig, kind, what string) []wire.No
 	return out
 }
 
-// holdMax caps how long a notification waits for Touch ID, whatever the signer says. A variable
+// knob is a length of time that a test may change while goroutines of an earlier test still
+// read it, so it is atomic.
+type knob struct{ ns atomic.Int64 }
+
+func newKnob(d time.Duration) *knob {
+	k := &knob{}
+	k.set(d)
+	return k
+}
+
+func (k *knob) get() time.Duration  { return time.Duration(k.ns.Load()) }
+func (k *knob) set(d time.Duration) { k.ns.Store(int64(d)) }
+
+// holdMax caps how long a notification waits for Touch ID, whatever the signer says. A knob
 // so that a test need not wait so long; tidyEvery likewise.
 var (
-	holdMax   = time.Minute
-	tidyEvery = 3 * time.Second
+	holdMax   = newKnob(time.Minute)
+	tidyEvery = newKnob(3 * time.Second)
 )
 
-// outcome asks the signer how a request stands. A test swaps it.
-var outcome = signerOutcome
+type outcomeFunc func(*settings, string) (wire.RequestOutcome, bool)
+
+// outcomeHook is what a test puts in place of the signer's word on how a request stands.
+var outcomeHook atomic.Pointer[outcomeFunc]
+
+// outcome asks the signer how a request stands.
+func outcome(cfg *settings, id string) (wire.RequestOutcome, bool) {
+	if f := outcomeHook.Load(); f != nil {
+		return (*f)(cfg, id)
+	}
+	return signerOutcome(cfg, id)
+}
 
 func signerOutcome(cfg *settings, id string) (wire.RequestOutcome, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -422,7 +496,7 @@ func signerOutcome(cfg *settings, id string) (wire.RequestOutcome, bool) {
 func tidy(cfg *settings, id, link string) {
 	deadline := time.Now().Add(pushTTL)
 	for time.Now().Before(deadline) {
-		time.Sleep(tidyEvery)
+		time.Sleep(tidyEvery.get())
 		o, ok := outcome(cfg, id)
 		if !ok || o.Status == "pending" {
 			continue
@@ -452,7 +526,7 @@ const pushTTL = 10 * time.Minute
 
 // ackWait is how long a phone has to say it showed a push notification before ntfy or
 // Telegram is sent instead. A variable so that a test need not wait so long.
-var ackWait = 15 * time.Second
+var ackWait = newKnob(15 * time.Second)
 
 // send delivers one message. Phones with the approval site on their Home Screen come first; a
 // phone says when it has shown the notification. Only when none does within ackWait, or there
@@ -478,9 +552,9 @@ func send(cfg *settings, m notify.Message, what string, done ...chan struct{}) {
 		others := c.NtfyURL != "" || c.TelegramToken != ""
 		switch {
 		case accepted > 0 && others:
-			log.Printf("no phone showed the notification for %s within %s; sending it by ntfy or Telegram", what, ackWait)
+			log.Printf("no phone showed the notification for %s within %s; sending it by ntfy or Telegram", what, ackWait.get())
 		case accepted > 0:
-			log.Printf("no phone showed the approval site's notification for %s within %s, and neither ntfy nor Telegram is set up", what, ackWait)
+			log.Printf("no phone showed the approval site's notification for %s within %s, and neither ntfy nor Telegram is set up", what, ackWait.get())
 		case !others:
 			log.Printf("%s was not announced by the approval site, ntfy or Telegram: no phone takes the site's notifications, and neither of the others is set up", what)
 		}
@@ -532,7 +606,7 @@ func pushAll(cfg *settings, c wire.FrontendConfig, m notify.Message, what, only 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			one.res.Shown = cfg.awaitAck(one.code, ackWait)
+			one.res.Shown = cfg.awaitAck(one.code, ackWait.get())
 			if one.res.Shown {
 				one.res.AfterMS = max(time.Since(start).Milliseconds(), 1)
 			} else {

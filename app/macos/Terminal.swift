@@ -44,7 +44,7 @@ enum TerminalApp: String, CaseIterable, Identifiable {
     // once whether SecondKey may control iTerm2 (again after each rebuild, as the app is signed
     // ad hoc). If that is refused, opening the file is the way left.
     private func runInITerm(_ script: URL) -> Bool {
-        guard script.path.range(of: "^[A-Za-z0-9/._-]+$", options: .regularExpression) != nil else { return false }
+        guard Check.whole(script.path, "^[A-Za-z0-9/._-]+$") else { return false }
         let source = """
             tell application id "\(rawValue)"
                 activate
@@ -109,7 +109,7 @@ extension Program {
 
     // The script openInTerminal runs.
     static func terminalScript(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil, then: [[String]] = []) throws -> String {
-        guard ((commands + then).joined() + (via.map { [$0] } ?? [])).allSatisfy({ $0.range(of: "^[A-Za-z0-9._=:,@ -]+$", options: .regularExpression) != nil }) else {
+        guard ((commands + then).joined() + (via.map { [$0] } ?? [])).allSatisfy({ Check.whole($0, "^[A-Za-z0-9._=:,@ -]+$") }) else {
             throw ProvisionError.badInput("a name has characters the app will not put in a script")
         }
         let ssh = via.map { ["/usr/bin/ssh", "-t", "--", $0] } ?? []
@@ -147,7 +147,7 @@ extension Program {
         // What the approver is shown is the agent's claim: the files' names where they are
         // plain, else how many there are.
         let names = files.map { ($0 as NSString).lastPathComponent }
-        let plain = names.allSatisfy { $0.range(of: "^[A-Za-z0-9._ -]+$", options: .regularExpression) != nil }
+        let plain = names.allSatisfy { Check.whole($0, "^[A-Za-z0-9._ -]+$") }
         var reason = "sign \(names.joined(separator: ", ")), from the SecondKey app"
         if !plain || reason.count > 160 {
             reason = "sign \(files.count == 1 ? "1 file" : "\(files.count) files"), from the SecondKey app"

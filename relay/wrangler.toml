@@ -23,7 +23,7 @@ APNS_TOPIC = "ai.secondstack.secondkey"
 APNS_TEAM_ID = "27D969CU98"
 APNS_KEY_ID = "3R2V5QV7Z7"
 
-# At most 20 notifications a minute to one phone, and 120 calls a minute from one caller
+# At most 20 notifications a minute to one phone, and 120 calls a minute from one caller (an IPv6 address counts by its first 64 bits)
 # (notifications asked for, frames posted and connections opened together).
 [[ratelimits]]
 name = "PER_PHONE"
@@ -49,6 +49,36 @@ namespace_id = "7103"
 
   [ratelimits.simple]
   limit = 240
+  period = 60
+
+# The whole relay's own numbers, which no caller can reach past: a call that is over its own
+# limit never spends them. They are far above what the app's users make together, and a flood from
+# many addresses can still fill them: then every wake or call is refused for the rest of the
+# minute, and nothing is sent to Apple or to a Mac. The ones that are refused are the late ones.
+[[ratelimits]]
+name = "GLOBAL_WAKE"
+namespace_id = "7104"
+
+  [ratelimits.simple]
+  limit = 300
+  period = 60
+
+[[ratelimits]]
+name = "GLOBAL_MAILBOX"
+namespace_id = "7105"
+
+  [ratelimits.simple]
+  limit = 3000
+  period = 60
+
+# At most 20 connections a minute from one caller: a Mac connects once, and again after a lost
+# network, with a wait that grows.
+[[ratelimits]]
+name = "LISTEN_PER_CALLER"
+namespace_id = "7106"
+
+  [ratelimits.simple]
+  limit = 20
   period = 60
 
 # A Mac's mailbox: one object for each Mac that listens, which sleeps while the Mac only waits.

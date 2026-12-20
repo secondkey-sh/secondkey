@@ -225,3 +225,13 @@ func TestANewKeysNotificationSendsTheApproverToTheMacAndNamesNoKey(t *testing.T)
 		t.Errorf("the words are %q: they must say which Mac's agent and where the code is compared", m.Body)
 	}
 }
+
+func TestTheNtfyTopicIsInNoError(t *testing.T) {
+	topic := "http://127.0.0.1:1/the-secret-topic-name"
+	if err := Ntfy(context.Background(), topic, "", Message{Title: "t", Body: "b"}); err == nil || strings.Contains(err.Error(), "secret-topic") || strings.Contains(err.Error(), "127.0.0.1:1/") {
+		t.Errorf("publish: %v", err)
+	}
+	if err := NtfyClear(context.Background(), topic, "", "seq"); err == nil || strings.Contains(err.Error(), "secret-topic") {
+		t.Errorf("clear: %v", err)
+	}
+}

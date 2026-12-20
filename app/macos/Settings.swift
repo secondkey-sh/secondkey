@@ -314,7 +314,7 @@ struct SettingsPane: View {
                             + "A request then opens its window here while this app runs.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("One more step: on your phone, open the Passkeys page, check that it shows the code below for this Mac, and tap Allow.")
+                        Text("One more step: on your phone, open the Passkeys page, check that it shows the code below for this Mac, all five groups, and tap Allow.")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
                         Text(t.code).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
                     }

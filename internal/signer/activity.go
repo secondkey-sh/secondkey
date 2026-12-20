@@ -1,8 +1,8 @@
 package signer
 
 import (
+	"maps"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/secondkey-sh/secondkey/internal/audit"
@@ -56,16 +56,23 @@ func (c *Core) storiesLocked() ([]*wire.Story, error) {
 		case "request_created":
 			add(&wire.Story{
 				ID: str(d, "request"), Time: r.Time, Agent: str(d, "agent"), User: str(d, "user"),
-				Mode: str(d, "mode"), Hosts: strs(d, "hosts"), Command: str(d, "command"), Repeat: d["repeat"] == true,
-				Reason: str(d, "reason"), Requested: str(d, "duration"), Status: "pending",
+				Mode: str(d, "mode"), Hosts: strs(d, "hosts"), Command: wire.PlainText(str(d, "command")), Repeat: d["repeat"] == true,
+				Reason: wire.PlainText(str(d, "reason")), Requested: str(d, "duration"), Status: "pending",
 				Key: str(d, "key"), Fingerprint: str(d, "fingerprint"),
-				Scope: str(d, "scope"), Program: str(d, "program"),
+				Scope: str(d, "scope"), Program: wire.PlainText(str(d, "program")),
 			})
 		case "refused":
-			add(&wire.Story{
-				Time: r.Time, Agent: str(d, "agent"), User: str(d, "user"), Mode: str(d, "mode"),
-				Hosts: strs(d, "hosts"), Status: "refused", Why: str(d, "why"), Key: str(d, "key"),
-			})
+			// Nothing here was checked when it was asked, and an entry from before the log kept
+			// little of it (logRefusedLocked) may hold anything at any length.
+			st := &wire.Story{
+				Time: r.Time, Agent: str(d, "agent"), User: refusedUser(str(d, "user")), Mode: cut(str(d, "mode"), 20),
+				Status: "refused", Why: cut(str(d, "why"), maxRefusedWhy),
+			}
+			st.Hosts, _ = refusedHosts(strs(d, "hosts"))
+			if k := str(d, "key"); wire.ValidName(k) {
+				st.Key = k
+			}
+			add(st)
 		case "grant_opened":
 			mode := str(d, "mode")
 			if mode == "" {
@@ -76,7 +83,7 @@ func (c *Core) storiesLocked() ([]*wire.Story, error) {
 				Key: str(d, "key"), Fingerprint: str(d, "fingerprint"),
 				Mode: mode, Hosts: strs(d, "hosts"), Status: "live", Opened: true,
 				Approver: str(d, "approver"), Passkey: d["passkey"] != nil, Decided: r.Time,
-				Granted: str(d, "duration"), Ends: when(d, "ends"), Note: str(d, "note"),
+				Granted: str(d, "duration"), Ends: when(d, "ends"), Note: wire.PlainText(str(d, "note")),
 			})
 		case "approved":
 			if st := byID[str(d, "request")]; st != nil {
@@ -161,43 +168,82 @@ func (c *Core) storiesLocked() ([]*wire.Story, error) {
 	return order, nil
 }
 
-// activityLocked is the Activity page: the stories, newest first, as the approver filters them.
+// storyNames is every agent, server and key the stories name, sorted, to filter by. What only a
+// refused request named is not among them, unless it exists: an agent may name anything there.
+func (c *Core) storyNames(stories []*wire.Story) (agents, hosts, keys []string) {
+	a, h, k := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, st := range stories {
+		refused := st.Status == "refused"
+		if st.Agent != "" {
+			a[st.Agent] = true
+		}
+		for _, name := range st.Hosts {
+			if !refused || c.pol.Host(name) != nil {
+				h[name] = true
+			}
+		}
+		if st.Key != "" && (!refused || c.pol.Key(st.Key) != nil) {
+			k[st.Key] = true
+		}
+	}
+	sorted := func(m map[string]bool) []string {
+		out := []string{}
+		size := 0
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			// Names only, so it takes thousands to get here; the answer has to fit all the same.
+			if size += len(name) + 3; size > maxActivity/5 {
+				break
+			}
+			out = append(out, name)
+		}
+		return out
+	}
+	return sorted(a), sorted(h), sorted(k)
+}
+
+// activityLocked is the Activity page: the stories, newest first, as the approver filters them,
+// as many as one answer holds.
 func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
 	order, err := c.storiesLocked()
 	if err != nil {
 		return 500, errBody("audit log: %v", err)
 	}
 	out := wire.UIActivity{Approver: s.Approver, Stories: []wire.Story{}, Pending: len(c.pendingLocked())}
-	agents, hosts, keys := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	out.Agents, out.Hosts, out.Keys = c.storyNames(order)
+	fit := newFitter(maxActivity, jsonSize(out))
 	for i := len(order) - 1; i >= 0; i-- {
 		st := order[i]
-		agents[st.Agent] = true
-		for _, h := range st.Hosts {
-			hosts[h] = true
-		}
-		if st.Key != "" {
-			keys[st.Key] = true
-		}
 		if (in.Agent != "" && st.Agent != in.Agent) || (in.Host != "" && !slices.Contains(st.Hosts, in.Host)) || (in.Key != "" && st.Key != in.Key) ||
 			(in.Status != "" && st.Status != in.Status) {
 			continue
 		}
-		if len(out.Stories) < maxStories {
+		take, full := fit.take(jsonSize(st))
+		if take && len(out.Stories) < maxStories {
 			out.Stories = append(out.Stories, *st)
+			continue
+		}
+		out.More = true
+		if full || len(out.Stories) >= maxStories {
+			break
 		}
 	}
-	for a := range agents {
-		out.Agents = append(out.Agents, a)
-	}
-	for h := range hosts {
-		out.Hosts = append(out.Hosts, h)
-	}
-	out.Keys = []string{}
-	for k := range keys {
-		out.Keys = append(out.Keys, k)
-	}
-	sort.Strings(out.Keys)
-	sort.Strings(out.Agents)
-	sort.Strings(out.Hosts)
 	return 200, out
+}
+
+// fitter takes whole stories into an answer while they fit. One that would take a quarter of
+// the answer by itself is left out, rather than stand in front of every older one.
+type fitter struct{ max, left int }
+
+// newFitter starts with what the answer takes without a story; a few bytes are for saying that
+// there are more.
+func newFitter(max, empty int) fitter { return fitter{max: max, left: max - empty - 16} }
+
+// take says whether a story of this size goes in, and if not, whether the answer is full.
+func (f *fitter) take(size int) (take, full bool) {
+	size++ // the comma
+	if size <= f.left {
+		f.left -= size
+		return true, false
+	}
+	return false, size <= f.max/4
 }

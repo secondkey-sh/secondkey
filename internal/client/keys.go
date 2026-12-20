@@ -10,10 +10,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 	"golang.org/x/crypto/ssh"
@@ -123,14 +125,34 @@ func onePublicKey(line string) (ssh.PublicKey, error) {
 	return pub, nil
 }
 
-// authorizedFor says whether an authorized_keys line lets in the key own and no other: one
-// line, whose key is own. Its options only narrow what own may do on a server.
+// lineOptionsRE is the options a line for the servers may start with. Each only says what a login
+// may do once it is in. The others can do more: command= runs a program of the broker's choice on
+// the server at every login, environment= sets what a program there obeys, cert-authority lets in
+// other keys. So the list is what may stand there, not what may not. The addresses are from
+// brokers before 0.7.22, which named the Mac's own.
+var lineOptionsRE = func() *regexp.Regexp {
+	one := `(?:from="[0-9A-Fa-f.:/,]+"|(?i:restrict|verify-required|(?:no-)?(?:pty|user-rc|agent-forwarding|port-forwarding|x11-forwarding)))`
+	return regexp.MustCompile(`^` + one + `(?:,` + one + `)*$`)
+}()
+
+// authorizedFor says whether an authorized_keys line lets in the key own and no other, and does
+// nothing else on a server: one line, with no options but plain ones, whose key is own. It is
+// compared as text, so that sshd cannot read in it what was not seen here.
 func authorizedFor(line string, own ssh.PublicKey) bool {
-	if own == nil || strings.ContainsAny(line, "\r\n") {
+	if own == nil || strings.ContainsFunc(line, unicode.IsControl) {
 		return false
 	}
-	pub, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(line))
-	return err == nil && len(rest) == 0 && bytes.Equal(pub.Marshal(), own.Marshal())
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(own)))
+	rest := line
+	if !strings.HasPrefix(line, key) {
+		var options string
+		options, rest, _ = strings.Cut(line, " ")
+		if !lineOptionsRE.MatchString(options) {
+			return false
+		}
+	}
+	after, ok := strings.CutPrefix(rest, key)
+	return ok && (after == "" || after[0] == ' ')
 }
 
 // checkKeyList checks the broker's list of this agent's keys before any of it is used.
@@ -165,8 +187,8 @@ func checkKeyList(list *wire.KeyList) error {
 // checkAgentKeys checks what the local agent says about its keys, before the user's side writes
 // ssh's configuration from it. It is the broker's list one step later, and the agent may be
 // older than these checks. A name, address, port, user or id of the wrong shape refuses the
-// whole answer. A line for the servers' authorized_keys that is for another key is dropped from
-// it, as the agent itself drops it.
+// whole answer. A line for the servers' authorized_keys that is for another key, or would do
+// more there than let this one in, is dropped from it, as the agent itself drops it.
 func checkAgentKeys(keys []AgentKey) error {
 	refused := func(format string, a ...any) error {
 		return fmt.Errorf("the local agent's answer was refused: %s. Nothing was written from it. If the broker's policy file has this value, correct it there", fmt.Sprintf(format, a...))
@@ -201,7 +223,7 @@ func checkAgentKeys(keys []AgentKey) error {
 				return refused("key %s: the public key is not usable: %v", k.Name, err)
 			}
 		}
-		// The line for the servers must let in this key and no other.
+		// The line for the servers must let in this key and do nothing else.
 		if k.Authorized != "" && !authorizedFor(k.Authorized, pub) {
 			k.Authorized = ""
 		}
@@ -335,12 +357,15 @@ func (c *Client) BrokerKeys() (*wire.KeyList, error) {
 		own, line, fp, ownErr := c.ownKey(k.Name)
 		if k.Authorized != "" && !authorizedFor(k.Authorized, own) {
 			if ownErr == nil {
-				c.sayOnce("the broker's line for the servers' authorized_keys for key %s is not for this machine's key (%s); it is not used", k.Name, fp)
+				c.sayOnce("the broker's line for the servers' authorized_keys for key %s is not for this machine's key (%s) alone, or asks the servers for more than a login; it is not used. If the options of this key in the broker's policy were changed by hand, use only plain ones such as restrict,pty", k.Name, fp)
 			}
 			k.Authorized = ""
 		}
 		if _, err := os.Stat(c.keyPath(k.Name, "blob")); err != nil {
 			continue
+		}
+		if k.Status != "unconfirmed" && k.Status != "missing" {
+			c.keyInUse(k.Name)
 		}
 		if ownErr != nil {
 			// A key with no readable .pub here: there is nothing of this machine's own to go by.
@@ -442,6 +467,7 @@ func (c *Client) KeyCreate(name string, rotate bool) (*wire.KeyView, error) {
 	if err := writeAtomic(c.keyPath(name, "pub"), []byte(line+" secondkey-key-"+name+"\n")); err != nil {
 		return nil, err
 	}
+	c.markKeyNew(name)
 	_, _ = c.BrokerKeys()
 	_ = c.WriteSSHConfig()
 	// The person compares the code of this key with what the approval page shows. It is taken
@@ -464,7 +490,7 @@ func (c *Client) KeyDelete(name string) error {
 	if err != nil && !(errors.As(err, &api) && api.Status == 404) {
 		return err
 	}
-	for _, ext := range []string{"blob", "half", "half.new", "pub", "json", "box", "boxpub", "sealed", "cloud"} {
+	for _, ext := range []string{"blob", "half", "half.new", "pub", "json", "box", "boxpub", "sealed", "cloud", newKeyMark} {
 		_ = os.Remove(c.keyPath(name, ext))
 	}
 	return c.WriteSSHConfig()

@@ -89,25 +89,85 @@ var errNoHost = errors.New("no login was tried")
 
 // readHostLog logs in to one host and returns what its log says about recent logins.
 func (a *KeyAgent) readHostLog(h *heldKey, host wire.HostAddr, user, command string) (string, error) {
-	return a.loginRun(h, host, user, func(sess *ssh.Session) (string, error) {
-		out, err := sess.Output(command)
-		return string(out), err
-	})
+	return a.loginRun(h, host, user, func(sess *ssh.Session) (string, error) { return runLimited(sess, command, maxLog) })
+}
+
+// The most the agent takes from a server before it stops reading. What a server prints is kept in
+// memory until it is read through, and a server that never stopped printing would otherwise end
+// the agent, and every unlock with it. logCommand prints at most 3000 lines, well under a megabyte.
+const (
+	maxLog      = 4 << 20
+	maxGreeting = 64 << 10
+)
+
+// errTooMuch: the server printed more than the agent reads.
+var errTooMuch = errors.New("it printed more than SecondKey reads")
+
+// limitedOutput keeps what a session prints, both streams in the order they come, up to max
+// bytes. Past that it keeps nothing more and takes nothing more from the server.
+type limitedOutput struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	max  int
+	full func() // called once when the limit is passed, to end the session
+	over bool
+}
+
+func (w *limitedOutput) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.over {
+		return 0, errTooMuch
+	}
+	if room := w.max - w.buf.Len(); len(b) > room {
+		w.buf.Write(b[:room])
+		w.over = true
+		go w.full()
+		return room, errTooMuch
+	}
+	return w.buf.Write(b)
+}
+
+// text is what was kept: if the output was cut, only its whole lines, and errTooMuch.
+func (w *limitedOutput) text() (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := w.buf.String()
+	if w.over {
+		return out[:strings.LastIndexByte(out, '\n')+1], errTooMuch
+	}
+	return out, nil
+}
+
+// runLimited runs a command on a server and returns what it prints, up to max bytes. A log that
+// was cut comes with an error, so that it counts as one that could not be read: the part that
+// is missing may be the part that matters.
+func runLimited(sess *ssh.Session, command string, max int) (string, error) {
+	out := &limitedOutput{max: max, full: func() { sess.Close() }}
+	sess.Stdout = out
+	err := sess.Run(command)
+	text, cut := out.text()
+	if cut != nil {
+		err = cut
+	}
+	return text, err
 }
 
 // gitGreeting logs in to a git host with no command, the way `ssh -T git@github.com` does,
 // and returns what the host prints back, which names the account the key belongs to.
 func (a *KeyAgent) gitGreeting(h *heldKey, host wire.HostAddr) (string, error) {
-	return a.loginRun(h, host, wire.GitUser, func(sess *ssh.Session) (string, error) {
-		var out bytes.Buffer
-		sess.Stdout, sess.Stderr = &out, &out
-		if err := sess.Shell(); err != nil {
-			return "", err
-		}
-		// The host ends the session after its greeting, with a non-zero status.
-		_ = sess.Wait()
-		return out.String(), nil
-	})
+	return a.loginRun(h, host, wire.GitUser, readGreeting)
+}
+
+func readGreeting(sess *ssh.Session) (string, error) {
+	out := &limitedOutput{max: maxGreeting, full: func() { sess.Close() }}
+	sess.Stdout, sess.Stderr = out, out
+	if err := sess.Shell(); err != nil {
+		return "", err
+	}
+	// The host ends the session after its greeting, with a non-zero status.
+	_ = sess.Wait()
+	return out.text()
 }
 
 // loginRun logs in to one host with an unlocked key, as the agent itself, and runs one session.
@@ -273,13 +333,34 @@ func (a *KeyAgent) readLogs(h *heldKey) {
 				logReaders.last[id] = user
 			}
 			logReaders.Unlock()
-			report := wire.HostLogins{Host: host.Name, Entries: entries, Unreadable: user == ""}
-			if _, err := a.c.call("POST", "/v1/keys/"+h.name+"/logins", report, nil); err != nil {
-				a.logf("could not report the log of %s: %v", host.Name, err)
+			for _, report := range loginReports(host.Name, entries, user == "") {
+				if _, err := a.c.call("POST", "/v1/keys/"+h.name+"/logins", report, nil); err != nil {
+					a.logf("could not report the log of %s: %v", host.Name, err)
+					break
+				}
 			}
 		}(host)
 	}
 	wg.Wait()
+}
+
+// loginReports is what the broker is told of one host's log, in parts it takes: its front end
+// refuses a call of more than 64 KB, and a busy server's log refused whole would read on the pages
+// as if nobody had looked. The newest logins come first, and a word too long to be a name or an
+// address is not sent.
+func loginReports(host string, entries []wire.HostLogin, unreadable bool) []wire.HostLogins {
+	const part, most = 150, 3000
+	entries = slices.DeleteFunc(slices.Clone(entries), func(e wire.HostLogin) bool {
+		return len(e.User) > 64 || len(e.From) > 64 || len(e.Fingerprint) > 64
+	})
+	entries = entries[max(0, len(entries)-most):]
+	out := []wire.HostLogins{}
+	for first := true; first || len(entries) > 0; first = false {
+		from := max(0, len(entries)-part)
+		out = append(out, wire.HostLogins{Host: host, Entries: entries[from:], Unreadable: unreadable})
+		entries = entries[:from]
+	}
+	return out
 }
 
 // learnGitAccount asks a git host which account the key is, the first time this agent holds the

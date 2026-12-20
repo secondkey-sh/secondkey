@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 // serve answers one WebSocket handshake and hands the raw connection to then.
@@ -208,5 +210,66 @@ func TestWhatAServerMustNotSendEndsTheConnection(t *testing.T) {
 	}
 	if _, err := conn.Read(nil); err != io.EOF {
 		t.Errorf("after a close: %v", err)
+	}
+}
+
+func TestAServerThatNeverEndsItsHeadersIsStoppedAtTheLimit(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	sent := make(chan int, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Write([]byte("HTTP/1.1 101 Switching Protocols\r\n"))
+		total := 0
+		line := []byte("X-Filler: " + strings.Repeat("a", 1000) + "\r\n")
+		for total < 4<<20 {
+			n, err := c.Write(line)
+			total += n
+			if err != nil {
+				break
+			}
+		}
+		sent <- total
+	}()
+	_, err = Dial(context.Background(), "http://"+ln.Addr().String()+"/", nil)
+	if err == nil {
+		t.Fatal("a handshake that never ends was accepted")
+	}
+	if n := <-sent; n >= 4<<20 {
+		t.Fatalf("the client kept reading: the server got all %d bytes out", n)
+	}
+}
+
+func TestARefusalTextShowsNoControlCharacters(t *testing.T) {
+	r := &Refused{Status: 403, Body: "no\nINFO fake line\r\x1b[31m"}
+	if got := r.Error(); strings.ContainsAny(got, "\n\r\x1b") {
+		t.Fatalf("control characters in %q", got)
+	}
+}
+
+func TestPlainHTTPIsDialledOnlyOnThisMac(t *testing.T) {
+	_, err := Dial(context.Background(), "http://relay.example.com/v1/mailbox/x/listen", http.Header{"Authorization": {"Bearer pass"}})
+	if err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Fatalf("a plain http relay elsewhere was dialled: %v", err)
+	}
+}
+
+func TestOnlyThisMacCountsAsLoopback(t *testing.T) {
+	for _, h := range []string{"localhost", "127.0.0.1", "::1"} {
+		if !wire.LoopbackHost(h) {
+			t.Errorf("%s is this Mac", h)
+		}
+	}
+	for _, h := range []string{"relay.example.com", "10.0.0.1", "127.0.0.1.evil.com", ""} {
+		if wire.LoopbackHost(h) {
+			t.Errorf("%s is not this Mac", h)
+		}
 	}
 }

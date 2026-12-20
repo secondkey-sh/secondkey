@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -98,14 +97,14 @@ func cmdGit(args []string) error {
 		return err
 	}
 	path := filepath.Join(home, "git-plan.json")
-	b, _ := json.MarshalIndent(plan, "", "  ")
-	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+	sum, err := savePlan(path, plan)
+	if err != nil {
 		return err
 	}
 	fmt.Printf("Key %s, for %s as git, unlocked for at most 8 hours at a time.\n", key, server.Name)
 	fmt.Printf("Once the key is made, git to %s goes through SecondKey and needs an unlock, yours too.\n", server.Name)
 	fmt.Printf("The plan is in %s; to finish it later: secondkey import --plan %s\n\n", path, path)
-	if err := importAll(f, plan, path); err != nil {
+	if err := importAll(f, plan, path, sum); err != nil {
 		return err
 	}
 	where := wire.GitSiteName(server.Address, server.Port)

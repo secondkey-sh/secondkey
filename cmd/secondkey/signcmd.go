@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -182,12 +181,12 @@ func signAdd(f *client.Front, name, namespace string) error {
 			}
 		}
 		path := filepath.Join(f.Home, "sign-plan.json")
-		b, _ := json.MarshalIndent(plan, "", "  ")
-		if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		sum, err := savePlan(path, plan)
+		if err != nil {
 			return err
 		}
 		fmt.Printf("Key %s, to sign files as %s, unlocked for at most %s at a time.\n\n", name, namespace, shortDuration(signMaxTTL))
-		if err := importPolicy(f, path); err != nil {
+		if err := importPolicy(f, path, sum); err != nil {
 			return err
 		}
 	}

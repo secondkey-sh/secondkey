@@ -32,6 +32,7 @@ import (
 
 	"github.com/secondkey-sh/secondkey/internal/channel"
 	"github.com/secondkey-sh/secondkey/internal/mailbox"
+	"github.com/secondkey-sh/secondkey/internal/passkey"
 	"github.com/secondkey-sh/secondkey/internal/sealbox"
 	"github.com/secondkey-sh/secondkey/internal/wire"
 )
@@ -278,7 +279,11 @@ func (p *Phone) Enrol(token []byte) (wire.PhoneStatus, error) {
 	}
 	var out wire.PhoneStatus
 	err = p.Call("enrol", wire.PhoneEnrol{Token: token, DeviceKey: dev, PublicKey: pub, BoxKey: box, Signature: sig}, &out)
-	if err == nil && out.Code != p.Code() {
+	same := out.FullCode == p.Code()
+	if out.FullCode == "" {
+		same = passkey.CodeNames(out.Code, p.Code()) // a Mac from before codes had five groups
+	}
+	if err == nil && !same {
 		err = errors.New("the Mac has other keys for this phone than the ones it sent")
 	}
 	return out, err
@@ -405,13 +410,36 @@ func (p *Phone) Sign(ch *wire.TouchIDChallenge) (*wire.Proof, error) {
 	return &wire.Proof{Intent: ch.Intent, Nonce: ch.Nonce, Local: &wire.LocalAssertion{PublicKey: p.PublicKey(), Signature: sig}}, nil
 }
 
+// ErrMacTooOldForAnswer: the Mac's SecondKey is from before wire.PhoneDecision had an answer key.
+// The older form is not sent in its place: it says more than the request shown needs.
+var ErrMacTooOldForAnswer = errors.New("update SecondKey on the Mac to approve this key from the phone, or approve it with your passkey")
+
 // Answer is what opens this phone's copy of a half, locked to the request's one-time key, so
-// that only the Mac that asked can use it: the chip's shared secret with the copy's one-time
-// key, which the challenge names.
+// that only the Mac that asked can use it. The chip gives the shared secret with the copy's
+// one-time key, which the challenge names; what is sent is the key worked out from it for the
+// Mac and the SSH key of the request on the screen, which opens their copy and no other.
 func (p *Phone) Answer(r *wire.PhoneRequest, ephemeral []byte) ([]byte, error) {
 	eph, err := ecdh.P256().NewPublicKey(ephemeral)
 	if err != nil {
 		return nil, errors.New("the Mac named no key for this phone's copy")
+	}
+	shared, err := p.box.ECDH(eph)
+	if err != nil {
+		return nil, err
+	}
+	key, err := sealbox.P256BoxKey(shared, ephemeral, p.BoxKey(), wire.TouchIDHalfInfo(r.Agent, r.Key))
+	if err != nil {
+		return nil, err
+	}
+	return sealbox.Seal(r.Recipient, wire.AnswerKeyInfo(r.Agent, r.Key, r.ID), key)
+}
+
+// OldAnswer is what an app from before sent in place of Answer: the shared secret itself. For
+// the tests that such an app still approves.
+func (p *Phone) OldAnswer(r *wire.PhoneRequest, ephemeral []byte) ([]byte, error) {
+	eph, err := ecdh.P256().NewPublicKey(ephemeral)
+	if err != nil {
+		return nil, err
 	}
 	shared, err := p.box.ECDH(eph)
 	if err != nil {
@@ -428,7 +456,7 @@ func (p *Phone) Decision(r *wire.PhoneRequest, ch *wire.TouchIDChallenge) (*wire
 	}
 	out := &wire.PhoneDecision{ID: r.ID, Proof: *proof}
 	if len(ch.Ephemeral) > 0 {
-		if out.Answer, err = p.Answer(r, ch.Ephemeral); err != nil {
+		if out.AnswerKey, err = p.Answer(r, ch.Ephemeral); err != nil {
 			return nil, err
 		}
 	}
@@ -451,7 +479,11 @@ func (p *Phone) ApproveFor(r *wire.PhoneRequest, seconds int64, hosts []string) 
 	if err != nil {
 		return err
 	}
-	return p.Call("approve", d, nil)
+	err = p.Call("approve", d, nil)
+	if StatusOf(err) == 400 && strings.Contains(err.Error(), `unknown field "answer_key"`) {
+		return ErrMacTooOldForAnswer
+	}
+	return err
 }
 
 // Deny denies a waiting unlock.

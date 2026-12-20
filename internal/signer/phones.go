@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/secondkey-sh/secondkey/internal/channel"
+	"github.com/secondkey-sh/secondkey/internal/passkey"
 	"github.com/secondkey-sh/secondkey/internal/policy"
 	"github.com/secondkey-sh/secondkey/internal/sealbox"
 	"github.com/secondkey-sh/secondkey/internal/wire"
@@ -50,7 +51,8 @@ type Phone struct {
 	PublicKey []byte    `json:"public_key"`
 	BoxKey    []byte    `json:"box_key"`
 	Added     time.Time `json:"added"`
-	// Allowed: a passkey allowed these keys, with this signature, which a Mac checks too.
+	// Allowed: a passkey allowed these keys, with this signature, which a Mac checks too. It
+	// counts only while that passkey is enrolled: read it through phoneAllowedLocked.
 	Allowed   bool        `json:"allowed,omitempty"`
 	AllowedBy string      `json:"allowed_by,omitempty"`
 	Proof     *wire.Proof `json:"proof,omitempty"`
@@ -144,7 +146,7 @@ func (c *Core) Phones() []wire.UIPhone {
 func (c *Core) phonesLocked() []wire.UIPhone {
 	out := []wire.UIPhone{}
 	for name, p := range c.st.Phones {
-		out = append(out, wire.UIPhone{Name: name, Code: p.code(), Added: p.Added, Allowed: p.Allowed, AllowedBy: p.AllowedBy, Notifies: p.PushAddress != "", Waits: c.phoneWaitsLocked(name, p)})
+		out = append(out, wire.UIPhone{Name: name, Code: p.code(), Added: p.Added, Allowed: c.phoneAllowedLocked(p), AllowedBy: p.AllowedBy, Notifies: p.PushAddress != "", Waits: c.phoneWaitsLocked(name, p)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -153,7 +155,7 @@ func (c *Core) phonesLocked() []wire.UIPhone {
 // phoneWaitsLocked is the keys an allowed phone cannot approve yet: confirmed keys whose half is
 // kept only with passkeys, of which the phone holds no copy.
 func (c *Core) phoneWaitsLocked(name string, p *Phone) []string {
-	if !p.Allowed {
+	if !c.phoneAllowedLocked(p) {
 		return nil
 	}
 	var out []string
@@ -211,9 +213,12 @@ func (c *Core) dropPhoneLocked(name string) {
 	}
 }
 
+// phoneAllowedLocked says whether a passkey that still counts allowed the phone's keys.
+func (c *Core) phoneAllowedLocked(p *Phone) bool { return p.Allowed && c.proofStandsLocked(p.Proof) }
+
 // allowedPhoneLocked is the phone, if a passkey allowed its keys.
 func (c *Core) allowedPhoneLocked(name string) *Phone {
-	if p := c.st.Phones[name]; p != nil && p.Allowed {
+	if p := c.st.Phones[name]; p != nil && c.phoneAllowedLocked(p) {
 		return p
 	}
 	return nil
@@ -223,7 +228,7 @@ func (c *Core) allowedPhoneLocked(name string) *Phone {
 func (c *Core) trustedPhonesLocked() []wire.TrustedPhone {
 	var out []wire.TrustedPhone
 	for name, p := range c.st.Phones {
-		if !p.Allowed || p.Proof == nil {
+		if !c.phoneAllowedLocked(p) {
 			continue
 		}
 		out = append(out, wire.TrustedPhone{Name: name, PublicKey: p.PublicKey, BoxKey: p.BoxKey, Code: p.code(), Proof: p.Proof})
@@ -293,7 +298,7 @@ func (c *Core) phoneCall(ctx context.Context, req *channel.Request) (int, any) {
 		if p = c.st.Phones[req.Phone]; p == nil {
 			return 401, errBody("this phone is not paired with this Mac any more")
 		}
-		out := wire.PhoneStatus{Name: req.Phone, Code: p.code(), Allowed: p.Allowed}
+		out := wire.PhoneStatus{Name: req.Phone, Code: passkey.ShortCode(p.code()), FullCode: p.code(), Allowed: c.phoneAllowedLocked(p)}
 		if box := c.mailboxLocked(); box != "" {
 			out.Relay, out.Mailbox = c.pol.Broker.Relay, box
 		}
@@ -395,7 +400,7 @@ func (c *Core) phoneEnrol(req *channel.Request) (int, any) {
 	if err := c.saveLocked(); err != nil {
 		return 500, errBody("%v", err)
 	}
-	out := wire.PhoneStatus{Name: req.Phone, Code: p.code()}
+	out := wire.PhoneStatus{Name: req.Phone, Code: passkey.ShortCode(p.code()), FullCode: p.code()}
 	if box := c.mailboxLocked(); box != "" {
 		out.Relay, out.Mailbox = c.pol.Broker.Relay, box
 	}
@@ -464,7 +469,7 @@ func (c *Core) wakeLocked() []wire.PhoneWake {
 	}
 	var out []wire.PhoneWake
 	for name, p := range c.st.Phones {
-		if p.Allowed && p.PushAddress != "" {
+		if c.phoneAllowedLocked(p) && p.PushAddress != "" {
 			out = append(out, wire.PhoneWake{Name: name, Address: p.PushAddress, Env: p.PushEnv})
 		}
 	}
@@ -498,7 +503,7 @@ func (c *Core) phoneCopyLocked(ek *EnclaveKey, name string, p *Phone) (held []by
 // not on that list opens nothing there.
 func (c *Core) handPhonesLocked(agent, key string, half []byte) (copies, keys map[string][]byte, names []string, err error) {
 	for name, p := range c.st.Phones {
-		if !p.Allowed {
+		if !c.phoneAllowedLocked(p) {
 			continue
 		}
 		box, err := sealbox.SealP256(p.BoxKey, wire.TouchIDHalfInfo(agent, key), half)
@@ -766,21 +771,22 @@ func (c *Core) phoneApprove(name string, body []byte) (int, any) {
 	if held != nil && (len(n.ephemeral) == 0 || !bytes.Equal(held[:sealbox.P256KeySize], n.ephemeral)) {
 		return 409, errBody("the key's halves changed; open the request again")
 	}
-	// The chip's answer is of use only with the copy: with a half the signer keeps there is
-	// none to pass on.
-	if (held == nil) != (len(in.Answer) == 0) || len(in.Answer) > 256 {
+	if !wellAnswered(held, in.AnswerKey, in.Answer) {
 		return 400, errBody("the approval came without what opens this phone's copy of the key's half; update the SecondKey app")
+	}
+	if err := c.takesAnswerLocked(r.Agent, in.AnswerKey); err != nil {
+		return 409, errBody("%v", err)
 	}
 	evidence := phoneEvidence(name, p, &in.Proof)
 	if held != nil {
 		// Released below as the unlock's box: the signer cannot open it, nor the answer.
 		evidence["copy"] = "phone"
-		r.sealed, r.answer = bytes.Clone(held), bytes.Clone(in.Answer)
+		r.sealed, r.answerKey, r.answer = bytes.Clone(held), bytes.Clone(in.AnswerKey), bytes.Clone(in.Answer)
 	}
 	kept := &wire.Proof{Intent: in.Proof.Intent, Nonce: in.Proof.Nonce, Local: &wire.LocalAssertion{PublicKey: p.PublicKey, Signature: in.Proof.Local.Signature}}
 	if len(n.hosts) > 0 {
 		// The narrower choice Face ID signed: the grant and the audit log name only these.
-		r.Hosts = slices.Clone(n.hosts)
+		r.only = slices.Clone(n.hosts)
 	}
 	if _, err := c.grantLocked(r, wire.PhoneApprover(name), n.dur, "", evidence, kept); err != nil {
 		return 500, errBody("%v", err)
@@ -795,7 +801,7 @@ func (c *Core) phoneDeny(name string, body []byte) (int, any) {
 	if err := decodeStrict(body, &in); err != nil {
 		return 400, errBody("bad request body: %v", err)
 	}
-	if len(in.Answer) > 0 {
+	if len(in.AnswerKey) > 0 || len(in.Answer) > 0 {
 		return 400, errBody("a denial opens nothing")
 	}
 	c.mu.Lock()
@@ -885,7 +891,7 @@ func (c *Core) phoneBeginLocked(in *wire.UIRequest, ch *challenge) (int, any) {
 	ch.agent, ch.touchID = in.ID, wire.TouchIDHash(p.PublicKey, p.BoxKey)
 	switch in.Action {
 	case "allow_phone":
-		if p.Allowed {
+		if c.phoneAllowedLocked(p) {
 			return 409, errBody("Face ID is already allowed on that phone")
 		}
 		ch.issued = c.now()
@@ -903,7 +909,7 @@ func (c *Core) phoneFinishLocked(ch *challenge, who string, evidence map[string]
 	}
 	switch ch.action {
 	case "allow_phone":
-		if p.Allowed {
+		if c.phoneAllowedLocked(p) {
 			return 409, errBody("Face ID is already allowed on that phone")
 		}
 		if err := c.log.Append("phone_allowed", map[string]any{"phone": ch.agent, "code": p.code(), "approver": who, "passkey": evidence}); err != nil {

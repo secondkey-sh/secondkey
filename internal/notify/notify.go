@@ -148,13 +148,23 @@ func Ntfy(ctx context.Context, topicURL, token string, m Message) error {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return ntfyError(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("ntfy answered %s", res.Status)
 	}
 	return nil
+}
+
+// ntfyError leaves the topic's address out of an error: the topic is the only secret an ntfy
+// server holds, and an error goes to the log and to whoever ran `secondkey notify test`.
+func ntfyError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("ntfy: %v", err)
 }
 
 // NtfyClear dismisses a notification published with Seq, on every device subscribed.
@@ -170,7 +180,7 @@ func NtfyClear(ctx context.Context, topicURL, token, seq string) error {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return ntfyError(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {

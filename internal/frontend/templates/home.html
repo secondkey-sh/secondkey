@@ -228,7 +228,7 @@
     <p class="hint">Its password is kept only with your passkeys, as the key it replaces was.</p>
     {{end}}
     <div class="actions">
-      <button class="primary" type="button" data-act="confirm_key" data-id="{{.Name}}">{{template "i" "passkey"}}Confirm<span class="vh"> with passkey</span></button>
+      <button class="primary" type="button" data-act="confirm_key" data-id="{{.Name}}" data-code="{{.Code}}">{{template "i" "passkey"}}Confirm<span class="vh"> with passkey</span></button>
     </div>
 
     {{else if .Waiting}}

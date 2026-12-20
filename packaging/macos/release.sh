@@ -5,7 +5,9 @@
 #   packaging/macos/release.sh 0.9.0 --no-deploy   everything but the push, into dist/release
 #   packaging/macos/release.sh 0.9.0 --deploy-only push what an earlier run left in dist/release
 #
-# 1. Builds dist/SecondKey-VERSION.pkg (the programs, the set-up script and the menu bar app).
+# 1. Builds dist/SecondKey-VERSION.pkg (the programs, the set-up script and the menu bar app)
+#    from the commit you are on, written out into a fresh folder (build-commit.sh): nothing that
+#    is only in your working folder gets in.
 # 2. Signs it, and a manifest naming its version, file name and SHA-256, with the release key,
 #    and checks the signatures against packaging/macos/release-signers, the public halves that
 #    install.sh and the app carry. The release key is one of two:
@@ -96,7 +98,7 @@ sign() {
   fi
 }
 
-# The tag names the commit the package was built from, so that commit must hold everything in it.
+# The tag names the commit the package is built from.
 SHA=$(git rev-parse HEAD)
 if [ "$DEPLOY" = yes ]; then
   dirty=$(git status --porcelain --untracked-files=no | grep -v ' site/' || true)
@@ -115,7 +117,7 @@ fi
 
 OUT=dist/release
 if [ "$BUILD" = yes ]; then
-  packaging/macos/build-pkg.sh "$VERSION"
+  packaging/macos/build-commit.sh "$SHA" "$VERSION"
   PKG=dist/SecondKey-$VERSION.pkg
 
   rm -rf "$OUT"

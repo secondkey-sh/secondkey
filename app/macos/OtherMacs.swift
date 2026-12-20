@@ -114,7 +114,7 @@ struct OtherMacPane: View {
         // The name it calls itself is its broker's word; the one it was paired as is this Mac's.
         let paired = mac.pairedAs.map { "Paired as \($0); \(mac.shown) is what it calls itself. " } ?? ""
         guard mac.allowed else { return paired + "This Mac's Touch ID is offered to it and approves nothing there yet." }
-        return paired + "This Mac approves its unlocks with Touch ID" + (code.isEmpty ? "." : ", code \(code).")
+        return paired + "This Mac approves its unlocks with Touch ID" + (code.isEmpty ? "." : ", code \(code.replacingOccurrences(of: "-", with: "\u{2011}")).") // kept on one line
             + " A request there opens a window here while this app runs."
     }
 
@@ -161,6 +161,7 @@ struct OtherRequestRow: View {
         var parts: [String] = []
         let who = (request.program ?? "").isEmpty ? "A program" : request.program!
         if let s = request.seconds, s > 0 { parts.append("\(who) asks for \(formatDuration(Int(s)))") } else { parts.append("\(who) asks") }
+        if request.anyProgram == true { parts.append("for any program") }
         if request.users == Sign.user, let k = store.macs.first(where: { $0.name == request.mac })?.keys?.first(where: { $0.name == request.key }), k.isSign {
             // That Mac's broker says the key signs files. What is signed is in the window, from the signed text.
             parts.append("to sign files")

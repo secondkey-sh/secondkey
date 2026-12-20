@@ -149,8 +149,10 @@ func (c *Core) keyViewLocked(pk *policy.Key) wire.KeyView {
 				v.Holders[code] = base64.StdEncoding.EncodeToString(pub)
 			}
 			for name, p := range c.st.Phones {
-				if _, ok := c.phoneCopyLocked(ek, name, p); ok && p.Allowed {
-					v.Phones = append(v.Phones, p.code())
+				if _, ok := c.phoneCopyLocked(ek, name, p); ok && c.phoneAllowedLocked(p) {
+					// Both ways of writing the code: a Mac from before codes had five groups
+					// looks for three.
+					v.Phones = append(v.Phones, p.code(), passkey.ShortCode(p.code()))
 				}
 			}
 			slices.Sort(v.Phones)
@@ -556,6 +558,11 @@ func (c *Core) keyRefused(agent, name string, body []byte) (int, any) {
 	}
 	if g.Refused != "" {
 		return 200, struct{}{} // said before; one entry in the log is enough
+	}
+	if in.Reason == wire.RefusedNoProof && !c.liveLocked(g) {
+		// The unlock had ended before the Mac fetched it, so the Mac was given no signature. There
+		// is nothing to refuse, and the history must not say that the Mac did.
+		return 200, struct{}{}
 	}
 	data := map[string]any{"grant": g.ID, "key": name, "agent": agent, "reason": in.Reason}
 	parent := c.st.Grants[g.Parent]

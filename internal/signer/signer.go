@@ -65,10 +65,15 @@ type Req struct {
 	Scope   string `json:"scope,omitempty"`
 	Program string `json:"program,omitempty"`
 	// sealed: the password as the approver's browser locked it for the agent, on its way from
-	// the approval to the grant. Never stored with the request. answer: with a copy another
-	// Mac's Touch ID released, that Mac's chip's answer for it, locked to Recipient.
-	sealed []byte
-	answer []byte
+	// the approval to the grant. Never stored with the request. answerKey: with a copy that
+	// another Mac's Touch ID or a phone's Face ID released, what opens it, locked to Recipient;
+	// answer: the same from an app or a Mac of before (wire.MacApproval).
+	sealed    []byte
+	answerKey []byte
+	answer    []byte
+	// only: fewer servers than asked, as the approval names them, on their way to the grant the
+	// same way. The request itself changes only once it is approved.
+	only []string
 }
 
 type Grant struct {
@@ -90,15 +95,18 @@ type Grant struct {
 	Note     string `json:"note,omitempty"`
 	Released bool   `json:"released,omitempty"`
 	Closed   bool   `json:"closed,omitempty"` // the end has been written to the audit log
-	LastCert string `json:"last_cert,omitempty"`
-	Logins   int    `json:"logins,omitempty"` // key grants: logins the agent machine reported
+	// Ended: when it did end, which may be before End. Zero in a record from before this was kept.
+	Ended    time.Time `json:"ended,omitzero"`
+	LastCert string    `json:"last_cert,omitempty"`
+	Logins   int       `json:"logins,omitempty"` // key grants: logins the agent machine reported
 	// Mode "key". Sealed is the unlock secret encrypted to Recipient; nobody else can read it.
 	Key         string `json:"key,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Recipient   []byte `json:"recipient,omitempty"`
 	Sealed      []byte `json:"sealed,omitempty"`
-	// Answer: see wire.GrantView.Answer.
-	Answer []byte `json:"answer,omitempty"`
+	// AnswerKey, Answer: see wire.GrantView.
+	AnswerKey []byte `json:"answer_key,omitempty"`
+	Answer    []byte `json:"answer,omitempty"`
 	// Proof: the passkey signature this unlock rests on, kept so the local agent can check it
 	// for itself. Set on a key grant an approver signed for: an approved request, or an unlock
 	// the approver started. A grant taken under an opened one has none; it shows its parent's.
@@ -190,8 +198,11 @@ type Core struct {
 	// Passkey ceremonies in progress, view sessions and enrolment links. None of these survive
 	// a restart: the approver signs in again.
 	challenges map[string]*challenge
-	sessions   map[string]*session
-	enrols     map[string]*enrolment
+	// signins: the challenges of sign-ins, which anybody who reaches the site may ask for, apart
+	// from those of people who are signed in.
+	signins  map[string]*challenge
+	sessions map[string]*session
+	enrols   map[string]*enrolment
 	// One-time codes from the console for adding a passkey on the pages, by approver.
 	codes map[string]*addCode
 	// Nonces issued for Touch ID to approve a request, by request. Not kept across a restart.
@@ -203,6 +214,10 @@ type Core struct {
 	presence map[string]time.Time
 	// notifyTested: when a test notification was last allowed, by channel.
 	notifyTested map[string]time.Time
+	// refusals and quick: an agent's refused requests, and the ones nobody was asked about, in
+	// this hour (limits.go).
+	refusals map[string]*hourCount
+	quick    map[string]*hourCount
 	// Phones: the key their frames are sealed to, the pairing codes the console was given, by
 	// the phone's name, and the nonces issued for Face ID, by request and phone. Only the key is
 	// kept across a restart.
@@ -272,6 +287,9 @@ func Open(policyPath, dir string) (*Core, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if f := lg.SetAside(); f != "" {
+		warn = append(warn, "the audit log ended in a line that was never finished, as after a power cut. It was moved to "+f+"; the entries before it are intact, and the log says so")
+	}
 	c := &Core{
 		polPath: policyPath, dir: dir, base: pol, pol: pol, ca: ca, log: lg,
 		seen:    map[string]time.Time{},
@@ -281,6 +299,9 @@ func Open(policyPath, dir string) (*Core, []string, error) {
 		now:     time.Now,
 
 		challenges:    map[string]*challenge{},
+		signins:       map[string]*challenge{},
+		refusals:      map[string]*hourCount{},
+		quick:         map[string]*hourCount{},
 		sessions:      map[string]*session{},
 		enrols:        map[string]*enrolment{},
 		codes:         map[string]*addCode{},
@@ -329,6 +350,7 @@ func Open(policyPath, dir string) (*Core, []string, error) {
 	if c.st.Sessions == nil {
 		c.st.Sessions = map[string]*session{}
 	}
+	c.longerCodes()
 	c.sessions = c.st.Sessions
 	if c.st.Extra == nil {
 		c.st.Extra = map[string][]policy.Host{}
@@ -423,13 +445,24 @@ func (c *Core) Tick() {
 	}
 	for id, g := range c.st.Grants {
 		if !g.Closed && !g.Released && !now.Before(g.End) {
-			g.Closed = true
+			g.Closed, g.Ended = true, now
 			_ = c.log.Append("grant_ended", map[string]any{"grant": g.ID, "agent": g.Agent})
 			dirty = true
 		}
 		if g.Closed && now.Sub(g.End) > 24*time.Hour {
 			delete(c.st.Grants, id)
 			dirty = true
+		}
+		// Nobody was asked about these, so there can be many: their records go sooner.
+		if ended := g.Ended; g.Closed && (g.Mode == policy.ModeAuto || g.Parent != "") {
+			if ended.IsZero() {
+				ended = g.End
+			}
+			if now.Sub(ended) > keepQuick {
+				delete(c.st.Grants, id)
+				delete(c.st.Requests, id)
+				dirty = true
+			}
 		}
 	}
 	for k, ts := range c.nonces {
@@ -440,6 +473,11 @@ func (c *Core) Tick() {
 	for k, ch := range c.challenges {
 		if now.After(ch.expires) {
 			delete(c.challenges, k)
+		}
+	}
+	for k, ch := range c.signins {
+		if now.After(ch.expires) {
+			delete(c.signins, k)
 		}
 	}
 	for k, n := range c.touchIDNonces {

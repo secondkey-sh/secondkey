@@ -159,6 +159,12 @@ func (a *KeyAgent) cloudAdd(in *AgentRequest) AgentReply {
 	if who.Account != account {
 		return fail("this access key is for AWS account %s, and key %s is declared for account %s. Nothing was stored", who.Account, in.Key, account)
 	}
+	// Another access key over the one kept here would lose that one, which AWS shows only once.
+	// The same one again, with another role or region, loses nothing.
+	// Said only now, when AWS has taken the new one: whoever goes on forgets the old one first.
+	if old := a.c.cloudMeta(in.Key); old != nil && old.KeyID != key.ID && a.isService() {
+		return AgentReply{NeedsAdmin: true, Error: fmt.Sprintf("key %s already keeps the access key %s. Another takes its place only once an administrator of this Mac has that one forgotten: secondkey aws remove %s", in.Key, old.KeyID, in.Key)}
+	}
 	plain, err := json.Marshal(key)
 	if err != nil {
 		return fail("%v", err)

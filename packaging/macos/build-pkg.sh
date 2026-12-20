@@ -42,10 +42,12 @@ export COPYFILE_DISABLE=1
 cat > "$SCRIPTS/postinstall" <<'POST'
 #!/bin/bash
 # Runs as root after the files are in place.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 mkdir -p /usr/local/bin
 ln -sf /Library/SecondKey/bin/secondkey /usr/local/bin/secondkey
-# The app is root's, like the programs it runs, so that nothing running as the person can
-# replace it with one that asks for their administrator password.
+# The app is root's, like the programs it runs, so that nothing running as the person can change
+# it. It can still be moved away whole: /Applications is open to administrators. The docs say so.
 chown -R root:wheel /Applications/SecondKey.app
 chmod -R go-w /Applications/SecondKey.app
 # An upgrade: the services are already set up, so start them again on the new programs.

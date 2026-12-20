@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/secondkey-sh/secondkey/internal/passkey"
 	"github.com/secondkey-sh/secondkey/internal/sealbox"
 	"github.com/secondkey-sh/secondkey/internal/wire"
 )
@@ -115,7 +116,8 @@ func phonesNext(phones []wire.TrustedPhone, k *wire.KeyView) []string {
 	}
 	var out []string
 	for _, p := range phones {
-		if !slices.Contains(k.Phones, p.Code) {
+		// A broker from before codes had five groups sends three. Nothing is decided by them.
+		if !slices.ContainsFunc(k.Phones, func(code string) bool { return passkey.CodeNames(code, p.Code) }) {
 			out = append(out, p.Name)
 		}
 	}

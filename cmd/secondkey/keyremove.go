@@ -262,11 +262,21 @@ func keyUninstallCmd(f *client.Front, args []string) error {
 // keyDelete takes the key's line off its servers with the person's own ssh, then deletes the
 // key here and on the broker. A server that own ssh cannot log in to may be one that only
 // SecondKey opens; deleting the key would lock the person out of it, so that needs --force.
-func keyDelete(f *client.Front, name string, force bool) error {
+//
+// A key in use is deleted by an administrator. The password for that is asked for first, so that
+// the key is not off its servers when nobody has it. prepare stops before that step: the menu
+// bar app does it through the system's dialog.
+func keyDelete(f *client.Front, name string, force, prepare bool) error {
 	k, err := findKey(f, name)
 	if err != nil {
 		return err
 	}
+	if k != nil && k.NeedsAdmin && !prepare {
+		if err := adminAhead(name, "delete", onServers(k)); err != nil {
+			return err
+		}
+	}
+	took := false
 	if onServers(k) {
 		if err := lockFirst(f, *k); err != nil {
 			return err
@@ -285,10 +295,17 @@ func keyDelete(f *client.Front, name string, force bool) error {
 		if len(failed) > 0 {
 			fmt.Printf("going on, as --force says. The line stays on %s; it is harmless once the key is gone\n", strings.Join(failed, ", "))
 		}
+		took = len(failed) < len(k.Hosts)
 	}
-	rep, err := f.Call(&client.AgentRequest{Op: "key.delete", Key: name}, true)
-	if err := agentErr(rep, err); err != nil {
-		return err
+	if prepare {
+		return nil
+	}
+	if _, err := lastStep(f, "delete", name); err != nil {
+		if took {
+			return fmt.Errorf("%w. Key %s is still on this Mac and on the broker, but its line is already off its servers, so it opens nothing there. "+
+				"To finish: secondkey key delete %s. To put it back instead: secondkey key install %s", err, name, name, name)
+		}
+		return fmt.Errorf("key %s was not deleted: %w", name, err)
 	}
 	_, _ = f.Sync()
 	if k != nil && k.Cloud != nil && k.Cloud.Stored {
@@ -301,10 +318,19 @@ func keyDelete(f *client.Front, name string, force bool) error {
 // rotateGuard runs before a rotation of a key that is on its servers. The old key stops working
 // at once, and the new one is put on the servers with the person's own ssh, so that ssh must
 // reach them; otherwise a rotation could lock the person out. --force skips the check.
-func rotateGuard(f *client.Front, name string, force bool) error {
+func rotateGuard(f *client.Front, name string, force, prepare bool) error {
 	k, err := findKey(f, name)
-	if err != nil || !onServers(k) {
+	if err != nil {
 		return err
+	}
+	if k != nil && k.NeedsAdmin && !prepare {
+		// Nothing is changed before that step, so the password can wait for it.
+		if err := adminAhead(name, "rotate", false); err != nil {
+			return err
+		}
+	}
+	if !onServers(k) {
+		return nil
 	}
 	if err := lockFirst(f, *k); err != nil {
 		return err
@@ -322,4 +348,25 @@ func rotateGuard(f *client.Front, name string, force bool) error {
 			"first, or rotate anyway: secondkey key rotate %s --force", name, strings.Join(failed, ", "), name)
 	}
 	return nil
+}
+
+// makeKey has the local agent make a key, or replace one: for an administrator, when it is in
+// use. The reply says which key it is now.
+func makeKey(f *client.Front, what, name string) (*client.AgentReply, error) {
+	if what == "create" {
+		rep, err := f.Call(&client.AgentRequest{Op: "key.create", Key: name}, true)
+		return rep, agentErr(rep, err)
+	}
+	rep, err := lastStep(f, "rotate", name)
+	if err != nil {
+		return nil, fmt.Errorf("key %s was not replaced, and is as it was: %w", name, err)
+	}
+	if rep == nil {
+		k, err := findKey(f, name)
+		if err != nil || k == nil {
+			return nil, fmt.Errorf("key %s was replaced, but the local agent does not say by which: %v. See: secondkey key list", name, err)
+		}
+		rep = &client.AgentReply{Fingerprint: k.Fingerprint, Pubkey: k.PublicKey}
+	}
+	return rep, nil
 }

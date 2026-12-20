@@ -225,7 +225,8 @@ select, input[type="text"] {
 
 .gate { max-width: 420px; margin: 9vh auto 0; text-align: center; }
 .gate button { margin-top: 12px; }
-.code { margin: 12px 0; font: 700 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; }
+/* A code to compare is 24 characters and stays on one line, down to the narrowest phone. */
+.code { margin: 12px 0; font: 700 min(26px, 5vw) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.02em; white-space: nowrap; }
 
 .story { margin-bottom: 8px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
 .story summary { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 12px 14px; cursor: pointer; list-style: none; }

@@ -38,7 +38,8 @@ type TouchID struct {
 	PublicKey []byte    `json:"public_key"`
 	BoxKey    []byte    `json:"box_key,omitempty"`
 	Offered   time.Time `json:"offered"`
-	// Allowed: a passkey allowed this key, with this signature, which the agent checks too.
+	// Allowed: a passkey allowed this key, with this signature, which the agent checks too. It
+	// counts only while that passkey is enrolled: read it through touchIDAllowedLocked.
 	Allowed   bool        `json:"allowed,omitempty"`
 	AllowedBy string      `json:"allowed_by,omitempty"`
 	Proof     *wire.Proof `json:"proof,omitempty"`
@@ -115,7 +116,7 @@ func (c *Core) touchIDOffered(agent string, body []byte) (int, any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old := c.st.TouchID[agent]; old != nil && bytes.Equal(old.PublicKey, in.PublicKey) && bytes.Equal(old.BoxKey, in.BoxKey) {
-		return 200, touchIDView(old)
+		return 200, c.touchIDViewLocked(old)
 	}
 	if err := c.log.Append("touch_id_offered", map[string]any{"agent": agent, "code": wire.TouchIDCode(in.PublicKey, in.BoxKey)}); err != nil {
 		return 500, errBody("%v", err)
@@ -127,7 +128,7 @@ func (c *Core) touchIDOffered(agent string, body []byte) (int, any) {
 	if err := c.saveLocked(); err != nil {
 		return 500, errBody("%v", err)
 	}
-	return 200, touchIDView(t)
+	return 200, c.touchIDViewLocked(t)
 }
 
 func (c *Core) touchIDGet(agent string) (int, any) {
@@ -137,7 +138,7 @@ func (c *Core) touchIDGet(agent string) (int, any) {
 	if t == nil {
 		return 404, errBody("this Mac has offered no Touch ID key")
 	}
-	return 200, touchIDView(t)
+	return 200, c.touchIDViewLocked(t)
 }
 
 // touchIDWithdrawn: the Mac turned Touch ID off. Taking away a way to approve needs no passkey.
@@ -160,9 +161,64 @@ func (c *Core) touchIDWithdrawn(agent string) (int, any) {
 	return 200, struct{}{}
 }
 
-func touchIDView(t *TouchID) wire.TouchIDView {
-	v := wire.TouchIDView{PublicKey: t.PublicKey, BoxKey: t.BoxKey, Code: wire.TouchIDCode(t.PublicKey, t.BoxKey), Allowed: t.Allowed}
-	if t.Allowed {
+// proofStandsLocked says whether the passkey that signed proof is still one of an approver's.
+// What a passkey allowed ends with it: somebody whose passkey was taken away must not go on
+// approving with the phone or the Mac it allowed.
+func (c *Core) proofStandsLocked(proof *wire.Proof) bool {
+	if proof == nil {
+		return false
+	}
+	for name, keys := range c.st.Approvers {
+		if c.pol.HasApprover(name) && slices.ContainsFunc(keys, func(k *Passkey) bool { return bytes.Equal(k.ID, proof.Assertion.CredentialID) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// touchIDAllowedLocked says whether a passkey that still counts allowed the Mac's keys.
+func (c *Core) touchIDAllowedLocked(t *TouchID) bool {
+	return t.Allowed && c.proofStandsLocked(t.Proof)
+}
+
+// allowedByLocked is the phones and the Macs whose keys one of these passkeys allowed.
+func (c *Core) allowedByLocked(keys []*Passkey) (phones, macs []string) {
+	by := func(allowed bool, proof *wire.Proof) bool {
+		return allowed && proof != nil && slices.ContainsFunc(keys, func(k *Passkey) bool { return bytes.Equal(k.ID, proof.Assertion.CredentialID) })
+	}
+	for name, p := range c.st.Phones {
+		if by(p.Allowed, p.Proof) {
+			phones = append(phones, name)
+		}
+	}
+	for agent, t := range c.st.TouchID {
+		if by(t.Allowed, t.Proof) {
+			macs = append(macs, agent)
+		}
+	}
+	slices.Sort(phones)
+	slices.Sort(macs)
+	return phones, macs
+}
+
+// disallowLocked takes back what removed passkeys allowed. The phones stay paired and the Macs'
+// keys stay offered, so another passkey can allow them again.
+func (c *Core) disallowLocked(phones, macs []string) {
+	for _, name := range phones {
+		p := c.st.Phones[name]
+		p.Allowed, p.AllowedBy, p.Proof = false, "", nil
+		c.dropPhoneLocked(name)
+	}
+	for _, agent := range macs {
+		t := c.st.TouchID[agent]
+		t.Allowed, t.AllowedBy, t.Proof = false, "", nil
+		c.dropTouchIDLocked(agent)
+	}
+}
+
+func (c *Core) touchIDViewLocked(t *TouchID) wire.TouchIDView {
+	v := wire.TouchIDView{PublicKey: t.PublicKey, BoxKey: t.BoxKey, Code: wire.TouchIDCode(t.PublicKey, t.BoxKey), Allowed: c.touchIDAllowedLocked(t)}
+	if v.Allowed {
 		v.Proof = t.Proof
 	}
 	return v
@@ -170,7 +226,7 @@ func touchIDView(t *TouchID) wire.TouchIDView {
 
 // allowedTouchIDLocked is the agent's Touch ID keys, if a passkey allowed them.
 func (c *Core) allowedTouchIDLocked(agent string) *TouchID {
-	if t := c.st.TouchID[agent]; t != nil && t.Allowed && len(t.BoxKey) > 0 {
+	if t := c.st.TouchID[agent]; t != nil && c.touchIDAllowedLocked(t) && len(t.BoxKey) > 0 {
 		return t
 	}
 	return nil
@@ -202,7 +258,7 @@ func (c *Core) touchIDRequestLocked(agent, id string) (*Req, *TouchID, int, erro
 		return nil, nil, 403, errors.New("Touch ID approves only unlocks of a key on the Mac")
 	}
 	t := c.st.TouchID[agent]
-	if t != nil && t.Allowed && len(t.BoxKey) == 0 {
+	if t != nil && c.touchIDAllowedLocked(t) && len(t.BoxKey) == 0 {
 		return nil, nil, 403, errors.New("Touch ID on this Mac was set up by an older version; turn it off and on again in the app's settings")
 	}
 	if t = c.allowedTouchIDLocked(agent); t == nil {
@@ -325,7 +381,7 @@ func (c *Core) touchIDLocked() []wire.UITouchID {
 		}
 		out = append(out, wire.UITouchID{
 			Agent: agent, Code: wire.TouchIDCode(t.PublicKey, t.BoxKey), Offered: t.Offered,
-			Allowed: t.Allowed, AllowedBy: t.AllowedBy,
+			Allowed: c.touchIDAllowedLocked(t), AllowedBy: t.AllowedBy,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
@@ -342,7 +398,7 @@ func (c *Core) touchIDBeginLocked(in *wire.UIRequest, ch *challenge) (int, any) 
 	ch.agent, ch.touchID = in.ID, wire.TouchIDHash(t.PublicKey, t.BoxKey)
 	switch in.Action {
 	case "allow_touch_id":
-		if t.Allowed {
+		if c.touchIDAllowedLocked(t) {
 			return 409, errBody("Touch ID is already allowed on that Mac")
 		}
 		if len(t.BoxKey) == 0 {
@@ -364,7 +420,7 @@ func (c *Core) touchIDFinishLocked(ch *challenge, who string, evidence map[strin
 	code := wire.TouchIDCode(t.PublicKey, t.BoxKey)
 	switch ch.action {
 	case "allow_touch_id":
-		if t.Allowed {
+		if c.touchIDAllowedLocked(t) {
 			return 409, errBody("Touch ID is already allowed on that Mac")
 		}
 		if err := c.log.Append("touch_id_allowed", map[string]any{"agent": ch.agent, "code": code, "approver": who, "passkey": evidence}); err != nil {

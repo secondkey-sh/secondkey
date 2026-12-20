@@ -32,7 +32,7 @@ How to work:
 5. Give an honest, specific reason. It is shown to the human as your claim.
 6. When work under an approved grant (session or command) is finished, call give_back_access so the access does not linger. Automatic read access needs no such step: it expires by itself within minutes.
 
-Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. You cannot unlock a key yourself.
+Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. You cannot unlock a key yourself, and you cannot delete or replace one or forget an AWS access key (secondkey key delete, key rotate, aws remove): those take an administrator's password, so give the human the command to run.
 
 Git hosts: a key whose user is git (scopes shows it) is for GitHub, GitLab or another git host. Unlock it with request_access before git push, pull, fetch or clone over ssh, then use git as usual; ssh_run is not for git hosts. If you run git without that, git itself asks the human and waits up to two minutes, with no reason of yours shown. It covers every repository the account can reach, so say in the reason which repository and what you will push.
 
@@ -442,6 +442,9 @@ func keyRun(k *client.AgentKey, in runIn, sshConfig string) (args []string, l *c
 	users := k.UsersOnName(in.Host)
 	if in.User != "" && !slices.Contains(users, in.User) {
 		return nil, nil, fmt.Sprintf("Key %q is not for user %q on %s. There it is for: %s. Give one of those as user, or leave user out.", k.Name, in.User, in.Host, strings.Join(users, ", "))
+	}
+	if held := client.Held(filepath.Dir(sshConfig), in.Host); held != nil {
+		return nil, nil, held.Text() + ". Only the user can decide that: tell them, and do not run it yourself."
 	}
 	args = []string{"-F", sshConfig}
 	l = &client.Local{ID: k.Grant, Mode: "key", User: strings.Join(users, ",")}

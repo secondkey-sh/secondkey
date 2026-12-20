@@ -2,6 +2,7 @@ package wire
 
 import (
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 	"unicode"
@@ -78,6 +79,9 @@ func ValidScope(scope, program string) error {
 		if program == "" || !ValidNote(program) {
 			return fmt.Errorf("the scope %s needs the program's name, on one line of at most 200 bytes", scope)
 		}
+		if r, hidden := FindHidden(program); hidden {
+			return fmt.Errorf("the program's name holds a character that cannot be seen (%U); update SecondKey on that Mac", r)
+		}
 	case "any":
 		if program != "" {
 			return fmt.Errorf("the scope any names no program")
@@ -86,4 +90,15 @@ func ValidScope(scope, program string) error {
 		return fmt.Errorf("%q is not a scope; it is session, app or any", scope)
 	}
 	return nil
+}
+
+// LoopbackHost says whether a host name or address (no port) is this machine: the one place a
+// plain http address to a relay is accepted, since what is sent there would otherwise cross a
+// network in the clear.
+func LoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

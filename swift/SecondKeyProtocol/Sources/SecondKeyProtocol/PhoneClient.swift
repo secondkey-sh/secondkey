@@ -53,7 +53,7 @@ public struct PhoneClient {
             token: token, device_key: device.publicKey, public_key: approval.publicKey, box_key: box.publicKey,
             signature: try approval.signature(for: text))
         let status = try await call("enrol", body, as: PhoneStatus.self)
-        guard status.code == phoneCode(approvalKey: approval.publicKey, boxKey: box.publicKey) else {
+        guard status.names(phoneCode(approvalKey: approval.publicKey, boxKey: box.publicKey)) else {
             throw PhoneError.otherKeys
         }
         return status
@@ -133,8 +133,10 @@ public struct PhoneClient {
     }
 
     /// Face ID: the approval key signs the checked text, and for a key kept only with passkeys
-    /// the box key answers for this phone's copy of the half. The answer is locked to the
-    /// request's one-time key, which is part of what was signed.
+    /// the box key answers for this phone's copy of the half. What is sent is not that answer
+    /// but the key worked out from it for the Mac and the SSH key of the request on the screen,
+    /// which opens their copy and no other. It is locked to the request's one-time key, which is
+    /// part of what was signed.
     public func decision(_ challenge: CheckedChallenge, approval: SigningKey, box: BoxKey) throws -> PhoneDecision {
         let signature = try approval.signature(for: challenge.message)
         var out = PhoneDecision(
@@ -142,13 +144,24 @@ public struct PhoneClient {
             proof: Proof(intent: challenge.intent, nonce: challenge.nonce, local: LocalAssertion(public_key: approval.publicKey, signature: signature)))
         if let ephemeral = challenge.ephemeral, !ephemeral.isEmpty {
             let shared = try box.sharedSecret(with: ephemeral)
-            out.answer = try SealBox.seal(to: challenge.request.recipient, info: challenge.request.answerInfo, shared)
+            let key = try SealBox.copyKey(shared: shared, ephemeral: ephemeral, boxKey: box.publicKey, info: challenge.request.halfInfo)
+            out.answer_key = try SealBox.seal(to: challenge.request.recipient, info: challenge.request.answerKeyInfo, key)
         }
         return out
     }
 
     /// Sends a decision made from a checked challenge: an approval or a denial, as it says.
+    ///
+    /// A Mac whose SecondKey is from before `answer_key` cannot take an approval of a key kept
+    /// only with passkeys. That throws `refused` with words for the person: what such a Mac
+    /// could read opens more than the request shown, so it is never sent in its place.
     public func send(_ decision: PhoneDecision, deny: Bool) async throws {
-        _ = try await call(deny ? "deny" : "approve", decision, as: Nothing.self)
+        do {
+            _ = try await call(deny ? "deny" : "approve", decision, as: Nothing.self)
+        } catch PhoneError.refused(status: 400, text: let text) where text.contains("unknown field \"answer_key\"") {
+            throw PhoneError.refused(status: 400, text: PhoneClient.updateTheMac)
+        }
     }
+
+    static let updateTheMac = "Update SecondKey on the Mac to approve this key here, or approve it with your passkey on the approval site. Nothing was unlocked."
 }

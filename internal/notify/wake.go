@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ var wakeClient = &http.Client{
 // request: it writes the words itself (relay/src/relay.js), so nothing a broker could be made
 // to say reaches a phone this way. ErrGone: Apple no longer knows the address.
 func Wake(ctx context.Context, relay string, w wire.PhoneWake, kind string) error {
+	if u, err := url.Parse(relay); err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && wire.LoopbackHost(u.Hostname()))) {
+		return fmt.Errorf("the relay must be an https address (plain http is used only on this Mac)")
+	}
 	body, err := json.Marshal(map[string]string{"address": w.Address, "env": w.Env, "kind": kind})
 	if err != nil {
 		return err

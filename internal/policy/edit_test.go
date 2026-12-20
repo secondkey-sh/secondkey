@@ -764,3 +764,35 @@ func TestTheMailboxIsSwitchedInPlaceAndOnIsTheAbsenceOfTheLine(t *testing.T) {
 		t.Errorf("on with the relay off: %v", err)
 	}
 }
+
+// The folder is the signer's, and root edits the file there: a link the signer's account put in
+// the way must not lead root to another file.
+func TestAnEditNeverWritesThroughALinkNorReadsOne(t *testing.T) {
+	path := writePolicy(t, editBase)
+	other := filepath.Join(t.TempDir(), "roots-own")
+	if err := os.WriteFile(other, []byte("root's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetTimes(path, "ibvm", time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, other); got != "root's" {
+		t.Errorf("the edit went through the link: %q", got)
+	}
+	if !strings.Contains(read(t, path), "1h") {
+		t.Error("the edit was lost")
+	}
+	real := path + ".real"
+	if err := os.Rename(path, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetTimes(path, "ibvm", 2*time.Hour, 0); err == nil || !strings.Contains(err.Error(), "link") {
+		t.Errorf("a policy that is a link was edited: %v", err)
+	}
+}

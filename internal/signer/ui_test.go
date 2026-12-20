@@ -75,11 +75,24 @@ func (f *fixture) signin(key *softkey.Key) string {
 func (f *fixture) act(in wire.UIRequest) int {
 	f.t.Helper()
 	in.Token = f.token
+	in = f.withCode(in)
 	var ch wire.UIChallenge
 	if status := f.ui("act.begin", in, &ch); status != 200 {
 		return status
 	}
 	return f.ui("act.finish", wire.UIRequest{Token: f.token, ChallengeID: ch.ChallengeID, Assertion: f.key.Assert(decodeChallenge(f.t, ch))}, nil)
+}
+
+// withCode adds to a key's confirmation the code the page shows for it, as app.js does.
+func (f *fixture) withCode(in wire.UIRequest) wire.UIRequest {
+	if in.Action == "confirm_key" && in.Code == "" {
+		for _, k := range f.home().Keys {
+			if k.Name == in.ID {
+				in.Code = k.Code
+			}
+		}
+	}
+	return in
 }
 
 func (f *fixture) approve(id, dur string) int {
@@ -193,7 +206,7 @@ func TestOnlyConfirmedPasskeysCount(t *testing.T) {
 		t.Error("an approver outside the policy could be enrolled")
 	}
 	// Removing an approver ends their session and their passkeys.
-	if err := f.core.ApproverRemove("ivan"); err != nil {
+	if _, err := f.core.ApproverRemove("ivan"); err != nil {
 		t.Fatal(err)
 	}
 	if status := f.ui("inbox", wire.UIRequest{Token: f.token}, nil); status != 401 {

@@ -223,7 +223,9 @@ struct MenuOtherRow: View {
             Image(systemName: "lock.badge.clock").foregroundStyle(.blue).frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(request.key) on \(request.mac)").fontWeight(.medium)
-                if let p = request.program, !p.isEmpty {
+                if request.anyProgram == true {
+                    Text("For any program on that Mac").font(.caption).foregroundStyle(.orange)
+                } else if let p = request.program, !p.isEmpty {
                     Text(p).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(p)
                 }
                 Text(request.ready ? "Waits for an approval" : "Waits for your phone: this Mac can approve this key after its next unlock")
@@ -717,7 +719,8 @@ struct ManageKey: View {
                             Button("Forget it", role: .destructive) { Task { await store.forgetAccessKey(key.name) } }
                         } message: {
                             Text("This Mac keeps it no longer, and the aws command gets nothing from this key. The key itself stays. "
-                                + "The access key still works at AWS until you delete it in the IAM console.")
+                                + "The access key still works at AWS until you delete it in the IAM console."
+                                + (key.needsAdmin == true ? " This asks for an administrator." : ""))
                         }
                     }
                 }

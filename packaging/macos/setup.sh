@@ -38,6 +38,12 @@
 # /var/db/secondkey-signer (signer), /Library/LaunchDaemons/dev.secondkey.*.plist,
 # /usr/local/bin/secondkey (a link). The phone reaches the pages through Tailscale.
 set -uo pipefail
+# sudo passes on your PATH and may pass on your HOME. Both lead to files any program of yours can
+# write: a program called sed in a folder of yours, a start-up file for python or curl. Root uses
+# the system's programs and its own home only. Your PATH is kept for what runs as you (as_user).
+USER_PATH=$PATH
+PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root TMPDIR=/private/var/tmp
+export PATH HOME TMPDIR
 [ "$(uname)" = Darwin ] || { echo "this sets up a Mac"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 
@@ -87,8 +93,11 @@ ask() {
   if [ -n "$3" ]; then read -r -p "  ${C_B}?${C_0} $2 ${C_D}[$3]${C_0}: " answer </dev/tty; else read -r -p "  ${C_B}?${C_0} $2: " answer </dev/tty; fi
   eval "$1=\${answer:-\$3}"
 }
-as_user() { sudo -H -u "$WHO" "$@"; }
-tailscale_bin() { command -v tailscale 2>/dev/null || { [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] && echo /Applications/Tailscale.app/Contents/MacOS/Tailscale; }; }
+# as_user COMMAND...: runs it as you, with your home and your PATH: your ssh may need a program of
+# yours, for a jump host say. Nothing of yours runs as root.
+as_user() { sudo -H -u "$WHO" /usr/bin/env PATH="$USER_PATH" "$@"; }
+# tailscale_bin: where tailscale is, on your PATH or in its app. Found here, run only with as_user.
+tailscale_bin() { (PATH=$USER_PATH; command -v tailscale) 2>/dev/null || { [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] && echo /Applications/Tailscale.app/Contents/MacOS/Tailscale; }; }
 plist_of() { echo "/Library/LaunchDaemons/dev.secondkey.$1.plist"; }
 
 stop_service() { launchctl bootout system "$(plist_of "$1")" 2>/dev/null; }
@@ -234,6 +243,20 @@ notify_prompt() {
   esac
 }
 
+# read_policy: the policy's text, read by the signer's account, whose file it is.
+read_policy() { sudo -u "$SIGNER_U" /bin/cat "$POLICY"; }
+
+# put_policy: checks the policy on standard input and puts it in place; what is wrong with it is
+# in OUT, which is why it is never called at the end of a pipe. All of it runs as the signer's
+# account: the folder is that account's, so a link put there must not lead root to write another
+# file, or to give one away.
+put_policy() {
+  OUT=$(sudo -u "$SIGNER_U" /bin/sh -c '
+    umask 077
+    rm -f "$1.new" && cat > "$1.new" && "$2" admin check-policy --policy "$1.new" && mv -f "$1.new" "$1" && exit 0
+    rm -f "$1.new"; exit 1' sh "$POLICY" "$SK" 2>&1)
+}
+
 # ntfy_topic: the ntfy topic address in the policy, if there is one, whether in use or not.
 ntfy_topic() {
   awk '/^\[/{f=($0 ~ /^\[notify\.ntfy\]/)} f&&/^url *=/{v=$0; sub(/^url *= *"/,"",v); sub(/".*$/,"",v); print v; exit}' "$POLICY" 2>/dev/null
@@ -246,11 +269,14 @@ notify_switch() {
   [ -f "$POLICY" ] || die "no policy at $POLICY: run the guided set-up first"
   [ "$CMD" = setup ] || bold "Notifications"
   notify_prompt "${1:-}"
-  umask 077
-  printf '%s\n%s\n' "$NOTIFY_LINE" "$NOTIFY_BLOCK" | /usr/bin/python3 -I -c '
+  local old new
+  old=$(read_policy) || die "could not read the policy"
+  # The settings may hold a secret, so they go in by standard input, after the policy.
+  new=$(printf '%s\0%s\n%s\n' "$old" "$NOTIFY_LINE" "$NOTIFY_BLOCK" | /usr/bin/python3 -I -c '
 import re, sys
-line, _, block = sys.stdin.read().partition("\n")
-src = open(sys.argv[1]).read().split("\n")
+src, _, notify = sys.stdin.read().partition("\0")
+src = src.split("\n")
+line, _, block = notify.partition("\n")
 kind = re.match(r"\s*\[(notify\.[a-z]+)\]", block.strip())
 kind = kind.group(1) if kind else None
 out, skip, in_broker, placed = [], False, False, False
@@ -271,13 +297,9 @@ for l in src:
 text = "\n".join(out).rstrip("\n") + "\n"
 if block.strip():
     text += "\n" + block.strip() + "\n"
-open(sys.argv[2], "w").write(text)
-' "$POLICY" "$POLICY.new" || die "could not rewrite the policy"
-  chown "$SIGNER_U:$SIGNER_U" "$POLICY.new"; chmod 600 "$POLICY.new"
-  if ! OUT=$(sudo -u "$SIGNER_U" "$SK" admin check-policy --policy "$POLICY.new" 2>&1); then
-    rm -f "$POLICY.new"; die "the policy was not accepted, and was left as it was: $OUT"
-  fi
-  mv "$POLICY.new" "$POLICY"
+sys.stdout.write(text)
+') || die "could not rewrite the policy"
+  put_policy < <(printf '%s\n' "$new") || die "the policy was not accepted, and was left as it was: $OUT"
   "$SK" admin reload || die "the signer did not reload the policy"
   ok "notifications: $(printf '%s' "$NOTIFY_LINE" | sed -n 's/.*\["\([a-z]*\)"\].*/\1/p' | grep . || echo none)"
   if [ -z "$NOTIFY_LINE" ] && [ -n "$(ntfy_topic)" ]; then
@@ -549,15 +571,16 @@ for h in k["hosts"]:
   ask GO2 "Remove it? (y/n)" "n"
   [ "$GO2" = y ] || [ "$GO2" = yes ] || { say "nothing changed"; return 0; }
 
-  # `secondkey key delete`, as you: takes this Mac's line off the servers with your own ssh, then
-  # deletes the key. It refuses when your own ssh cannot log in to a server, since SecondKey may
-  # be your only way in; only then is --force offered. The policy entry goes only once the key
-  # is gone, or when the local agent confirms it was never made.
+  # `secondkey key delete`, as you: takes this Mac's line off the servers with your own ssh. It
+  # refuses when your own ssh cannot log in to a server, since SecondKey may be your only way in;
+  # only then is --force offered. --prepare leaves its last step, the deleting, to this script,
+  # which is root already: the local agent does that for nobody else. The policy entry goes only
+  # once the key is gone, or when the local agent confirms it was never made.
   local out list
   list=$(as_user "$SK" key list 2>&1) || die "the local agent did not answer, so the key stays in the policy: $list"
   if printf '%s\n' "$list" | grep -q "^key $KEY  declared in the policy, not created yet"; then
     say "the key was never made on this Mac, so no server has its line"
-  elif out=$(as_user env ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} "$SK" key delete "$KEY" 2>&1); then
+  elif out=$(as_user env ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} "$SK" key delete "$KEY" --prepare 2>&1); then
     printf '%s\n' "$out" | sed 's/^/  /'
   else
     printf '%s\n' "$out" | sed 's/^/  /'
@@ -565,8 +588,12 @@ for h in k["hosts"]:
     warn "Deleting it anyway may lock you out of those servers."
     ask GO2 "Delete it anyway? (y/n)" "n"
     [ "$GO2" = y ] || [ "$GO2" = yes ] || { say "nothing changed"; return 0; }
-    as_user env ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} "$SK" key delete "$KEY" --force 2>&1 | sed 's/^/  /'
+    as_user env ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} "$SK" key delete "$KEY" --prepare --force 2>&1 | sed 's/^/  /'
     [ "${PIPESTATUS[0]}" = 0 ] || die "the key was not deleted, so it stays in the policy"
+  fi
+  if ! printf '%s\n' "$list" | grep -q "^key $KEY  declared in the policy, not created yet"; then
+    "$SK" agent-admin delete "$KEY" 2>&1 | sed 's/^/  /'
+    [ "${PIPESTATUS[0]}" = 0 ] || die "the key was not deleted, so it stays in the policy. If its line is off the servers already, secondkey key install $KEY puts it back"
   fi
   "$SK" admin key remove "$KEY" | sed 's/^/  /' || die "the key is gone from the chip, but not from the policy; run: sudo secondkey admin key remove $KEY"
 }
@@ -867,7 +894,7 @@ if [ -n "$EXISTING_URL" ]; then
       ok "Tailscale is on now. This set-up has no passkey yet, so it can move to the tailnet."
       MOVE=; ask MOVE "Move the approval site to https://$NAME:$PORT, for the iPhone? (y/n)" "y"
       if [ "$MOVE" = y ] || [ "$MOVE" = yes ]; then
-        sed -i '' "s|^public_url *=.*|public_url  = \"https://$NAME:$PORT\"|" "$POLICY" || die "could not change the address in $POLICY"
+        sudo -u "$SIGNER_U" sed -i '' "s|^public_url *=.*|public_url  = \"https://$NAME:$PORT\"|" "$POLICY" || die "could not change the address in $POLICY"
         PUBLIC="https://$NAME:$PORT"
         ok "the approval site will be at $PUBLIC. It goes live in step 4."
       fi
@@ -944,7 +971,7 @@ if [ -f "$AGENT_HOME/enrol_key" ]; then
   [ -z "$MAC_NAME" ] || [ "$MAC_NAME" = "$AGENT_NAME" ] || warn "this Mac keeps the name $AGENT_NAME; another name needs a fresh start (sudo $SELF purge)"
   if ! grep -q "^broker *= *\"$LOCAL\"" "$AGENT_HOME/config.toml"; then
     # The agent was installed against another broker. Point it here, and forget that broker's key.
-    sed -i '' -e "s|^broker *=.*|broker = \"$LOCAL\"|" -e '/^signer_box/d' "$AGENT_HOME/config.toml"
+    sudo -u "$AGENT_U" sed -i '' -e "s|^broker *=.*|broker = \"$LOCAL\"|" -e '/^signer_box/d' "$AGENT_HOME/config.toml" || die "could not change the broker in $AGENT_HOME/config.toml"
     warn "the local agent was using another broker; it now uses this one"
   fi
 else
@@ -968,16 +995,14 @@ if [ -f "$POLICY" ]; then
     printf '%s' "$KEY" | grep -Eq "$NAME_RE" || die "bad key name: $KEY"
     ask_servers
   fi
-  # As root, writing in place: the file keeps its owner and mode.
-  /usr/bin/python3 - "$POLICY" "$AGENT_PUB" "$AGENT_NAME" <<'PY' || die "could not update the agent's key in the policy"
+  # Keep this Mac's agent's public key in step with the key the local agent holds.
+  WAS=$(read_policy) || die "could not read the policy"
+  NEW=$(printf '%s\n' "$WAS" | /usr/bin/python3 -I -c '
 import re, sys
-path, pub, name = sys.argv[1], sys.argv[2], sys.argv[3]
-p = open(path).read()
-# Keep this Mac's agent's public key in step with the key the local agent holds.
-new = re.sub(r'(\[\[agent\]\]\nname\s*=\s*"' + re.escape(name) + r'"\npubkey\s*=\s*)"[^"]*"', lambda m: m.group(1) + '"' + pub + '"', p)
-if new != p:
-    open(path, 'w').write(new)
-PY
+pub, name = sys.argv[1], sys.argv[2]
+sys.stdout.write(re.sub(r"(\[\[agent\]\]\nname\s*=\s*\"" + re.escape(name) + r"\"\npubkey\s*=\s*)\"[^\"]*\"", lambda m: m.group(1) + "\"" + pub + "\"", sys.stdin.read()))
+' "$AGENT_PUB" "$AGENT_NAME") || die "could not update the agent's key in the policy"
+  [ "$NEW" = "$WAS" ] || put_policy < <(printf '%s\n' "$NEW") || die "could not update the agent's key in the policy: $OUT"
 else
   say "A few questions. Enter keeps the answer in brackets."
   echo
@@ -991,8 +1016,7 @@ else
   # Notifications are set up in their own step, once the services run and a test can be sent.
   NOTIFY_LINE= NOTIFY_BLOCK=
 
-  umask 077
-  cat > "$POLICY.new" <<EOF
+  put_policy <<EOF || die "the policy was not accepted: $OUT"
 # SecondKey policy for this Mac. After a change: sudo secondkey admin reload
 # The format is described in docs/spec-v1.md (section 5) and docs/enclave-keys.md.
 
@@ -1014,12 +1038,6 @@ name = "$APPROVER"
 name             = "$AGENT_NAME"
 pubkey           = "$AGENT_PUB"
 EOF
-  umask 022
-  chown "$SIGNER_U:$SIGNER_U" "$POLICY.new"; chmod 600 "$POLICY.new"
-  if ! OUT=$(sudo -u "$SIGNER_U" "$SK" admin check-policy --policy "$POLICY.new" 2>&1); then
-    rm -f "$POLICY.new"; die "the policy was not accepted: $OUT"
-  fi
-  mv "$POLICY.new" "$POLICY"
   ok "settings written to $POLICY"
 fi
 APPROVER=$(approver_name)
@@ -1031,8 +1049,8 @@ service signer "$SIGNER_U" "$SK" signer --frontend-group "$WEB_U"
 for _ in $(seq 50); do [ -S "$SRUN/signer.sock" ] && break; sleep 0.1; done
 [ -S "$SRUN/signer.sock" ] || { tail -5 /var/log/secondkey-signer.log; die "the signer did not start"; }
 service web "$WEB_U" "$SK" serve --listen "127.0.0.1:$PORT" --socket "$SRUN/signer.sock"
-for _ in $(seq 50); do curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
-curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || { tail -5 /var/log/secondkey-web.log; die "the front end did not start"; }
+for _ in $(seq 50); do curl -q -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+curl -q -fs "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || { tail -5 /var/log/secondkey-web.log; die "the front end did not start"; }
 rm -f "$RUN/agent.sock"
 service agent "$AGENT_U" "$SK" agent
 for _ in $(seq 50); do [ -S "$RUN/agent.sock" ] && break; sleep 0.1; done

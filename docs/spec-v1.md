@@ -369,6 +369,19 @@ the channel cannot be used to mislead. Losing or spoofing the channel grants not
 
 - At most `max_pending` open requests per agent, and `max_per_hour` in total. Extra requests are
   refused and logged.
+- Requests no person is asked about (automatic ones, and those under access the approver opened)
+  have a limit of their own: 20 times `max_per_hour` for each agent. The signer keeps the record
+  of one for an hour after its access ended; the audit log has it for good.
+- A refused request gets a short entry: the names in it that have the shape of names, a few of
+  them, and why it was refused. After 30 in an hour for one agent, one entry says that there were
+  more, and the rest are not listed. So an agent cannot fill the log, but the log then does not
+  show what else it asked for and did not get.
+- A command with a character that does not show (a control character other than a new line or a
+  tab, or one that changes the direction of the text) is refused, since it would not read as it
+  runs. In a reason, a note or a name such a character is taken out or shown as `�`.
+- Sign-ins that are begun and not finished are kept apart from everything else a person does. They
+  cannot stop someone who is signed in from approving, denying or locking. A flood of them can
+  still make a new sign-in fail while it lasts.
 - Pending requests are denied automatically after `pending_ttl`.
 - A request identical to one denied in the last hour is refused without a notification.
 
@@ -438,6 +451,9 @@ The API never returns the approval link, the policy file, or anything about othe
   approver, certificate issued or renewed (serial, principals, validity), released, signer sealed
   and unsealed, policy reloaded, check results.
 - Approvals include the WebAuthn assertion and nonce.
+- **An unfinished last line** (the disk was full, or the machine stopped) does not keep the signer
+  from starting. The signer moves it to a file beside the log, `audit.log.unfinished-TIME`, says
+  so, and writes an entry about it. Any other line that does not fit the chain still stops it.
 - **Forwarding is on by default** (syslog or a webhook). A hash chain proves nothing against
   someone who can rewrite the whole file, so a copy off the broker is part of the design, not an
   extra.

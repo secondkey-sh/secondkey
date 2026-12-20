@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -94,22 +93,7 @@ func SaveTrust(home string, list *wire.TrustList) error {
 	if err != nil {
 		return err
 	}
-	path := TrustPath(home)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	if os.Geteuid() == 0 {
-		if st, err := os.Stat(home); err == nil {
-			if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-				if err := os.Chown(tmp, int(sys.Uid), int(sys.Gid)); err != nil {
-					os.Remove(tmp)
-					return err
-				}
-			}
-		}
-	}
-	return os.Rename(tmp, path)
+	return writeForHome(home, TrustPath(home), append(b, '\n'))
 }
 
 // trustStamp changes when the list's file does.
@@ -494,7 +478,7 @@ func (a *KeyAgent) shareTrust() {
 	}
 	a.trustSending = true
 	a.mu.Unlock()
-	report := wire.TrustReport{Codes: []string{}}
+	report := wire.TrustReport{Codes: []string{}, AnswerKey: true}
 	if list != nil {
 		for _, p := range list.Passkeys {
 			report.Codes = append(report.Codes, p.Code)
@@ -503,6 +487,15 @@ func (a *KeyAgent) shareTrust() {
 	go func() {
 		_, err := a.c.call("POST", "/v1/trust", report, nil)
 		var api *APIError
+		if errors.As(err, &api) && api.Status == 400 {
+			// A broker from before knows codes of three groups and nothing else of a report.
+			// It only shows them, so the short ones do no harm.
+			old := wire.TrustReport{Codes: []string{}}
+			for _, code := range report.Codes {
+				old.Codes = append(old.Codes, passkey.ShortCode(code))
+			}
+			_, err = a.c.call("POST", "/v1/trust", old, nil)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.trustSending = false

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 
 	"golang.org/x/crypto/ssh"
 
@@ -218,20 +217,7 @@ func writePins(home string, p pinSet) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(home, hostPinsFile)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	if info, err := os.Stat(home); err == nil {
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && (int(st.Uid) != os.Geteuid() || int(st.Gid) != os.Getegid()) {
-			if err := os.Chown(tmp, int(st.Uid), int(st.Gid)); err != nil {
-				os.Remove(tmp)
-				return fmt.Errorf("could not give %s to the account that owns %s: %v", hostPinsFile, home, err)
-			}
-		}
-	}
-	return os.Rename(tmp, path)
+	return writeForHome(home, filepath.Join(home, hostPinsFile), append(b, '\n'))
 }
 
 // HostPin is the host keys the local agent remembers for one server.

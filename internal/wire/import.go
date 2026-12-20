@@ -2,8 +2,8 @@ package wire
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"time"
 )
 
@@ -53,15 +53,13 @@ func (k *ImportKey) Opens() string {
 	return OpensText(hosts, k.Users)
 }
 
-// ReadImportPlan reads and checks a plan.
-func ReadImportPlan(path string) (*ImportPlan, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+// ParseImportPlan reads and checks a plan from the bytes of its file. Root reads one from a path
+// it is given, which may hold anything, so no error here repeats what the file says: a mistake
+// is named by its place, as key 2, server 1.
+func ParseImportPlan(b []byte) (*ImportPlan, error) {
 	var p ImportPlan
 	if err := json.Unmarshal(b, &p); err != nil {
-		return nil, fmt.Errorf("%s is not an import plan: %w", path, err)
+		return nil, errors.New("it is not a plan as secondkey import writes it")
 	}
 	return &p, p.Check()
 }
@@ -70,38 +68,45 @@ func ReadImportPlan(path string) (*ImportPlan, error) {
 // without servers or users, or a server in two keys.
 func (p *ImportPlan) Check() error {
 	if len(p.Keys) == 0 {
-		return fmt.Errorf("the plan has no keys")
+		return errors.New("the plan has no keys")
 	}
-	seen := map[string]string{}
-	for _, k := range p.Keys {
+	const names = "letters, digits, dot, dash and underscore"
+	seen := map[string]bool{}
+	for i, k := range p.Keys {
+		bad := func(format string, a ...any) error {
+			return fmt.Errorf("key %d of the plan: "+format, append([]any{i + 1}, a...)...)
+		}
 		if !ValidName(k.Name) {
-			return fmt.Errorf("%q is not a key name: letters, digits, dot, dash and underscore", k.Name)
+			return bad("its name is not a key name: %s", names)
 		}
 		if len(k.Users) == 0 || len(k.Servers) == 0 {
-			return fmt.Errorf("key %s needs users and servers", k.Name)
+			return bad("it needs users and servers")
 		}
 		for _, u := range k.Users {
 			if !ValidUser(u) {
-				return fmt.Errorf("key %s: %q is not a user name", k.Name, u)
+				return bad("one of its users is not a user name: %s", names)
 			}
 		}
 		if k.MaxTTL != "" {
 			d, err := time.ParseDuration(k.MaxTTL)
 			if err != nil || d < time.Minute || d > 24*time.Hour {
-				return fmt.Errorf("key %s: max_ttl %q is not a time from 1m to 24h", k.Name, k.MaxTTL)
+				return bad("its max_ttl is not a time from 1m to 24h")
 			}
 		}
-		for _, s := range k.Servers {
-			if err := ValidHostAddr(HostAddr{Name: s.Name, Address: s.Address, Port: s.Port}); err != nil {
-				return fmt.Errorf("key %s: %w", k.Name, err)
+		for j, s := range k.Servers {
+			switch {
+			case !ValidName(s.Name):
+				return bad("the name of its server %d is not %s", j+1, names)
+			case !ValidAddress(s.Address):
+				return bad("the address of its server %d is not a name or an IP address", j+1)
+			case !ValidPort(s.Port):
+				return bad("the port of its server %d is not a number from 1 to 65535", j+1)
+			case s.User != "" && !ValidUser(s.User):
+				return bad("the user of its server %d is not a user name: %s", j+1, names)
+			case seen[s.Name]:
+				return bad("its server %d is in the plan twice", j+1)
 			}
-			if s.User != "" && !ValidUser(s.User) {
-				return fmt.Errorf("key %s, server %s: %q is not a user name", k.Name, s.Name, s.User)
-			}
-			if other, ok := seen[s.Name]; ok {
-				return fmt.Errorf("server %s is in both key %s and key %s", s.Name, other, k.Name)
-			}
-			seen[s.Name] = k.Name
+			seen[s.Name] = true
 		}
 	}
 	return nil

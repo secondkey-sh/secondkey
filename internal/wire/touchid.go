@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/passkey"
 )
 
 // Touch ID on the Mac is a second way to approve an unlock, beside the phone. The app makes two
@@ -31,8 +33,7 @@ func TouchIDHash(pub, box []byte) []byte {
 // TouchIDCode shortens a Mac's Touch ID keys to the code a person compares between the Mac app
 // and the Passkeys page. It has the shape of a passkey's code.
 func TouchIDCode(pub, box []byte) string {
-	h := hex.EncodeToString(TouchIDHash(pub, box)[:6])
-	return h[0:4] + "-" + h[4:8] + "-" + h[8:12]
+	return passkey.Code(TouchIDHash(pub, box))
 }
 
 // TouchIDBoxKey checks the key the Mac's Touch ID copies are locked to: an uncompressed P-256
@@ -50,8 +51,15 @@ func TouchIDBoxKey(box []byte) error {
 // TouchIDHalfInfo is what a copy of a key's half locked to the Mac's Touch ID is for.
 func TouchIDHalfInfo(agent, key string) string { return "touch-id-half\n" + agent + "\n" + key }
 
-// MacAnswerInfo is what the chip's answer for a copy is for, on its way from the Mac that
-// approved to the Mac that asked: locked to the one-time key of that request and no other.
+// AnswerKeyInfo is what the key that opens one copy is for, on its way from the Mac or the phone
+// that approved to the Mac that asked: locked to the one-time key of that request and no other.
+func AnswerKeyInfo(agent, key, request string) string {
+	return "touch-id-answer-key\n" + agent + "\n" + key + "\n" + request
+}
+
+// MacAnswerInfo is the same for the chip's bare answer, as apps and Macs from before
+// AnswerKeyInfo send it. The two are sealed for different purposes, so neither passes for the
+// other whoever carries them.
 func MacAnswerInfo(agent, key, request string) string {
 	return "touch-id-answer\n" + agent + "\n" + key + "\n" + request
 }
@@ -219,10 +227,19 @@ type MacKey struct {
 	Programs []string `json:"programs,omitempty"`
 }
 
-// MacApproval is the body of POST /v1/approvals/{id}/touchid. Answer, for a key kept only with
-// passkeys, is the chip's answer that opens this Mac's copy of the half, locked to the request's
-// one-time key (MacAnswerInfo): the Mac that asked opens it, the broker cannot.
+// MacApproval is the body of POST /v1/approvals/{id}/touchid. AnswerKey, for a key kept only with
+// passkeys, is what opens this Mac's copy of the half, locked to the request's one-time key
+// (AnswerKeyInfo): the Mac that asked opens it, the broker cannot.
+//
+// It is the key worked out from the chip's answer for the Mac and the SSH key named in the
+// request that was shown (sealbox.P256BoxKey), not the chip's answer itself. The answer would
+// open whatever copy the broker took the ephemeral key from; the key opens a copy for what the
+// person saw, and nothing else.
+//
+// Answer is the chip's answer, from a Mac of before. It is still taken, and no longer sent: a
+// sender never falls back to it, whatever the broker says.
 type MacApproval struct {
-	Proof  Proof  `json:"proof"`
-	Answer []byte `json:"answer,omitempty"`
+	Proof     Proof  `json:"proof"`
+	AnswerKey []byte `json:"answer_key,omitempty"`
+	Answer    []byte `json:"answer,omitempty"`
 }

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/secondkey-sh/secondkey/internal/ownfile"
 	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
@@ -175,7 +176,7 @@ func AddKey(path string, k NewKey) error {
 	if k.DefaultTTL > 0 {
 		fmt.Fprintf(&b, "default_ttl = %q\n", durationText(k.DefaultTTL))
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -207,7 +208,7 @@ func RemoveKey(path, name string) ([]string, error) {
 			orphans = append(orphans, h)
 		}
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +310,7 @@ func AddAgent(path, name, pubkey string) (bool, error) {
 			return false, fmt.Errorf("that key is the agent %q already", a.Name)
 		}
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return false, err
 	}
@@ -318,25 +319,18 @@ func AddAgent(path, name, pubkey string) (bool, error) {
 }
 
 // replaceChecked writes text next to path, checks it with Load, and only then puts it in place,
-// with the old file's owner and mode.
+// with the old file's owner and mode. Root runs this in a folder that is the signer's: see ownfile.
 func replaceChecked(path, text string) error {
-	st, err := os.Stat(path)
+	_, st, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, []byte(text), st.Mode().Perm()); err != nil {
-		return err
-	}
-	if err := keepOwner(tmp, st); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if _, _, err := Load(tmp); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("the change would make the policy invalid, so nothing was changed: %w", err)
-	}
-	return os.Rename(tmp, path)
+	return ownfile.Replace(path, []byte(text), st.Mode(), st, func(tmp string) error {
+		if _, _, err := Load(tmp); err != nil {
+			return fmt.Errorf("the change would make the policy invalid, so nothing was changed: %w", err)
+		}
+		return nil
+	})
 }
 
 func durationText(d time.Duration) string {
@@ -379,7 +373,7 @@ func AllowFrom(path, agent, addr string) (bool, error) {
 			return false, nil
 		}
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return false, err
 	}
@@ -449,7 +443,7 @@ func SetTimes(path, name string, max, usual time.Duration) error {
 	if err := checkTimes(max, usual); err != nil {
 		return err
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -508,7 +502,7 @@ func SetOpenOnly(path, name string, on bool) error {
 	if cur.Key(name) == nil {
 		return fmt.Errorf("there is no key called %q in the policy", name)
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -574,7 +568,7 @@ func SetUsers(path, name string, users []string) error {
 	if len(users) == 1 && (users[0] == wire.GitUser || users[0] == wire.AWSUser || users[0] == wire.SignUser) {
 		return fmt.Errorf("%s alone is the user of a key for git hosts, for AWS or for signing files; such a key is made with secondkey git add, secondkey aws add or secondkey sign add", users[0])
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -625,7 +619,7 @@ func RemoveServer(path, name, server string) (bool, error) {
 	if !nameRE.MatchString(server) {
 		return false, fmt.Errorf("bad server name %q", server)
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return false, err
 	}
@@ -744,7 +738,7 @@ func AddServers(path, name string, servers []NewServer) error {
 	if len(names) == 0 {
 		return nil
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -790,7 +784,7 @@ func Import(path string, keys []NewKey) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -880,7 +874,7 @@ func SetNotify(path string, n NewNotify, random func(int) (string, error)) (stri
 	default:
 		return "", errors.New("notifications are ntfy, telegram or none")
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return "", err
 	}
@@ -931,7 +925,7 @@ func SetMailbox(path string, on bool) error {
 	if on && cur.Broker.Relay == "" {
 		return errors.New(`the policy turns the relay off ([broker] relay = "off"), and the app's calls go through the relay. Take that line out first`)
 	}
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return err
 	}
@@ -1010,7 +1004,7 @@ func MoveServer(path, from, server, to string) (bool, bool, error) {
 		return false, false, err
 	}
 	defer os.RemoveAll(dir)
-	old, err := os.ReadFile(path)
+	old, _, err := ownfile.Read(path)
 	if err != nil {
 		return false, false, err
 	}

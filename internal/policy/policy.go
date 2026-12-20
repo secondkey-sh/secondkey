@@ -265,6 +265,9 @@ func (p *Policy) validate() ([]string, error) {
 			return nil, fmt.Errorf("[broker] read_users: bad user name %q", u)
 		}
 	}
+	if b.ViewSession.Duration < 0 {
+		return nil, fmt.Errorf("[broker] view_session must not be negative (leave it out for 12h)")
+	}
 	if b.ViewSession.Duration == 0 {
 		b.ViewSession.Duration = 12 * time.Hour
 	}
@@ -289,8 +292,7 @@ func (p *Policy) validate() ([]string, error) {
 		if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
 			return nil, fmt.Errorf(`[broker] relay must look like https://relay.example.com, or be "off"`)
 		}
-		local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
-		if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		if u.Scheme != "https" && !(u.Scheme == "http" && wire.LoopbackHost(u.Hostname())) {
 			return nil, fmt.Errorf("[broker] relay must be https; plain http is accepted for localhost only")
 		}
 		b.Relay = u.Scheme + "://" + u.Host
@@ -391,6 +393,11 @@ func (p *Policy) validate() ([]string, error) {
 		// that has another, so one must not get as far as that.
 		if !hostAddrRE.MatchString(h.Address) {
 			return nil, fmt.Errorf("[[host]] %q: address %q is not a DNS name or an IP address (letters, digits, dot, dash, colon)", h.Name, h.Address)
+		}
+		// The agent machine refuses a whole list that has a port outside this, so a typo here
+		// would stop every login. 0 or no port is 22.
+		if h.Port < 0 || h.Port > 65535 {
+			return nil, fmt.Errorf("[[host]] %q: port %d is not between 1 and 65535 (leave it out for 22)", h.Name, h.Port)
 		}
 		if h.Port == 0 {
 			h.Port = 22

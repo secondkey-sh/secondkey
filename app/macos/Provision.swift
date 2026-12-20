@@ -206,6 +206,7 @@ extension Store {
         return args + ["--agent", a]
     }
 
+    @discardableResult
     func runAsAdmin(_ args: [String], prompt: String, program: String = Program.installed) throws -> String {
         try asRoot(program, Program.adminScript(args, prompt: prompt, program: program))
     }

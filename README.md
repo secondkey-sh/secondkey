@@ -85,13 +85,13 @@ The app has three tabs:
   certificate requests and logins without an unlock wait for the approval site, and notifies you
   of each; you answer those on the site.
 - **Keys**: each key, locked or unlocked, until when, for which program, approved by whom, and
-  its servers by name. A key that is unlocked can be locked with a tap, with no Face ID; that
-  button is being added to the app now.
+  its servers by name. A key that is unlocked can be locked with a tap, with no Face ID: the
+  app has that button (Lock this key now, or a long press on the row).
 - **Activity**: the approval site's history, newest first.
 
 Reading needs no Face ID, and works through the relay too. The app shows names only: no
-server's address, host key or fingerprint. The keys, the Activity and the lock have not yet been
-seen on a real iPhone.
+server's address, host key or fingerprint. The Keys tab has been seen working on a real iPhone, with the keys of both of the author's Macs
+(app build 14). The Activity tab and the lock have not yet been seen on a real iPhone.
 
 For the rest the app opens the Mac's approval site in Safari's sheet: a passkey approval,
 confirming a new key, servers, key settings and passkeys. Those stay on the site on purpose. The
@@ -420,9 +420,9 @@ from the Mac's console. A notification's link opens the request it is about.
   same way, each in the relay's own words, and the phone is told how many of each wait, numbers
   only; it answers none of them. Once nothing of a sort waits any more, the notification is
   replaced quietly with "Nothing is waiting any more." (for up to a day after it was sent; not
-  after the front end restarted; a login without an unlock is never taken back). A relay
-  deployed before this refuses the new kinds until its owner deploys it again; the other ways
-  still tell you. `[broker] relay = "off"` in the policy turns that off.
+  after the front end restarted; a login without an unlock is never taken back). The relay was deployed again on 2026-12-20 and accepts the new
+  kinds; one deployed before that refuses them until its owner deploys it again, and the other
+  ways still tell you. `[broker] relay = "off"` in the policy turns that off.
   The app also works where the phone cannot reach the Mac (no Tailscale on it): the Mac keeps
   a connection open to the relay, and the relay carries the app's sealed calls to it and the
   sealed answers back, reading none. On once an iPhone is paired;

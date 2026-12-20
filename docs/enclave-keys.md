@@ -348,16 +348,17 @@ neither: nothing is synced to it, and a lost phone locks you out of nothing.
 
 **Where this stands.** The signer's side, the Mac's side, the command that pairs a phone, the
 Passkeys page and the protocol are built and tested, against a software phone
-(`internal/phone/softphone`). The app has three tabs: Requests, Keys and Activity (build 13);
-its button that locks a key is being added. On the author's own Mac and iPhone, with TestFlight
+(`internal/phone/softphone`). The app has three tabs: Requests, Keys and Activity (build 14), and
+Keys has a button that locks a key. On the author's own Mac and iPhone, with TestFlight
 builds, it has paired with its keys behind Face ID, approved an unlock, approved one through the
 relay on Cloudflare with Tailscale off, and been shown a notification by the deployed relay.
 Denying and unpairing were seen in the iPhone simulator, which has no chip and no Face ID. On
 2026-12-20 it approved an unlock for fewer servers (package 0.10.1.10, app build 12), and Face ID
-approved the first unlock of a key just handed to the passkeys. Reading the keys and the
-Activity, and locking a key with a tap, are tested here against the software phone and the
-relay's code in Node; none of them has been seen on a real iPhone yet, nor through the relay on
-Cloudflare. The app is not in the App Store. It is in testing on TestFlight, and Apple has not
+approved the first unlock of a key just handed to the passkeys. The Keys tab was seen on 2026-12-20 on the owner's iPhone, showing the keys of both his Macs
+(package 0.10.1.14, app build 14); whether it read them through the relay on Cloudflare or
+straight to the Mac is not known. Reading the Activity and locking a key with a tap are tested
+here against the software phone and the relay's code in Node; neither has been seen on a real
+iPhone yet, nor through the relay on Cloudflare. The app is not in the App Store. It is in testing on TestFlight, and Apple has not
 yet reviewed a build for testers outside the author's team: the
 [README](../README.md#the-iphone-app) says how to get it when that is done. Until then there is
 no phone to pair but the author's.

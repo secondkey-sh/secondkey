@@ -137,6 +137,9 @@ public struct PhoneStory: Decodable, Equatable {
     /// "key" for an unlock; "session", "command" or "auto" for a certificate.
     public var mode: String
     public var hosts: [String]
+    /// The servers the unlock was given for, when the approver gave it for fewer than `hosts`
+    /// (a passkey on the approval site, or Face ID); empty when it was for every server asked.
+    public var limited: [String]
     public var command: String
     public var `repeat`: Bool
     /// The agent's reason: its claim, to be shown as one.
@@ -174,7 +177,7 @@ public struct PhoneStory: Decodable, Equatable {
     public var refused: String
 
     enum CodingKeys: String, CodingKey {
-        case id, time, agent, user, mode, hosts, command, `repeat`, reason, requested, scope, program, status, approver, passkey
+        case id, time, agent, user, mode, hosts, limited, command, `repeat`, reason, requested, scope, program, status, approver, passkey
         case decided, granted, ends, certificates, ended, why, opened, parent, note, key, released, signatures, logins, refused
         case endedBy = "ended_by"
         case signedHosts = "signed_hosts"
@@ -191,6 +194,7 @@ public struct PhoneStory: Decodable, Equatable {
         user = try s(.user)
         mode = try s(.mode)
         hosts = try c.decodeIfPresent([String].self, forKey: .hosts) ?? []
+        limited = try c.decodeIfPresent([String].self, forKey: .limited) ?? []
         command = try s(.command)
         `repeat` = try b(.repeat)
         reason = try s(.reason)

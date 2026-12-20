@@ -76,20 +76,28 @@ It is in testing on TestFlight and not in the App Store. To get it:
    one-minute unlock of each, which you approve with your passkey, and the phone can approve
    those keys from then on. The Mac app's Add an iPhone window does steps 3 and 4 in one.
 
-The app shows each key (locked or unlocked, until when, for which program, approved by whom,
-its servers by name) and the Activity history itself, read through the relay too, with no Face
-ID; it changes nothing there. It opens the Mac's approval site, in Safari's sheet, for what it
-does not do itself: a passkey approval, confirming a new key, servers and passkeys. Fewer servers the app approves
-itself, with Face ID: the Mac reads them from the signed text and refuses any it did not ask for. With the app the
-site need not be on the phone's Home Screen. The site needs the Mac's network or Tailscale on
-the phone; only the app's own Face ID approvals work without. The app says how many new keys,
-certificate requests and logins without an unlock wait for the site, and notifies you of each;
-you answer them on the site.
+The app has three tabs:
 
-With the iPhone app, the approval pages are opened from inside the app, and the app is told of
-everything the site would tell you of, so the site need not be put on the Home Screen. The pages
-themselves stay. The Home Screen way remains for a phone without the app, an Android phone for
-example.
+- **Requests**: an unlock that waits, with what the agent asks for, why, which key and which
+  Mac. Approve it with Face ID for the time asked or a shorter one, on all the servers asked or
+  fewer of them, or deny it. The servers you leave ticked are in the text Face ID signs; the Mac
+  reads them from there and refuses any it did not ask for. The app also says how many new keys,
+  certificate requests and logins without an unlock wait for the approval site, and notifies you
+  of each; you answer those on the site.
+- **Keys**: each key, locked or unlocked, until when, for which program, approved by whom, and
+  its servers by name. A key that is unlocked can be locked with a tap, with no Face ID; that
+  button is being added to the app now.
+- **Activity**: the approval site's history, newest first.
+
+Reading needs no Face ID, and works through the relay too. The app shows names only: no
+server's address, host key or fingerprint. The keys, the Activity and the lock have not yet been
+seen on a real iPhone.
+
+For the rest the app opens the Mac's approval site in Safari's sheet: a passkey approval,
+confirming a new key, servers, key settings and passkeys. Those stay on the site on purpose. The
+site needs the Mac's network or Tailscale on the phone; the app's own calls work without. With
+the app, the site need not be on the phone's Home Screen. The Home Screen way remains for a
+phone without the app, an Android phone for example.
 
 Problems and questions go in a new issue, not in that one, so that it stays quiet for those
 who wait for the link. The app is not open source. What it speaks and signs is: see
@@ -124,7 +132,7 @@ signatures through a socket, with plain `ssh`.
 ```
 go build -o bin/secondkey ./cmd/secondkey
 swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave
-test/e2e/enclave.sh                       # 525 checks on the real chip, no containers, no root
+test/e2e/enclave.sh                       # 598 checks on the real chip, no containers, no root
 
 sudo packaging/macos/setup.sh             # guided set-up of everything on this Mac (below)
 secondkey ssh web1                        # unlocks web1 only (30m) if locked, waits, connects
@@ -337,8 +345,8 @@ claude mcp add secondkey -- secondkey mcp
 The tool descriptions tell the agent to ask for the narrowest grant, to prefer one exact command
 over a session, and to treat a denial as an answer.
 
-The pages, made for a phone (tabs along the bottom, and "Add to Home Screen" makes it open like
-an app):
+The pages, made for a phone (tabs along the bottom; "Add to Home Screen" makes them open like
+an app, and the iPhone app opens them in Safari's sheet):
 
 - **Home:** what waits for you, with Approve and Deny; then one card per key, saying Locked,
   Unlocked with the time left counting down, or New, with one button: Unlock, Lock now or Confirm.
@@ -351,7 +359,9 @@ an app):
   the last login. Search, add servers by pasting a list, and **Check now**, which has the Mac ask
   each server whether it would accept the key, without unlocking anything.
 - **Activity:** one row per request: who asked for what, the reason given, who decided and
-  whether a passkey signature is on record, each login with its server and time, and how it ended.
+  whether a passkey signature is on record, the servers an unlock was approved for when they were
+  fewer than asked ("Approved for web1 only, of 2 servers asked"), each login with its server and
+  time, and how it ended.
 - **Passkeys:** your passkeys with a name, a short code, the keys each holds a copy for, and
   whether the Mac accepts its approvals; rename, remove one, or add another with a code from the
   Mac and a passkey signature, which gives a link that works once, shown as a QR code for
@@ -386,11 +396,15 @@ from the Mac's console. A notification's link opens the request it is about.
   in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
   app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
   on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
-  as asked, or for a shorter time, or on fewer of the servers asked, and can deny one, and it
-  reads the keys and the Activity, by name, never an address or a host key; nothing else.
-  Reading needs no face, so whatever can use the app's device key on the phone can read them,
-  and a broker that was taken over can show them wrong, as on the pages: the Mac's menu bar app
-  and `secondkey status` are the witnesses. Fewer servers are in the text Face ID signs, and the Mac takes them from there; a Mac
+  as asked, or for a shorter time, or on fewer of the servers asked, and can deny one, with Face
+  ID. It reads the keys and the Activity, by name, never an address or a host key. It locks a
+  key with a tap: every unlock of that one key ends, as at the console, and the audit log keeps
+  the call as the phone's device key signed it (`phone_lock`). Nothing else. Reading and locking
+  need no face, so whatever can use the app's device key on the phone can read them and lock
+  every key, which stops work and gives nobody access. A broker that was taken over can show
+  them wrong, as on the pages, and can hold a lock back until the unlock's own time is up: the
+  Mac's menu bar app and `secondkey status` are the witnesses, and `secondkey lock NAME` at the
+  Mac is sure. Fewer servers are in the text Face ID signs, and the Mac takes them from there; a Mac
   with an older SecondKey refuses them, and the app says to update it. A key kept only with your
   passkeys needs one unlock approved with a passkey before the phone can approve it:
   `secondkey phone ready` asks for those, one minute each. A key that is unlocked when the

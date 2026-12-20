@@ -233,6 +233,9 @@ do {
     wait("honest")
     try await decide(w.request, servers: [w.request.hosts[0]])
     out("say approved-only \(w.request.id) \(w.request.hosts[0])")
+    // Activity names the one server it was given for, of the servers asked.
+    let only = try await phone.activity().stories.first { $0.id == w.request.id }
+    out("say activity-only \(only?.id ?? "none") \(only?.hosts.joined(separator: ",") ?? "") \(only?.limited.joined(separator: ",") ?? "")")
 
     wait("deny")
     w = try await waiting()

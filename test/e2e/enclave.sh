@@ -803,6 +803,7 @@ prints  "ssh to the server the phone approved works"       "$ME" login id -un
 says    "ssh to the key's other server is refused"         "Permission denied" "${SSH[@]}" box2 true
 prints  "the audit log names only the server granted"      "box" approved_hosts "$ID"
 says    "status names the limit"                           "only for box" "$SK" status
+says    "Activity says the phone gave it for box only"     "Approved for box only, of 2 servers asked" page /activity
 "$SK" lock fleet >/dev/null
 # For any program, so that no other request here is one that was denied before.
 unlock fleet --scope any --for 1m --reason "denied with Face ID" || exit 1

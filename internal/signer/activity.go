@@ -83,6 +83,10 @@ func (c *Core) storiesLocked() ([]*wire.Story, error) {
 				st.Status, st.Approver, st.Decided = "live", str(d, "approver"), r.Time
 				st.Granted, st.Ends, st.Parent = str(d, "duration"), when(d, "ends"), str(d, "under")
 				st.Passkey = d["passkey"] != nil
+				// An entry from before approvals for fewer servers has no hosts, and was for all.
+				if granted := strs(d, "hosts"); len(granted) > 0 && slices.ContainsFunc(st.Hosts, func(h string) bool { return !slices.Contains(granted, h) }) {
+					st.Limited = granted
+				}
 			}
 		case "denied":
 			if st := byID[str(d, "request")]; st != nil {

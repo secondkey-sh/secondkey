@@ -45,7 +45,7 @@ func TestOfAKeyAPhoneIsToldOnlyTheseFieldsAndNoAddressHostKeyOrLine(t *testing.T
 }
 
 func TestOfActivityAPhoneIsToldOnlyTheseFields(t *testing.T) {
-	want := "ID string, Time int64, Agent string, User string, Mode string, Hosts []string, Command string, Repeat bool, Reason string, " +
+	want := "ID string, Time int64, Agent string, User string, Mode string, Hosts []string, Limited []string, Command string, Repeat bool, Reason string, " +
 		"Requested int64, Scope string, Program string, Status string, Approver string, Passkey bool, Decided int64, Granted int64, " +
 		"Ends int64, Certificates int, Ended int64, EndedBy string, Why string, Opened bool, Parent string, Note string, Key string, " +
 		"Released bool, Signatures int, SignedHosts []string, Logins []wire.PhoneLogin, Refused string"

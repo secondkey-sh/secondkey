@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +92,7 @@ func newUI(socket string, cfg *settings) *ui {
 		"cards":      cards,
 		"checkOf":    checkOf,
 		"storyBrief": storyBrief,
+		"onlyFor":    onlyFor,
 		// A new build gets new asset addresses, so a phone never runs an older page script
 		// against newer pages.
 		"asset": func(name string) string { return "/assets/" + name + "?v=" + assetVersion },
@@ -182,6 +184,18 @@ func storyBrief(s wire.Story) string {
 	parts := []string{who}
 	switch n := len(s.Hosts); {
 	case n == 0:
+	case len(s.Limited) > 0:
+		names, noun := strings.Join(s.Limited, ", "), "server"
+		switch {
+		case wire.SignOfText(s.User, s.Hosts):
+			names, noun = namespaces(s.Limited), "name"
+		case wire.CloudOfText(s.User, s.Hosts) != "":
+			names, noun = accounts(s.Limited), "account"
+		}
+		if len(s.Limited) > 3 {
+			names = strconv.Itoa(len(s.Limited))
+		}
+		parts = append(parts, names+" of "+plural(n, noun))
 	case n <= 3:
 		parts = append(parts, strings.Join(s.Hosts, ", "))
 	default:
@@ -198,6 +212,21 @@ func storyBrief(s wire.Story) string {
 		parts = append(parts, "approved by "+s.Approver)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// onlyFor says what an unlock was approved for when the approver chose fewer servers than
+// were asked: "Approved for web1 only, of 2 servers asked". Empty when it was for all of them.
+func onlyFor(s wire.Story) string {
+	if len(s.Limited) == 0 {
+		return ""
+	}
+	switch {
+	case wire.SignOfText(s.User, s.Hosts):
+		return fmt.Sprintf("Approved to sign as %s only, of %s asked", namespaces(s.Limited), plural(len(s.Hosts), "name"))
+	case wire.CloudOfText(s.User, s.Hosts) != "":
+		return fmt.Sprintf("Approved for AWS account %s only, of %s asked", accounts(s.Limited), plural(len(s.Hosts), "account"))
+	}
+	return fmt.Sprintf("Approved for %s only, of %s asked", strings.Join(s.Limited, ", "), plural(len(s.Hosts), "server"))
 }
 
 // agentState is one agent machine and whether it answers, said once at the top of the page.

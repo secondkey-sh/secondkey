@@ -237,7 +237,7 @@ func phoneStory(st *wire.Story) wire.PhoneStory {
 		return int64(d / time.Second)
 	}
 	out := wire.PhoneStory{
-		ID: st.ID, Time: unixOr0(st.Time), Agent: st.Agent, User: st.User, Mode: st.Mode, Hosts: slices.Clone(st.Hosts),
+		ID: st.ID, Time: unixOr0(st.Time), Agent: st.Agent, User: st.User, Mode: st.Mode, Hosts: slices.Clone(st.Hosts), Limited: slices.Clone(st.Limited),
 		Command: st.Command, Repeat: st.Repeat, Reason: st.Reason, Requested: seconds(st.Requested), Scope: st.Scope, Program: st.Program,
 		Status: st.Status, Approver: st.Approver, Passkey: st.Passkey, Decided: unixOr0(st.Decided), Granted: seconds(st.Granted),
 		Ends: unixOr0(st.Ends), Certificates: st.Certificates, Ended: unixOr0(st.Ended), EndedBy: st.EndedBy, Why: st.Why,

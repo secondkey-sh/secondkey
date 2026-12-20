@@ -119,12 +119,14 @@ type PhoneActivity struct {
 // the certificates' serial numbers and the key's fingerprint, with at most MaxPhoneLogins
 // logins. Times are seconds since 1970, 0 for none; Requested and Granted are seconds.
 type PhoneStory struct {
-	ID        string   `json:"id"`
-	Time      int64    `json:"time"`
-	Agent     string   `json:"agent"`
-	User      string   `json:"user"`
-	Mode      string   `json:"mode"`
-	Hosts     []string `json:"hosts"`
+	ID    string   `json:"id"`
+	Time  int64    `json:"time"`
+	Agent string   `json:"agent"`
+	User  string   `json:"user"`
+	Mode  string   `json:"mode"`
+	Hosts []string `json:"hosts"`
+	// Limited: the servers the unlock was approved for, when fewer than Hosts; empty for all.
+	Limited   []string `json:"limited,omitempty"`
 	Command   string   `json:"command,omitempty"`
 	Repeat    bool     `json:"repeat,omitempty"`
 	Reason    string   `json:"reason,omitempty"` // the agent's claim, shown as one

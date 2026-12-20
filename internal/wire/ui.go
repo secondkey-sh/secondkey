@@ -108,16 +108,19 @@ type UIGrants struct {
 
 // Story is one request from start to finish, assembled from the audit log.
 type Story struct {
-	ID        string    `json:"id"`
-	Time      time.Time `json:"time"`
-	Agent     string    `json:"agent"`
-	User      string    `json:"user"`
-	Mode      string    `json:"mode"`
-	Hosts     []string  `json:"hosts"`
-	Command   string    `json:"command,omitempty"`
-	Repeat    bool      `json:"repeat,omitempty"`
-	Reason    string    `json:"reason,omitempty"`
-	Requested string    `json:"requested,omitempty"`
+	ID    string    `json:"id"`
+	Time  time.Time `json:"time"`
+	Agent string    `json:"agent"`
+	User  string    `json:"user"`
+	Mode  string    `json:"mode"`
+	Hosts []string  `json:"hosts"`
+	// Limited: the servers an unlock was approved for, when the approver chose fewer than Hosts,
+	// the servers asked. Empty when it was approved for every server asked.
+	Limited   []string `json:"limited,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Repeat    bool     `json:"repeat,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
+	Requested string   `json:"requested,omitempty"`
 	// A key request: which programs on the Mac it was for (session, app or any), and the one
 	// named, as the request said and the approver was shown.
 	Scope   string `json:"scope,omitempty"`

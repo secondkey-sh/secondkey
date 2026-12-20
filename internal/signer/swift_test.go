@@ -369,6 +369,11 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 			if ended != wire.PhoneLocker("iphone") {
 				t.Fatalf("the audit log says the unlock was ended by %q", ended)
 			}
+		case "activity-only":
+			// Asked for both of the key's servers, given for the one the phone chose.
+			if want := []string{"activity-only", v.ID, "vm1,vm2", strings.Join(f.core.st.Grants[v.ID].Hosts, ",")}; strings.Join(words, " ") != strings.Join(want, " ") {
+				t.Fatalf("the Swift package read the Activity of an unlock for one server as\n  %v\nwant\n  %v", words, want)
+			}
 		case "not-a-name", "keys-mac-too-old", "lock-not-a-name", "lock-mac-too-old":
 		case "pairing":
 			// Both ways, as the pairing code names them.
@@ -409,7 +414,7 @@ func TestTheSwiftPackageTheAppIsBuiltOnSpeaksToTheSignerAndSignsOnlyWhatItShows(
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the phone ended badly: %v\n%s", err, stderr.String())
 	}
-	want := "pairing code allowed unallowed-reads told told-no-more told allowed approved keys keys-unchanged activity not-a-name keys-have locked lock-not-a-name approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old keys-mac-too-old lock-mac-too-old approved-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
+	want := "pairing code allowed unallowed-reads told told-no-more told allowed approved keys keys-unchanged activity not-a-name keys-have locked lock-not-a-name approved approved order refused-servers-not-asked signed-nothing-for-more mac-too-old keys-mac-too-old lock-mac-too-old approved-only activity-only denied numbers signed-nothing changed-reason-changes-hash took-no-answer removed"
 	if got := strings.Join(said, " "); got != want {
 		t.Fatalf("the phone did\n  %s\nwant\n  %s", got, want)
 	}

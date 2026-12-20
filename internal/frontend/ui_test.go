@@ -90,6 +90,9 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		{ID: "s2", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Hosts: []string{"keya"}, Status: "revoked", Opened: true, Ended: now, EndedBy: "admin"},
 		{ID: "s3", Time: now, Agent: "ops", User: "root", Mode: "command", Command: "uptime", Hosts: []string{"a"}, Status: "ended", Certificates: 2, FirstSerial: 1, LastSerial: 2, Ended: now},
 		{ID: "s4", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Hosts: []string{"keya"}, Status: "revoked", Approver: "admin", Passkey: true, Decided: now, Ended: now, EndedBy: "the agent machine, which refused the unlock", Refused: wire.RefusedUnknown},
+		// Approved for fewer servers than asked: the history says which.
+		{ID: "s5", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Hosts: []string{"web1", "web2"}, Limited: []string{"web1"}, Status: "live", Approver: "Face ID on iphone", Passkey: true, Decided: now, Granted: "15m0s", Ends: now},
+		{ID: "s6", Time: now, Agent: "mac", User: "sign", Mode: "key", Key: "release", Hosts: []string{"sign-git", "sign-release"}, Limited: []string{"sign-release"}, Status: "live", Approver: "admin", Passkey: true, Decided: now, Granted: "15m0s", Ends: now},
 	}}
 	dumped := 0
 	render := func(page string, data map[string]any) string {
@@ -224,7 +227,10 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		"The Mac did not unlock", "signed by a passkey the Mac does not accept",
 		// A line says who, where, how long and who approved without being opened; times are in words.
 		"claude (process 4121) in T3 Code on mac · keya · 10 min · approved by admin", "claude (process 4121) in T3 Code and the programs it starts",
-		"<dd>20 min</dd>", "mac · keya"} {
+		"<dd>20 min</dd>", "mac · keya",
+		// An unlock approved for fewer servers than asked says so, on the line and opened.
+		"mac · web1 of 2 servers · 15 min · approved by Face ID on iphone", "web1, web2<br><b>Approved for web1 only, of 2 servers asked</b>",
+		"Approved to sign as release only, of 2 names asked", "mac · release of 2 names · 15 min"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("activity: %q is missing", want)
 		}

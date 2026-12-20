@@ -356,3 +356,64 @@ func TestAPhoneCannotHandAKeyOverAddAServerOrChangeAPasskey(t *testing.T) {
 	err = p.Call("activity", map[string]any{"key": "fleet", "host": "vm1"}, nil)
 	wantStatus(t, "activity with a field it does not know", err, 400)
 }
+
+func TestTheHistoryNamesTheServersAnUnlockWasGivenForWhenTheyWereFewerThanAsked(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	p := f.pairPhone("iphone")
+	f.allowPhone(p)
+	_, v, _ := f.unlock("fleet")
+	if err := p.ApproveFor(&waiting(t, p).Request, 0, []string{"vm2"}); err != nil {
+		t.Fatalf("approve on vm2 only: %v", err)
+	}
+	if s := storyOf(t, f, v.ID); !slices.Equal(s.Hosts, []string{"vm1", "vm2"}) || !slices.Equal(s.Limited, []string{"vm2"}) {
+		t.Errorf("the history says the unlock was asked for %v and given for %v, want vm1 and vm2, and vm2 only", s.Hosts, s.Limited)
+	}
+	act, err := p.Activity("", "")
+	if err != nil || len(act.Stories) == 0 || act.Stories[0].ID != v.ID {
+		t.Fatalf("a phone is told of %+v (%v)", act, err)
+	}
+	if got := act.Stories[0].Limited; !slices.Equal(got, []string{"vm2"}) {
+		t.Errorf("a phone is told the unlock was given for %v, want vm2 only", got)
+	}
+}
+
+func TestAnUnlockForEveryServerAskedAndOneFromAnOlderLogNameNoFewer(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	_, v, _ := f.unlock("fleet")
+	if status := f.approve(v.ID, ""); status != 200 {
+		t.Fatalf("approve: %d", status)
+	}
+	if s := storyOf(t, f, v.ID); s.Status != "live" || s.Limited != nil {
+		t.Errorf("an unlock for every server reads as %+v", s)
+	}
+
+	// An approval from before fewer servers could be chosen has no servers in the log. It was
+	// for every server asked, and reads as before.
+	f = setup(t)
+	f.readyKey("fleet")
+	_, v, _ = f.unlock("fleet")
+	if err := f.core.log.Append("approved", map[string]any{"request": v.ID, "agent": "ops-agent", "approver": "ivan", "duration": "15m0s"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := storyOf(t, f, v.ID); s.Status != "live" || s.Limited != nil || len(s.Hosts) != 2 {
+		t.Errorf("an approval with no servers in the log reads as %+v", s)
+	}
+}
+
+// storyOf is one request's story, as the Activity page is told it.
+func storyOf(t *testing.T, f *fixture, id string) wire.Story {
+	t.Helper()
+	var page wire.UIActivity
+	if status := f.ui("activity", wire.UIRequest{Token: f.token}, &page); status != 200 {
+		t.Fatalf("activity: got %d", status)
+	}
+	for _, s := range page.Stories {
+		if s.ID == id {
+			return s
+		}
+	}
+	t.Fatalf("Activity has no story %s", id)
+	return wire.Story{}
+}

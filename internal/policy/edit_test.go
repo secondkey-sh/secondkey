@@ -733,3 +733,34 @@ func TestWithSeveralAgentsAKeyGoesToTheOneNamedAndToNoneUnnamed(t *testing.T) {
 		t.Fatal("a key for an agent the policy does not have was accepted")
 	}
 }
+
+func TestTheMailboxIsSwitchedInPlaceAndOnIsTheAbsenceOfTheLine(t *testing.T) {
+	path := writePolicy(t, editBase)
+	before := read(t, path)
+	if err := SetMailbox(path, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, err := Load(path); err != nil || p.Broker.Mailbox != "off" {
+		t.Fatalf("off: %v", err)
+	}
+	if !strings.Contains(read(t, path), "this comment must survive every edit") || strings.Count(read(t, path), "mailbox") != 1 {
+		t.Errorf("the file after off:\n%s", read(t, path))
+	}
+	// Off twice is off once.
+	if err := SetMailbox(path, false); err != nil || strings.Count(read(t, path), "mailbox") != 1 {
+		t.Fatalf("off again: %v", err)
+	}
+	if err := SetMailbox(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, path) != before {
+		t.Errorf("on again does not give the file back:\n%s", read(t, path))
+	}
+
+	// With the whole relay off there is nothing to turn on.
+	off := writePolicy(t, strings.Replace(editBase, "[broker]\n", "[broker]\nrelay = \"off\"\n", 1))
+	was := read(t, off)
+	if err := SetMailbox(off, true); err == nil || !strings.Contains(err.Error(), "relay") || read(t, off) != was {
+		t.Errorf("on with the relay off: %v", err)
+	}
+}

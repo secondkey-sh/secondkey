@@ -134,6 +134,13 @@ On the broker:
   secondkey admin approver list | remove NAME
   secondkey admin approver export [NAME]           the passkeys, for a Mac whose broker is on another
                                                    machine: sudo secondkey trust add < FILE
+  secondkey admin phone add NAME [--url ADDRESS]   pair an iPhone whose Face ID approves unlocks: shows
+                                                   a code to scan, asks you to compare a code, waits
+                                                   for your passkey, then lets this Mac accept it
+  secondkey admin phone list | remove NAME
+  secondkey admin phone reach on|off               whether the app reaches this Mac through the relay too,
+                                                   where the phone cannot reach the Mac's own address
+                                                   (no Tailscale on it). On unless turned off
   secondkey admin pending | grants
   secondkey admin deny ID | revoke ID              the console can take access away, never grant it
   secondkey admin host-setup HOST                  print the setup script for a host
@@ -380,6 +387,7 @@ func cmdAdmin(args []string) error {
 	newTopic := fs.Bool("new-topic", false, "notify set ntfy: make a new topic even if the policy has one")
 	tokenFile := fs.String("token-file", "", "notify set telegram: a file with the bot's token (default: read it from standard input)")
 	chat := fs.String("chat", "", "notify set telegram: the chat id")
+	phoneURL := fs.String("url", "", "phone add: the address the phone reaches this broker at, if not the approval pages' own (a tunnel)")
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return err
@@ -793,6 +801,8 @@ func cmdAdmin(args []string) error {
 		fmt.Printf("%s: %s\n", out.ID, out.Status)
 	case "approver":
 		return adminApprover(pos, rpc, *noWait, *asJSON)
+	case "phone":
+		return adminPhone(pos, rpc, *noWait, *asJSON, *phoneURL, p.policy)
 	case "agent":
 		if len(pos) >= 3 && pos[0] == "add" {
 			// Another Mac of this broker: one that approves with its Touch ID, or uses keys.

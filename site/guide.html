@@ -300,6 +300,24 @@
 <p>The second Mac shows the first by the name it was paired as. To show a friendlier name: <span class="place">First Mac</span> <strong>Settings, This Mac</strong>, or <code>secondkey name "Office Mac"</code>. The second Mac then shows that name, with the name it was paired as beside it. Approvals and the Touch ID window keep the paired name.</p>
 <p>To stop it: <span class="place">Approval site</span> <strong>Remove with passkey</strong> beside the second Mac's name, or <span class="place">First Mac</span> <code>sudo secondkey trust remove <var>CODE</var></code>. <span class="place">Second Mac</span> <code>sudo secondkey approve-for remove <var>URL</var></code> takes the link away.</p>
 
+<h3 id="iphone-app">Approve in the iPhone app with Face ID</h3>
+<p>The SecondKey iPhone app shows a waiting request and approves it with Face ID, with no web page and no passkey prompt. It also works with Tailscale off on the phone. It is one more way to approve: your passkeys stay, and a passkey has to allow the phone first.</p>
+<p><strong>The app is in testing</strong> and not in the App Store. To get it, subscribe to <a href="https://github.com/secondkey-sh/secondkey/issues/1">the iPhone app testing issue</a> on GitHub. The TestFlight link is posted there once Apple has reviewed the build. You send nothing: no email and no Apple ID. The Mac needs version 0.11.0 or later, and the iPhone iOS 17 or later.</p>
+<ol>
+  <li><span class="place">Mac</span> Ask for a pairing code, with a name for the phone. It shows a code to scan, good for ten minutes. The Mac app's Passkeys page has <strong>Add an iPhone…</strong>, which opens the same command.
+    <div class="code"><pre><code><span class="cmd">sudo secondkey admin phone add <var>NAME</var></span></code></pre></div>
+  </li>
+  <li><span class="place">iPhone app</span> Scan the code. The terminal and the app then each show a short code. If they are the same, answer <code>y</code> in the terminal.</li>
+  <li><span class="place">Approval site</span> On the <strong>Passkeys</strong> page, <strong>Face ID on the iPhone</strong> shows the phone's name and the same code. Tap <strong>Allow with passkey</strong>. This step needs the approval site: Safari on the Mac, or a phone with Tailscale on.</li>
+  <li><span class="place">Mac</span> The command of step 1 waits for that, checks the passkey's signature itself and puts the phone on this Mac's own list.</li>
+</ol>
+<p>From then on a waiting unlock shows in the app, with what the agent asks for, why, which key and which Mac. Approve it for the time asked or a shorter one, or deny it. That is all the app does: it starts no unlock and changes nothing. To allow fewer servers, or to lock a key, use the approval site. A key kept <a href="#keep">only with your passkeys</a> needs your passkey once more after the phone was added; until then the app says the request is not ready for it.</p>
+<p><strong>Several Macs.</strong> One iPhone can approve for several Macs that each have a SecondKey of their own. <span class="place">iPhone app</span> <strong>Settings, Pair with another Mac…</strong>, then the same steps at that Mac. The app makes separate keys for each Mac, and no Mac is told of another. With several Macs paired, the app says over each request which Mac it asked.</p>
+<p><strong>Notifications.</strong> Turn them on in the app's settings. The notification says only that a request waits.</p>
+<p><strong>Away from the Mac's network.</strong> The app first tries the Mac's own address, which works on the Mac's network or with Tailscale on. Otherwise it goes through the relay, a small service the app's author runs: the Mac keeps a connection open to it, and it carries the app's calls there and the answers back. They are sealed between the app and your Mac, and the relay can read none. It does see that your phone and your Mac talk, when, and from which addresses. To turn this way off: <span class="place">App</span> <strong>Settings, Approve in the iPhone app</strong>, or <code>sudo secondkey admin phone reach off</code>.</p>
+<p>Anyone whose face opens the phone can approve. If you add a face to the phone later, the app's keys are gone and the phone has to be paired again. The app is not open source; what it speaks and signs is, and your Mac checks every approval against the request it made. See <a href="/architecture.html">Architecture</a>.</p>
+<p>To stop it: <span class="place">Mac</span> <code>sudo secondkey admin phone remove <var>NAME</var></code>, or <span class="place">Approval site</span> <strong>Remove with passkey</strong> beside the phone's name, or unpair in the app's settings.</p>
+
 <h3>Lock early</h3>
 <p><span class="place">Mac</span></p>
 <div class="code"><pre><code><span class="cmd">secondkey lock <var>KEY</var></span></code></pre></div>

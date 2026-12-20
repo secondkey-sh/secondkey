@@ -14,6 +14,10 @@
   {
    "approver": "second-phone",
    "code": "B03D-77E1"
+  },
+  {
+   "approver": "Face ID on ivans-iphone",
+   "code": "1a2b-3c4d-5e6f"
   }
  ],
  "keys": [
@@ -293,9 +297,13 @@
   }
  ],
  "notify": {
+  "reach": "up",
   "ntfy": false,
   "telegram": false,
   "ntfy_kept": true,
+  "apps": [
+   "ivans-iphone"
+  ],
   "phones": [
    {
     "id": "a1",

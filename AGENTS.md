@@ -28,23 +28,29 @@ The older **certificate modes** share the same broker and are kept working.
 | Path | What it is |
 |---|---|
 | `cmd/secondkey` | The one binary: broker (`signer`, `serve`, `admin`) and agent machine (`agent`, `unlock`, `key`, `request`, `ssh`, `mcp`, ...) |
-| `internal/signer` | The trusted core: policy, CA, the broker's halves of unlock passwords, passkey checks, grants, audit log. `keys.go` is the enclave-key side; `portal.go` is what the pages show and change beyond requests: key states, servers, passkeys; `logins.go` finds logins no unlock accounts for; `presence.go` is whether the person is at the Mac, which only delays a phone notification; `macs.go` is one Mac's Touch ID approving another Mac's request, and what that Mac is told of the other's keys |
+| `internal/signer` | The trusted core: policy, CA, the broker's halves of unlock passwords, passkey checks, grants, audit log. `keys.go` is the enclave-key side; `portal.go` is what the pages show and change beyond requests: key states, servers, passkeys; `logins.go` finds logins no unlock accounts for; `presence.go` is whether the person is at the Mac, which only delays a phone notification; `macs.go` is one Mac's Touch ID approving another Mac's request, and what that Mac is told of the other's keys; `phones.go` is an iPhone's Face ID approving a Mac's request: pairing at the console, its sealed calls, and the little it may do |
 | `internal/signerd` | Puts the signer behind two local sockets: one for the front end, one for the console |
 | `internal/frontend` | The network-facing process: agent API relay and the approval pages (`templates/`, `assets/`) |
-| `internal/client` | The agent machine. `sshimport.go` reads servers from an ssh config for `secondkey import`; `agent.go` is the local agent and the user-side `Front`; `approval.go` checks the passkey signature behind an unlock against the Mac's own list; `hostpins.go` remembers servers' host keys; `keys.go` creates keys; `halves.go` splits the chip's password and picks new halves at each unlock; `scope.go` decides which programs may use an unlocked key, from the process tree; `hostcheck.go` asks servers whether they accept a key; `logcheck.go` reads their logs of logins; `cloud.go` keeps an AWS access key under a key, encrypted to the key's second chip key, and hands out credentials made from it; `aws.go` is the three calls to AWS that needs, signed here with no SDK; `signfile.go` asks the agent to sign a file and writes the signature in `ssh-keygen`'s format, for a key that signs files; `macs.go` is both sides of one Mac approving for another: the list entry and the copies on the Mac that asks, the link, the watch, the prompt and what the app is shown of the other Mac's keys on the Mac that approves; `client.go` is the certificate client |
+| `internal/client` | The agent machine. `sshimport.go` reads servers from an ssh config for `secondkey import`; `agent.go` is the local agent and the user-side `Front`; `approval.go` checks the passkey signature behind an unlock against the Mac's own list; `hostpins.go` remembers servers' host keys; `keys.go` creates keys; `halves.go` splits the chip's password and picks new halves at each unlock; `scope.go` decides which programs may use an unlocked key, from the process tree; `hostcheck.go` asks servers whether they accept a key; `logcheck.go` reads their logs of logins; `cloud.go` keeps an AWS access key under a key, encrypted to the key's second chip key, and hands out credentials made from it; `aws.go` is the three calls to AWS that needs, signed here with no SDK; `signfile.go` asks the agent to sign a file and writes the signature in `ssh-keygen`'s format, for a key that signs files; `macs.go` is both sides of one Mac approving for another: the list entry and the copies on the Mac that asks, the link, the watch, the prompt and what the app is shown of the other Mac's keys on the Mac that approves; `phones.go` is an iPhone on the Mac's list and the copies locked to it; `client.go` is the certificate client |
 | `internal/enclave` | Go wrapper around the Secure Enclave helper |
 | `helper/enclave` | The Swift helper, `secondkey-enclave`: the only code that talks to the chip. It makes two kinds of key under a password: one that signs logins, and one that only agrees on a shared secret, for what a key keeps under it |
 | `app/macos` | The menu bar app (SwiftUI). A client of the local agent's socket and the installed `secondkey`, like the commands: no secret, and no approval except Touch ID (`TouchID.swift`), with keys the local agent keeps and hands only to the installed app, after a passkey allowed them. For a key kept with passkeys the agent locks a copy of each new half to the Touch ID box key, and the app passes back only the chip's shared secret that opens it (`internal/client/touchid.go`, `internal/signer/touchid.go`). `OtherMacs.swift` is the page and the map of a Mac this one approves for: it shows what that Mac's broker says and must not gain a button that locks or unlocks. `AddElsewhere.swift` adds a key on that Mac by running the installed `secondkey` there over your own ssh, in a terminal: that Mac's agent makes the key, and this app never handles its secrets. `Provision.swift` adds keys through the system's admin dialog and must check every value it puts in that command. `KeyTimes.swift` changes a key's longest and usual unlock the same way, and `KeySettings.swift` its users, whether only the approval pages may unlock it, and takes a server out of it (its line off first, with your own ssh); `MoveServer.swift` gives a server a key of its own, or another key, with the steps of `secondkey key move-server`. `AddSign.swift` is the sheet for a key that signs files, its signers line, and Sign files…, which opens a terminal on the installed `secondkey sign file`: the app signs nothing itself. `AddAWS.swift` is the sheet for an AWS account: the one secret the app ever handles is an access key typed there, which goes only to the local agent's socket and is cleared once stored. Its types mirror `AgentRequest` and `AgentReply` in `internal/client/agent.go` and must change with them. `packaging/macos/build-app.sh` builds and signs it ad hoc |
+| `internal/channel` | How an iPhone and the signer talk: one sealed call, signed by the phone's device key, and one sealed answer. No networking, so the signer can use it; whatever carries the frames can read none |
+| `internal/phone/softphone` | A software iPhone for tests: what the closed iPhone app must do, in Go. It must change with the app and with `swift/SecondKeyProtocol`. Never pair it with a real broker |
+| `swift/SecondKeyProtocol` | The open Swift package the closed iPhone app is built on: the sealed frames, the request's hash, the text Face ID signs and the check before it signs. `internal/signer/swift_test.go` builds it with `swiftc` and runs it against the signer; it must change with `internal/channel` and `internal/wire/phone.go` |
+| `relay` | The relay: a Cloudflare Worker (plain JavaScript, no dependencies) that holds the iPhone app's push key and asks Apple to show a notification when a front end says an unlock waits (`internal/notify/wake.go`). It is told a phone's push address and a kind, never anything of a request, and writes every word of a notification itself: it must never take a text, a link or a name from a caller (rule 9). It is not trusted and a notification approves nothing. It also carries the iPhone app's sealed frames to a Mac the phone cannot reach, and the sealed answers back (`src/mailbox.js`, a Durable Object the Mac's front end keeps a WebSocket open to): it must never read, keep or change a frame, and only the holder of a pass the Mac's signer signed may listen on that Mac's mailbox. `go test ./internal/notify` runs its own tests (`node --test relay/test/`) and runs it in Node against the front end's call; `test/serve.mjs` is the same for `enclave.sh`. The owner deploys it and puts the push key there himself (`wrangler secret put`); never ask for that key or for the Cloudflare login |
+| `internal/mailbox` | The name of a Mac's mailbox at the relay and the pass that lets its front end listen there, signed by the signer. No networking, so the signer can use it. `Check` is the relay's check in Go, and a test holds the two together |
+| `internal/wsock` | The client's half of a WebSocket, written here: what the front end keeps open to the relay (`internal/frontend/mailbox.go`) |
 | `internal/sealbox` | Encrypts a password to a key. `internal/frontend/assets/box.js` does the same in the approver's browser, and checks a challenge against the intent it names; a test runs it in Node against the Go code, and the two must change together |
 | `internal/passkey` | Hand-written WebAuthn (ES256) verification. `softkey` is a software passkey for tests; `softkey/page.go` does what the approval page does with it, and must change with `app.js` |
-| `internal/policy`, `audit`, `wire`, `notify`, `webpush`, `hostsetup`, `mcpserver` | Policy file, hash-chained log, shared message types, notifications, host scripts, MCP tools. `webpush` encrypts a notification to a phone and signs the push service's token, with no networking, so the signer can sign; `assets/sw.js` shows it on the phone. `wire/approval.go` is the text a passkey signs and the hash of a request, written by the signer and checked by the local agent from the one copy; `wire/valid.go` is the shapes of names; `wire/cloud.go` is what marks a key for an AWS account: the user `aws` and servers named `aws-<account>`, both in the signed text; `wire/signing.go` is the same for a key that signs files, the user `sign` and servers named `sign-<namespace>`, and reads what OpenSSH has a key sign for a file |
+| `internal/policy`, `audit`, `wire`, `notify`, `webpush`, `hostsetup`, `mcpserver` | Policy file, hash-chained log, shared message types, notifications, host scripts, MCP tools. `webpush` encrypts a notification to a phone and signs the push service's token, with no networking, so the signer can sign; `assets/sw.js` shows it on the phone. `wire/approval.go` is the text a passkey signs and the hash of a request, written by the signer and checked by the local agent from the one copy; `wire/valid.go` is the shapes of names; `wire/cloud.go` is what marks a key for an AWS account: the user `aws` and servers named `aws-<account>`, both in the signed text; `wire/signing.go` is the same for a key that signs files, the user `sign` and servers named `sign-<namespace>`, and reads what OpenSSH has a key sign for a file; `wire/phone.go` is everything an iPhone is sent and sends: a test fails when it is sent a field of a request that the hash lacks |
 | `packaging/macos/setup.sh` | Guided set-up of everything on one Mac: three services under three hidden accounts, the passkey by QR code, a first key. Needs root and a person at the terminal |
 | `packaging/macos/build-pkg.sh` | Makes the installer package in `dist/`, with the menu bar app for `/Applications`. No root |
 | `packaging/macos/release.sh` | Builds and signs a release, and publishes it with one `git push` (no GitHub token): the tag and a branch of signed files, from which `.github/workflows/release.yml` makes the GitHub release after checking every signature. The release key is a SecondKey key that signs files, or a key in a file with a passphrase; only the owner unlocks either; never run it without being asked |
 | `packaging/macos/install.sh` | The one-command installer, fetched with curl and piped to sh from the site: downloads from the GitHub releases, checks the release signature, `sudo installer`. The Pages workflow fills the key in |
 | `site` | The documentation site, `https://secondkey.secondstack.ai`: quickstart, user guide, architecture, the instructions for AI agents. `.github/workflows/pages.yml` publishes it on GitHub Pages at each push |
 | `packaging/macos/service.sh` | Installs only the local agent as a service, for a broker on another machine. Needs root |
-| `test/e2e` | `enclave.sh` (Mac, real chip), `run.sh` (certificates, containers in OrbStack), `demo.sh` (the estate left running) |
+| `test/e2e` | `enclave.sh` (Mac, real chip), `run.sh` (certificates, containers in OrbStack), `demo.sh` (the estate left running). `testkey` is the software passkey and `testphone` the software iPhone they use |
 | `test/app` | The menu bar app's tests, a plain runner built with `swiftc` and `-D PROBE -D TESTS` (no Xcode): `ContractTests.swift` holds the app's JSON against the Go types through `contract/`, a Go program that answers as the local agent with the same ssh-agent library; `StoreTests.swift` drives `Store` against `FakeAgent.swift`, a socket in a temporary folder; `LogicTests.swift` the app's own rules and the commands it builds; `ViewTests.swift` draws every view of `.claude/skills/app-ui/panes.swift`. In a test build the app's `#if TESTS` lines record instead of opening a terminal, a window, a notification or a browser, and `Store.asRoot` and `Store.touchIDSign` are recorders, so no administrator dialog and no finger |
 
 ## Build and test
@@ -74,22 +80,27 @@ These are the product. A change that breaks one is wrong even if the tests pass.
 3. **Every change needs a passkey signature over a challenge the signer issued for that exact
    action.** The challenge must cover everything the approval page shows: a test in
    `internal/wire` reads the page and fails on a field the request hash lacks. There is no
-   approval from the console, and none may be added. The one other approver is a Mac's Touch
-   ID, and only after a passkey signature allowed its keys: it signs the same challenge. That
-   may be the Mac that asked or another Mac of the same owner; for another Mac, the Mac that
-   asked must also have those keys on its own list (rule 12).
+   approval from the console, and none may be added. The other approvers are a Mac's Touch
+   ID and an iPhone's Face ID, and only after a passkey signature allowed their keys: they sign
+   the same challenge. A Mac's Touch ID may be the Mac that asked or another Mac of the same
+   owner; for another Mac or a phone, the Mac that asked must also have those keys on its own
+   list (rule 12). A phone approves or denies a waiting unlock and does nothing else: what it
+   can do must not exceed what a passkey can. Everything a phone is sent of a request must be
+   in the request hash: a test in `internal/wire` fails on a field that is not.
 4. **A password or certificate is written to the audit log before it leaves the signer.**
 5. **The chip's password is split, and only the local agent ever holds it whole**, in memory
    while a key is unlocked. The agent keeps one half beside the wrapped key and picks new halves
    at every unlock. The broker's half travels only encrypted to the one-time key of the approved
    request, and that key is part of what the passkey signed; the page locks to no other. The one
-   other way is a copy the agent locked to a Mac's Touch ID box key, which a passkey on its own
-   list allowed, released on a Touch ID approval: its own Mac's, or another Mac's on its list.
-   What opens another Mac's copy travels locked to the request's one-time key. In the clear the broker's half exists in the
+   other way is a copy the agent locked to a Mac's Touch ID box key or a phone's Face ID box key,
+   which a passkey on its own list allowed, released on a Touch ID or Face ID approval: its own
+   Mac's, or another Mac's or a phone's on its list. What opens another Mac's or a phone's copy
+   travels locked to the request's one-time key. In the clear the broker's half exists in the
    signer for a key the signer keeps, and for a moment in the approver's browser, or in the local
    agent on a Touch ID approval, for a key kept only with passkeys. Copies for passkeys are made
    by the agent, or by the signer when a key is handed over, never by the page; the Touch ID
-   copy only by the agent. The one exception is a
+   and Face ID copies only by the agent. A phone never holds a half: it sends only its chip's
+   shared secret that opens its copy. The one exception is a
    key from before the split, whose whole password is in the signer or the browser once more, at
    its first unlock after the upgrade, when the agent splits it.
 6. **A key is never a rule mode and never automatic.** Every unlock needs an approval.
@@ -97,7 +108,9 @@ These are the product. A change that breaks one is wrong even if the tests pass.
    key to where it was made; a key from a login session does not work in the service.
 8. **Secrets never go in command-line arguments, logs, the chat or the repository**: unlock
    passwords, bot tokens, anyone's `sudo` password. Pass them on standard input or in a file.
-9. **A notification carries fixed text and a link.** Never the agent's reason or command.
+9. **A notification carries fixed text and a link.** Never the agent's reason or command. The
+   iPhone app's notification carries less: the relay that sends it is told nothing of the
+   request and writes the words itself.
 10. **The local agent decides which server a login is for from the server's own signature on the
     session, never from what `ssh` says**, and from host keys it has seen and written down
     itself: a host key it knows under one name never counts for another, whatever addresses
@@ -107,8 +120,10 @@ These are the product. A change that breaks one is wrong even if the tests pass.
     accepted risk, recorded in the docs.
 12. **The agent machine takes nobody's word.** The local agent unlocks only on a passkey
     signature it has checked itself, against its own list of passkeys, for that exact unlock,
-    or on a Touch ID signature from keys a passkey on that list allowed: its own app's, or
-    another Mac's that a person at this Mac, as root, put on the list after comparing a code.
+    or on a Touch ID or Face ID signature from keys a passkey on that list allowed: its own
+    app's, or another Mac's or an iPhone's that a person at this Mac, as root, put on the list
+    after comparing a code. The iPhone app is closed source and is trusted only to show the
+    request it signs: every approval of its is checked here against the request this Mac made.
     How long, which servers and which users come from the signed text. The broker cannot change
     that list; only a person at the Mac does, after comparing a code. Every name, address, port,
     user and id from the broker is checked before it is stored, written into `ssh_config` or

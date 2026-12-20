@@ -43,9 +43,10 @@ func main() {
 	keyName := flag.String("keyname", "", "open: unlock this enclave key instead of opening a session")
 	noBox := flag.Bool("no-box", false, "behave like a passkey that cannot derive a secret, so keys' passwords stay with the broker")
 	codeFile := flag.String("code-file", "", "addpasskey: a file holding the console's one-time code")
+	phoneCode := flag.String("code", "", "allowphone, rmphone: the phone's code, as the page shows it")
 	keep := flag.String("keep", "", "confirm: who keeps the other half of the password, passkeys or broker (the page chooses passkeys)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: testkey [flags] enrol LINK | approve ID | deny ID | revoke ID | open | confirm KEY | handover KEY | hold KEY | addpasskey | check | addhosts TEXT | rmhost NAME | cookie | get PATH | forge ID | legacy signer|passkeys KEY STATE-DIR AGENT-HOME")
+		fmt.Fprintln(os.Stderr, "usage: testkey [flags] enrol LINK | approve ID | deny ID | revoke ID | open | confirm KEY | handover KEY | hold KEY | addpasskey | allowphone NAME | rmphone NAME | check | addhosts TEXT | rmhost NAME | cookie | get PATH | forge ID | legacy signer|passkeys KEY STATE-DIR AGENT-HOME")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -130,6 +131,10 @@ func main() {
 		var out map[string]string
 		check(t.actOut(wire.UIRequest{Action: "add_passkey", Code: code}, &out))
 		fmt.Println(t.base + "/passkeys/add/" + out["enrol_token"])
+	case "allowphone":
+		check(t.act(wire.UIRequest{Action: "allow_phone", ID: arg(), Code: *phoneCode}))
+	case "rmphone":
+		check(t.act(wire.UIRequest{Action: "remove_phone", ID: arg(), Code: *phoneCode}))
 	case "dismiss":
 		check(t.act(wire.UIRequest{Action: "dismiss_finding", ID: arg()}))
 	case "addpush":

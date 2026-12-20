@@ -292,7 +292,7 @@ func TestNewHalvesOfAKeyKeptWithPasskeysGetACopyOnlyTheMacsTouchIDOpens(t *testi
 	signerBox, _ := sealbox.NewKey()
 	half := randomBytes(32)
 
-	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, k.local(), nil)
+	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, k.local(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,10 +310,10 @@ func TestNewHalvesOfAKeyKeptWithPasskeysGetACopyOnlyTheMacsTouchIDOpens(t *testi
 	}
 
 	// No copy where the signer keeps the half, or where no passkey allowed Touch ID.
-	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer"}, signerBox.PublicKey().Bytes(), "g1", half, k.local(), nil); body.TouchID != "" {
+	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer"}, signerBox.PublicKey().Bytes(), "g1", half, k.local(), nil, nil); body.TouchID != "" {
 		t.Error("a Touch ID copy of a half the signer keeps")
 	}
-	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, nil, nil); body.TouchID != "" {
+	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, nil, nil, nil); body.TouchID != "" {
 		t.Error("a Touch ID copy with no Touch ID allowed")
 	}
 }

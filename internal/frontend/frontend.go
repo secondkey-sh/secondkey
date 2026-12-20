@@ -42,8 +42,11 @@ func Serve(ctx context.Context, o Options) error {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	cfg := &settings{socket: socket}
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { relay(w, r, socket, cfg) })
+	phones := &phoneLimit{}
+	mux.HandleFunc("POST /v1/phone", phoneRoute(socket, phones))
 	newUI(socket, cfg).routes(mux)
 	go watchAlerts(ctx, cfg)
+	go listenAtRelay(ctx, socket, phones)
 	srv := &http.Server{
 		Addr:              listen,
 		Handler:           mux,
@@ -217,8 +220,38 @@ func announce(cfg *settings, raw []byte) {
 	m.Seq = notify.Seq(v.ID)
 	send(cfg, m, "request "+v.ID)
 	if v.Mode == "key" {
+		// Only an unlock is something the iPhone app can answer. The signer is asked anew which
+		// phones to tell: one may have said where it is reached a moment ago, in a sealed call
+		// this front end carried and could not read.
+		cfg.forget()
+		go wakeApps(cfg, cfg.get(context.Background()), wire.WakeRequest, "request "+v.ID)
 		tidy(cfg, v.ID, m.Link)
 	}
+}
+
+// wakeApps asks the relay to tell each iPhone whose SecondKey app asked for it. The relay is
+// given a phone's push address and the kind, never the request: it writes the words. Apple
+// taking a notification does not say the phone showed it, so this stands beside the other ways
+// of telling and replaces none.
+func wakeApps(cfg *settings, c wire.FrontendConfig, kind, what string) []wire.NotifySent {
+	out := []wire.NotifySent{}
+	for _, w := range c.Wake {
+		r := wire.NotifySent{Channel: "app", ID: w.Name, Accepted: true}
+		err := notify.Wake(context.Background(), c.Relay, w, kind)
+		switch {
+		case errors.Is(err, notify.ErrGone):
+			log.Printf("Apple no longer delivers to the SecondKey app on %s; forgetting its address", w.Name)
+			tellSigner(cfg, "phone.push.gone", map[string]string{"name": w.Name, "address": w.Address})
+			cfg.forget()
+			r.Accepted, r.Gone = false, true
+			r.Error = "The SecondKey app on " + w.Name + " no longer takes notifications: open it on the iPhone and turn them on again."
+		case err != nil:
+			log.Printf("telling the SecondKey app on %s of %s failed: %v", w.Name, what, err)
+			r.Accepted, r.Error = false, err.Error()
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // holdMax caps how long a notification waits for Touch ID, whatever the signer says. A variable
@@ -306,9 +339,9 @@ func send(cfg *settings, m notify.Message, what string, done ...chan struct{}) {
 		case accepted > 0 && others:
 			log.Printf("no phone showed the notification for %s within %s; sending it by ntfy or Telegram", what, ackWait)
 		case accepted > 0:
-			log.Printf("no phone showed the notification for %s within %s, and neither ntfy nor Telegram is set up, so nobody was told", what, ackWait)
+			log.Printf("no phone showed the approval site's notification for %s within %s, and neither ntfy nor Telegram is set up", what, ackWait)
 		case !others:
-			log.Printf("nobody was told of %s: no phone takes notifications, and neither ntfy nor Telegram is set up", what)
+			log.Printf("%s was not announced by the approval site, ntfy or Telegram: no phone takes the site's notifications, and neither of the others is set up", what)
 		}
 		sendOthers(c, m, what)
 	}()
@@ -416,6 +449,9 @@ func runTest(cfg *settings, t wire.NotifyTest) wire.NotifyResult {
 	res := wire.NotifyResult{Sent: []wire.NotifySent{}}
 	if t.Channel == "" || t.Channel == "phone" {
 		res.Sent = append(res.Sent, pushAll(cfg, c, m, "a test", t.Phone)...)
+		if t.Phone == "" {
+			res.Sent = append(res.Sent, wakeApps(cfg, c, wire.WakeTest, "a test")...)
+		}
 	}
 	if t.Channel == "" || t.Channel == "backup" {
 		res.Sent = append(res.Sent, sendOthers(c, m, "a test")...)

@@ -1,0 +1,59 @@
+package notify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
+)
+
+// wakeClient does not follow a redirect: the relay is asked where the policy says, and nowhere
+// a relay sends it on to.
+var wakeClient = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// Wake asks the relay to tell the iPhone app on one phone that an unlock waits, or that a test
+// was asked for. The relay is given the phone's push address and the kind, and nothing of the
+// request: it writes the words itself (relay/src/relay.js), so nothing a broker could be made
+// to say reaches a phone this way. ErrGone: Apple no longer knows the address.
+func Wake(ctx context.Context, relay string, w wire.PhoneWake, kind string) error {
+	body, err := json.Marshal(map[string]string{"address": w.Address, "env": w.Env, "kind": kind})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(relay, "/")+"/v1/wake", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := wakeClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("the relay could not be reached: %w", err)
+	}
+	defer res.Body.Close()
+	var said struct {
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+	_ = json.Unmarshal(raw, &said)
+	switch {
+	case res.StatusCode == http.StatusOK:
+		return nil
+	case res.StatusCode == http.StatusGone:
+		return ErrGone
+	case said.Error == "":
+		return fmt.Errorf("the relay answered %s", res.Status)
+	case said.Reason != "":
+		return fmt.Errorf("the relay: %s (%s)", plainName(said.Error), plainName(said.Reason))
+	}
+	return fmt.Errorf("the relay: %s", plainName(said.Error))
+}

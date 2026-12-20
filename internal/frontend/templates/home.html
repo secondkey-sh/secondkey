@@ -21,52 +21,59 @@
 <section>
   <h2 class="section">Waiting for you</h2>
   {{range .V.Pending}}
+  {{/* What is asked for, with the time, in one block; who asks and why in the cells below.
+       Every field here is in the request hash: a test in internal/wire reads this card. */}}
   <article class="card ask" data-card data-id="{{.ID}}" id="r-{{.ID}}">
-    <header class="head">
-      <span class="ico">{{template "i" "unlock"}}</span>
-      <div class="grow">
-        {{if eq .Mode "key"}}<h2>Unlock key <b>{{.Key}}</b> on <b>{{.Agent}}</b></h2>
-        {{else}}<h2>{{if eq .Mode "command"}}One command{{else}}Any command{{end}} as <b>{{.User}}</b></h2>{{end}}
-        <p class="sub asked">{{if eq .Mode "key"}}Asked{{else}}{{.Agent}} asked{{end}} <time datetime="{{rfc .Created}}" data-rel>{{utc .Created}}</time></p>
-      </div>
+    <header class="askhead">
+      <h2><span class="dot wait" aria-hidden="true"></span>{{if eq .Mode "key"}}Unlock request{{else}}Access request{{end}}</h2>
+      <p class="asked">Asked <time datetime="{{rfc .Created}}" data-rel>{{utc .Created}}</time></p>
     </header>
-    <ul class="lines">
-      <li>{{if and (eq .Mode "key") (cloudText .User .Hosts)}}{{template "i" "cloud"}}{{else if and (eq .Mode "key") (signText .User .Hosts)}}{{template "i" "sign"}}{{else if and (eq .Mode "key") (gitText .User)}}{{template "i" "git"}}{{else}}{{template "i" "server"}}{{end}}<div class="grow">
-        <p class="means">{{if and (eq .Mode "key") (cloudText .User .Hosts)}}<b>AWS credentials</b> for account <b>{{accounts .Hosts}}</b>: everything the access key kept on {{.Agent}} may do there. The program gets credentials it can copy. A copy works until the time is up, and for at least 15 minutes, also if you lock the key before then.{{else if and (eq .Mode "key") (signText .User .Hosts)}}<b>Sign files</b> as <b>{{namespaces .Hosts}}</b>: any file, and as many as it likes, until the time is up. You are not shown the files. A signature cannot be taken back, also if you lock the key afterwards.{{else if and (eq .Mode "key") (gitText .User)}}<b>Push and pull in every repository</b> your account on {{join .Hosts ", "}} can reach, force-pushes and deleted branches included. SecondKey cannot limit it to one repository.{{else if eq .Mode "key"}}<b>Any command</b>{{if not (perServer .User)}} as <b>{{.User}}</b>{{else if eq (len .Hosts) 1}} as <b>{{usersOn .User (index .Hosts 0)}}</b>{{end}} on <b>{{plural (len .Hosts) "server"}}</b>{{if and (perServer .User) (gt (len .Hosts) 1)}}, as the user named for each{{end}}.{{else if eq .Mode "command"}}<b>Only the command below</b> as <b>{{.User}}</b> on <b>{{plural (len .Hosts) "server"}}</b>, {{if .Repeat}}as often as the agent likes{{else}}once on each{{end}}.{{else}}<b>Any command</b> as <b>{{.User}}</b> on <b>{{plural (len .Hosts) "server"}}</b> until the time is up.{{end}}</p>
-        {{if and (eq .Mode "key") (gt (len .Hosts) 1) (signText .User .Hosts)}}
-        <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> as {{namespaces (list .)}}</label>{{end}}</fieldset>
-        <p class="hint">Untick what it should not sign as.</p>
-        {{else if and (eq .Mode "key") (gt (len .Hosts) 1)}}
-        {{$who := .User}}{{if le (len .Hosts) 6}}<fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
-        {{else}}<details class="more"><summary>Show all {{len .Hosts}} servers</summary>
-          <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
-        </details>{{end}}
-        <p class="hint">Untick servers to allow fewer.</p>
-        {{else if and (eq .Mode "key") (cloudText .User .Hosts)}}{{/* the sentence above names the account */}}
-        {{else if and (eq .Mode "key") (signText .User .Hosts)}}{{/* the sentence above names what it signs as */}}
-        {{else if le (len .Hosts) 4}}<p class="hosts">{{join .Hosts ", "}}</p>{{else}}<details class="hosts"><summary>Show all {{len .Hosts}} servers</summary><p>{{join .Hosts ", "}}</p></details>{{end}}
-      </div></li>
-      {{if .Scope}}<li>{{template "i" "app"}}<div class="grow">
-        {{if eq .Scope "session"}}<p class="means">Only <b>{{.Program}}</b> and the programs it starts can use the key. It locks when that program quits.</p>
-        {{else if eq .Scope "app"}}<p class="means">Only programs started by the app <b>{{.Program}}</b> can use the key. It locks when the app quits.</p>
-        {{else if eq .Scope "any"}}<p class="means"><b>Any program</b> on {{.Agent}} can use the key, not only the one that asked.</p>{{end}}
-      </div></li>{{end}}
-      {{if .Command}}<li>{{template "i" "term"}}<div class="grow">
-        <pre class="command">{{.Command}}</pre>
-        <p class="hint">{{len .Command}} bytes, {{plural (lines .Command) "line"}}.</p>
-      </div></li>{{end}}
-      {{if .Reason}}<li>{{template "i" "say"}}<figure class="says grow">
-        <figcaption>The agent says</figcaption>
-        <blockquote>{{.Reason}}</blockquote>
-      </figure></li>{{end}}
-      <li>{{template "i" "clock"}}<div class="grow">
-        <p class="label vh">For how long</p>
-        <div class="chips" role="radiogroup" aria-label="Duration">{{range shorter .Duration}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
-      </div></li>
-    </ul>
+    <div class="grant">
+      <p class="k">Asks for</p>
+      {{if and (eq .Mode "key") (cloudText .User .Hosts)}}<p class="means"><b>AWS credentials</b> for account <b>{{accounts .Hosts}}</b>: everything the access key kept on {{.Agent}} may do there.</p>
+      <p class="note">The program gets credentials it can copy. A copy works until the time is up, and for at least 15 minutes, also if you lock the key before then.</p>
+      {{else if and (eq .Mode "key") (signText .User .Hosts)}}<p class="means"><b>Sign files</b> as <b>{{namespaces .Hosts}}</b>: any file, and as many as it likes, until the time is up.</p>
+      <p class="note">You are not shown the files. A signature cannot be taken back, also if you lock the key afterwards.</p>
+      {{else if and (eq .Mode "key") (gitText .User)}}<p class="means"><b>Push and pull in every repository</b> your account on {{join .Hosts ", "}} can reach, force-pushes and deleted branches included.</p>
+      <p class="note">SecondKey cannot limit it to one repository.</p>
+      {{else if eq .Mode "key"}}<p class="means"><b>Any command</b>{{if not (perServer .User)}} as <b>{{.User}}</b>{{else if eq (len .Hosts) 1}} as <b>{{usersOn .User (index .Hosts 0)}}</b>{{end}} on {{template "where" .Hosts}}{{if and (perServer .User) (gt (len .Hosts) 1)}}, as the user named for each{{end}}</p>
+      {{else if eq .Mode "command"}}<p class="means"><b>Only the command below</b> as <b>{{.User}}</b> on {{template "where" .Hosts}}, {{if .Repeat}}as often as the agent likes{{else}}once on each{{end}}</p>
+      {{else}}<p class="means"><b>Any command</b> as <b>{{.User}}</b> on {{template "where" .Hosts}} until the time is up</p>{{end}}
+      {{if and (eq .Mode "key") (gt (len .Hosts) 1) (signText .User .Hosts)}}
+      <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> as {{namespaces (list .)}}</label>{{end}}</fieldset>
+      <p class="hint">Untick what it should not sign as.</p>
+      {{else if and (eq .Mode "key") (gt (len .Hosts) 1)}}
+      {{$who := .User}}{{if le (len .Hosts) 6}}<fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
+      {{else}}<details class="more"><summary>Show all {{len .Hosts}} servers</summary>
+        <fieldset class="pick">{{range .Hosts}}<label><input type="checkbox" name="only" value="{{.}}" checked> {{.}}{{with usersOn $who .}} <span class="as">as {{.}}</span>{{end}}</label>{{end}}</fieldset>
+      </details>{{end}}
+      <p class="hint">Untick servers to allow fewer.</p>
+      {{else if eq .Mode "key"}}{{/* the sentence above names the one server, the account or what it signs as */}}
+      {{else if eq (len .Hosts) 1}}{{/* named in the sentence */}}
+      {{else if le (len .Hosts) 4}}<p class="hosts">{{join .Hosts ", "}}</p>{{else}}<details class="hosts"><summary>Show all {{len .Hosts}} servers</summary><p>{{join .Hosts ", "}}</p></details>{{end}}
+      {{if .Command}}<pre class="command">{{.Command}}</pre>
+      <p class="hint">{{len .Command}} bytes, {{plural (lines .Command) "line"}}.</p>{{end}}
+      <p class="label vh">For how long</p>
+      <div class="chips" role="radiogroup" aria-label="Duration">{{range shorter .Duration}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
+    </div>
+    <div class="cells">
+      {{if .Scope}}<div class="cell">
+        <p class="k">Who can use it</p>
+        {{if eq .Scope "session"}}<p class="v">Only <b>{{.Program}}</b> and the programs it starts can use the key. It locks when that program quits.</p>
+        {{else if eq .Scope "app"}}<p class="v">Only programs started by the app <b>{{.Program}}</b> can use the key. It locks when the app quits.</p>
+        {{else if eq .Scope "any"}}<p class="v"><b>Any program</b> on {{.Agent}} can use the key, not only the one that asked.</p>{{end}}
+      </div>{{end}}
+      {{if .Reason}}<figure class="says cell">
+        <figcaption class="k">The agent says</figcaption>
+        <blockquote class="v">{{.Reason}}</blockquote>
+      </figure>{{end}}
+      {{if eq .Mode "key"}}<div class="cell half"><p class="k">Key</p><p class="v">{{.Key}}</p></div>
+      <div class="cell half"><p class="k">Mac</p><p class="v">{{.Agent}}</p></div>
+      {{else}}<div class="cell"><p class="k">Asked by</p><p class="v">{{.Agent}}</p></div>{{end}}
+    </div>
     <div class="actions">
-      <button class="primary" type="button" data-act="approve">{{template "i" "passkey"}}Approve with passkey</button>
       <button type="button" data-act="deny">Deny</button>
+      <button class="primary" type="button" data-act="approve">{{template "i" "passkey"}}Approve with passkey</button>
     </div>
     {{if .Fingerprint}}<p class="foot">Key code <span class="fp">{{code .Fingerprint}}</span></p>{{end}}
     <p class="status" role="status"></p>
@@ -276,3 +283,6 @@
     {{if $locked}}</details>{{end}}
   </article>
 {{end}}
+
+{{/* Where a request goes: the one server by its name, or how many. */}}
+{{define "where"}}{{if eq (len .) 1}}<b class="mono">{{index . 0}}</b>{{else}}<b>{{plural (len .) "server"}}</b>{{end}}{{end}}

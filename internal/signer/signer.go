@@ -157,6 +157,12 @@ type state struct {
 	// Names: what each agent's person called their Mac, to be shown by, by agent. A label for
 	// people only: the policy's agent name is what approvals sign and what is looked up.
 	Names map[string]string `json:"names,omitempty"`
+	// Phones: the paired iPhones, by name, and the key their sealed frames are sealed to
+	// (phones.go). The key is made when the first pairing code is asked for.
+	Phones   map[string]*Phone `json:"phones,omitempty"`
+	PhoneBox []byte            `json:"phone_box,omitempty"`
+	// Mailbox is the key this Mac's mailbox at the relay is named after (package mailbox).
+	Mailbox []byte `json:"mailbox,omitempty"`
 }
 
 type Core struct {
@@ -197,6 +203,14 @@ type Core struct {
 	presence map[string]time.Time
 	// notifyTested: when a test notification was last allowed, by channel.
 	notifyTested map[string]time.Time
+	// Phones: the key their frames are sealed to, the pairing codes the console was given, by
+	// the phone's name, and the nonces issued for Face ID, by request and phone. Only the key is
+	// kept across a restart.
+	phoneBox *ecdh.PrivateKey
+	// mailboxSeen: when the front end last said its connection to the relay was up.
+	mailboxSeen time.Time
+	pairings    map[string]*pairing
+	phoneNonces map[string]*touchIDNonce
 }
 
 // Init creates the CA key in dir. It refuses to overwrite an existing one.
@@ -273,6 +287,8 @@ func Open(policyPath, dir string) (*Core, []string, error) {
 		touchIDNonces: map[string]*touchIDNonce{},
 		macNonces:     map[string]*touchIDNonce{},
 		presence:      map[string]time.Time{},
+		pairings:      map[string]*pairing{},
+		phoneNonces:   map[string]*touchIDNonce{},
 	}
 	c.st.Requests = map[string]*Req{}
 	c.st.Grants = map[string]*Grant{}
@@ -304,6 +320,11 @@ func Open(policyPath, dir string) (*Core, []string, error) {
 	}
 	if c.box, err = sealbox.ParseKey(c.st.Box); err != nil {
 		return nil, nil, fmt.Errorf("state: box key: %w", err)
+	}
+	if len(c.st.PhoneBox) > 0 {
+		if c.phoneBox, err = sealbox.ParseKey(c.st.PhoneBox); err != nil {
+			return nil, nil, fmt.Errorf("state: the phones' key: %w", err)
+		}
 	}
 	if c.st.Sessions == nil {
 		c.st.Sessions = map[string]*session{}
@@ -429,6 +450,16 @@ func (c *Core) Tick() {
 	for k, n := range c.macNonces {
 		if now.After(n.expires) {
 			delete(c.macNonces, k)
+		}
+	}
+	for k, n := range c.phoneNonces {
+		if now.After(n.expires) {
+			delete(c.phoneNonces, k)
+		}
+	}
+	for k, p := range c.pairings {
+		if now.After(p.expires) {
+			delete(c.pairings, k)
 		}
 	}
 	for k, s := range c.sessions {

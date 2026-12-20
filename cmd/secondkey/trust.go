@@ -116,6 +116,16 @@ func trustList(home string) error {
 		}
 		fmt.Println("Each code should be the one the SecondKey app shows in Settings on that Mac.")
 	}
+	printPhones := func() {
+		if list == nil || len(list.Phones) == 0 {
+			return
+		}
+		fmt.Println("It also accepts Face ID on these iPhones, while a passkey above allows it:")
+		for _, p := range list.Phones {
+			fmt.Printf("  %-16s %s\n", showName(p.Name), p.Code)
+		}
+		fmt.Println("Each code should be the one the SecondKey app shows on that phone.")
+	}
 	if list == nil || len(list.Passkeys) == 0 {
 		fmt.Printf("This Mac accepts no passkey yet, so the local agent unlocks nothing.\nTo add one, run: %s\n", client.TrustCommand(home))
 		return nil
@@ -126,6 +136,7 @@ func trustList(home string) error {
 	}
 	fmt.Println("Each code should be one the Passkeys page shows on the phone.")
 	printMacs()
+	printPhones()
 	return nil
 }
 
@@ -244,17 +255,18 @@ func trustAdd(home, runDir, approver string) error {
 		list.RPID, list.Origin = offered.RPID, offered.Origin
 	}
 	macs := trustAddMacs(home, list, offered, in)
-	if macs > 0 && added == 0 {
-		// Only another Mac was added; the passkeys are as they were.
+	phones := trustAddPhones(list, offered, in)
+	if macs+phones > 0 && added == 0 {
+		// Only another Mac or a phone was added; the passkeys are as they were.
 		if err := client.SaveTrust(home, list); err != nil {
 			return sudoHint(home, err, "add")
 		}
-		fmt.Printf("Added. This Mac now accepts Touch ID on %d other Mac(s). A key kept only with your passkeys needs your phone once more, at its next unlock, before that Mac can approve it.\n", len(list.Macs))
+		fmt.Printf("Added. This Mac now accepts Touch ID on %d other Mac(s) and Face ID on %d phone(s). A key kept only with your passkeys needs your passkey once more, at its next unlock, before they can approve it.\n", len(list.Macs), len(list.Phones))
 		return nil
 	}
 	switch {
 	case shown == 0 && len(list.Passkeys) > 0:
-		fmt.Println("Nothing to add: this Mac already accepts every passkey, and every other Mac's Touch ID, that the broker has.")
+		fmt.Println("Nothing to add: this Mac already accepts every passkey, every other Mac's Touch ID and every phone's Face ID that the broker has.")
 		return nil
 	case shown == 0:
 		return errors.New("the broker has no passkey to add. Enrol one first: secondkey admin approver add NAME")
@@ -267,6 +279,9 @@ func trustAdd(home, runDir, approver string) error {
 	}
 	if macs > 0 {
 		fmt.Printf("This Mac now also accepts Touch ID on %d other Mac(s).\n", len(list.Macs))
+	}
+	if phones > 0 {
+		fmt.Printf("This Mac now also accepts Face ID on %d phone(s).\n", len(list.Phones))
 	}
 	fmt.Printf("Added %d. This Mac now accepts %d passkey(s) (%s). The local agent uses the list from its next unlock; nothing needs restarting.\n",
 		added, len(list.Passkeys), client.TrustPath(home))
@@ -423,6 +438,26 @@ func trustRemove(home, code string) error {
 				return sudoHint(home, err, "remove "+code)
 			}
 			fmt.Printf("Removed Touch ID on the Mac %s. This Mac no longer unlocks on its approvals. To take it away at the broker too, remove it on the Passkeys page.\n", showName(gone))
+			return nil
+		}
+	}
+	if removed == "" && list != nil {
+		// A phone's Face ID, by its code.
+		var phones []wire.TrustedPhone
+		gone := ""
+		for _, p := range list.Phones {
+			if plain(p.Code) == plain(code) {
+				gone = p.Name
+				continue
+			}
+			phones = append(phones, p)
+		}
+		if gone != "" {
+			list.Phones = phones
+			if err := client.SaveTrust(home, list); err != nil {
+				return sudoHint(home, err, "remove "+code)
+			}
+			fmt.Printf("Removed Face ID on the iPhone %s. This Mac no longer unlocks on its approvals. To take it away at the broker too: sudo secondkey admin phone remove %s\n", showName(gone), gone)
 			return nil
 		}
 	}

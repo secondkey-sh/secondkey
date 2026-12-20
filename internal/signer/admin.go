@@ -303,5 +303,8 @@ func (c *Core) FrontendConfig() wire.FrontendConfig {
 		out.TelegramAPI, out.TelegramToken, out.TelegramChat = t.APIURL, t.Token, string(t.ChatID)
 	}
 	out.Push = c.pushTargetsLocked()
+	if out.Wake = c.wakeLocked(); len(out.Wake) > 0 {
+		out.Relay = c.pol.Broker.Relay
+	}
 	return out
 }

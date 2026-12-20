@@ -1,0 +1,145 @@
+// Command testphone is a software iPhone for the end-to-end test. It talks to the front end as
+// the SecondKey iPhone app does: sealed frames to /v1/phone, signed by keys of its own, or with
+// --relay the same frames to the Mac's mailbox at the relay.
+//
+// It is a test tool. Its keys are in a file and need no face; never pair it with a real broker.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/phone/softphone"
+	"github.com/secondkey-sh/secondkey/internal/wire"
+)
+
+func main() {
+	file := flag.String("phone", "testphone.json", "where the software phone is kept")
+	dur := flag.Duration("for", 0, "approve: a shorter time than was asked")
+	at := flag.String("url", "", "reach the broker at this address in place of the pairing code's")
+	relayed := flag.Bool("relay", false, "reach the Mac only through the relay, as a phone that cannot reach the Mac's own address does")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: testphone [flags] pair LINK | status | list | approve ID | deny ID | forge ID | push ADDRESS | push off | remove")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	args := flag.Args()
+	if len(args) == 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	arg := func() string {
+		if len(args) != 2 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		return args[1]
+	}
+	if args[0] == "pair" {
+		pair, err := softphone.ParseLink(arg())
+		check(err)
+		p, err := softphone.New(pair)
+		check(err)
+		if *at != "" {
+			p.URL = *at
+		}
+		if *relayed {
+			p.Send = softphone.Relayed(p.Relay, p.Mailbox)
+		}
+		st, err := p.Enrol(pair.Token)
+		check(err)
+		check(p.Save(*file))
+		fmt.Println(st.Code)
+		return
+	}
+	p, err := softphone.Load(*file)
+	check(err)
+	paired := p.URL
+	if *at != "" {
+		p.URL = *at
+	}
+	if *relayed {
+		p.Send = softphone.Relayed(p.Relay, p.Mailbox)
+	}
+	// find is the waiting request with this id, as the app would show it.
+	find := func(id string) *wire.PhoneWaiting {
+		list, err := p.List("", 0)
+		check(err)
+		for i := range list.Requests {
+			if list.Requests[i].Request.ID == id {
+				return &list.Requests[i]
+			}
+		}
+		check(fmt.Errorf("no request %s waits for this phone", id))
+		return nil
+	}
+	switch args[0] {
+	case "status":
+		st, err := p.Status()
+		check(err)
+		state := "waits for a passkey"
+		if st.Allowed {
+			state = "allowed"
+		}
+		// The app keeps what the signer says of the way through the relay; so does this. The
+		// address it was paired at stays, whatever this run was told to use.
+		used := p.URL
+		p.URL = paired
+		check(p.Save(*file))
+		p.URL = used
+		way := "no relay"
+		if p.Relay != "" {
+			way = "relay " + p.Relay + " mailbox " + p.Mailbox
+		}
+		fmt.Println(st.Name, st.Code, state, way)
+	case "list":
+		list, err := p.List("", 0)
+		check(err)
+		for _, w := range list.Requests {
+			r := w.Request
+			state := "ready"
+			if !w.Ready {
+				state = "not ready: " + w.Why
+			}
+			fmt.Printf("%s key %s on %s as %s for %s, asked by %s: %s (%s)\n", r.ID, r.Key, strings.Join(r.Hosts, ","), r.User,
+				time.Duration(r.Seconds)*time.Second, r.Agent, r.Reason, state)
+		}
+	case "approve":
+		w := find(arg())
+		check(p.Approve(&w.Request, int64(*dur/time.Second)))
+	case "deny":
+		w := find(arg())
+		check(p.Deny(&w.Request))
+	case "forge":
+		// What the app must never do, and what the signer must not take: Face ID's signature
+		// for a denial, sent as an approval.
+		w := find(arg())
+		ch, err := p.Challenge(&w.Request, 0, true)
+		check(err)
+		d, err := p.Decision(&w.Request, ch)
+		check(err)
+		check(p.Call("approve", d, nil))
+	case "push":
+		// The address Apple would have given the app. "off": the person turned notifications off.
+		if a := arg(); a == "off" {
+			check(p.Push("", ""))
+		} else {
+			check(p.Push(a, wire.PushSandbox))
+		}
+	case "remove":
+		check(p.Remove())
+	default:
+		flag.Usage()
+		os.Exit(2)
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testphone:", err)
+		os.Exit(1)
+	}
+}

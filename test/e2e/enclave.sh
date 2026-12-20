@@ -40,6 +40,11 @@ export SECONDKEY_AGENT_SOCK=$W/run/agent.sock
 # address only on this machine.
 STS_PORT=${SK_STS_PORT:-8467}
 export SECONDKEY_TEST_AWS_STS=http://127.0.0.1:$STS_PORT
+# What stands in for the relay and for Apple in the section on the iPhone: the relay's own code,
+# run here in Node (relay/test/serve.mjs), which writes each notification it would have sent to a
+# file. Without Node the relay is off and no phone is woken. The real relay is never called.
+RELAY_PORT=${SK_RELAY_PORT:-8468}
+RELAY=off
 AH=$W/agent-home   # the local agent's own home
 PIDS=()
 
@@ -117,8 +122,13 @@ unlock() {
 echo "Building..."
 rm -rf "$W"; mkdir -p "$W/state" "$W/run" "$W/sshd" "$BIN"
 chmod 700 "$W" "$W/state"
-(cd ../.. && go build -o bin/secondkey ./cmd/secondkey && go build -o bin/testkey ./test/e2e/testkey &&
+(cd ../.. && go build -o bin/secondkey ./cmd/secondkey && go build -o bin/testkey ./test/e2e/testkey && go build -o bin/testphone ./test/e2e/testphone &&
   swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave) || exit 1
+
+if command -v node >/dev/null; then
+  node ../../relay/test/serve.mjs "$RELAY_PORT" "$W/apple.jsonl" >"$W/relay.log" 2>&1 & PIDS+=($!)
+  RELAY=http://127.0.0.1:$RELAY_PORT
+fi
 
 "$SK" admin init >/dev/null || exit 1
 PUB=$(SECONDKEY_HOME=$AH "$SK" agent-init --broker "$URL" --name mac 2>/dev/null | sed -n 's/^pubkey *= *"\(.*\)"/\1/p')
@@ -133,6 +143,7 @@ policy() { # [extra text]
 [broker]
 public_url  = "$URL"
 pending_ttl = "60s"
+relay       = "$RELAY"
 
 [audit]
 local_only = true
@@ -144,6 +155,8 @@ name = "tester"
 name             = "mac"
 pubkey           = "$PUB"
 source_addresses = ["127.0.0.1"]
+# This script asks more often in one hour than the usual limit of 30 allows.
+max_per_hour     = 80
 
 [[host]]
 name    = "box"
@@ -265,7 +278,7 @@ if [ -z "${TK_NOBOX:-}" ]; then
   says    "the Passkeys page says the passkey holds a copy"  "holds a copy for fleet" page /passkeys
 else
   says    "a passkey that cannot hold a password cannot take the half" "cannot hold a password" tk handover fleet
-  says    "the first page says the password is in two halves" "The Mac keeps one, the broker the other" page /
+  says    "the first page says the password is in two halves" "The Mac keeps one. The other is kept by the broker" page /
 fi
 refused "a second create does not replace the key"         "$SK" key create fleet
 
@@ -335,7 +348,7 @@ if until_ok 10 sh -c "'$BIN/testkey' --url '$URL' --key '$W/testkey.json' get /p
 section "Unlocking with a passkey approval"
 cp "$AH/keys/fleet.half" "$W/half.before"
 unlock fleet --for "${UNLOCK_FOR:-25s}" --reason "testing the enclave key" || exit 1
-says    "the first page shows it as a key request"         "Unlock key" page "/?r=$ID"
+says    "the first page shows it as a key request"         "Unlock request" page "/?r=$ID"
 says    "it offers to allow fewer servers"                 "Untick servers to allow fewer" page /
 says    "it says only the program that asked may use the key" "and the programs it starts can use the key" page "/?r=$ID"
 says    "the key's agent is shown as online"               "mac is online" page /
@@ -392,7 +405,7 @@ says    "with no terminal, it wants a reason"              "needs a reason" "$SK
 WRAP_PID=$!
 ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
 if [ -n "$ID" ]; then ok "a locked key makes it ask for an unlock"; else bad "no request was made"; cat "$W/sshwrap.err"; fi
-says    "for the one server named"                         '<p class="hosts">box</p>' page /
+says    "for the one server named"                         'on <b class="mono">box</b>' page /
 says    "it says what it asked for, within the key's limit" "Asking to unlock it for box only, for 10m" cat "$W/sshwrap.err"
 tk approve "$ID" >/dev/null; wait "$WRAP_PID"
 prints  "after the approval it connects, with ssh's own options" "$ME" cat "$W/sshwrap.out"
@@ -453,7 +466,7 @@ refused "status shows the key locked again"                sh -c "'$SK' status |
 section "An unlock for one server only"
 N2=$(grep -c 'Accepted publickey' "$W/sshd/log2" || true)
 unlock fleet --hosts box --for 2m --reason "only box" || exit 1
-says    "the request names the one server"                 '<p class="hosts">box</p>' page /
+says    "the request names the one server"                 'on <b class="mono">box</b>' page /
 tk approve "$ID" >/dev/null; wait "$REQ_PID"
 prints  "ssh to the server it is for works"                "$ME" login id -un
 says    "ssh to the key's other server is refused"         "Permission denied" "${SSH[@]}" box2 true
@@ -610,6 +623,109 @@ rm -f "$SECONDKEY_AGENT_SOCK"
 start_agent
 if until_ok 20 shown_locked; then ok "the agent that starts next gives it back within seconds"; else bad "the page still shows the key unlocked, and nothing holds it"; tail -5 "$W/agent.log"; fi
 says    "and its log says why"                             "this agent does not hold it" cat "$W/agent.log"
+
+section "An iPhone that approves with Face ID"
+# The app is closed, so a software phone stands in for it: it speaks what the app speaks, with
+# keys in a file where the app's are in the phone's chip behind Face ID.
+tp() { "$BIN/testphone" --phone "$W/testphone.json" "$@"; }
+accept_all() { "$SK" admin approver export > "$AH/approvers.json.new" && chmod 600 "$AH/approvers.json.new" && mv "$AH/approvers.json.new" "$AH/approvers.json"; }
+says    "the console shows a pairing code to scan"         "scan this code within ten minutes" "$SK" admin phone add ipad
+works   "a code nobody scanned is taken back"              "$SK" admin phone remove ipad
+PLINK=$("$SK" admin phone add iphone --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"])')
+PHCODE=$(tp pair "$PLINK" 2>"$W/err")
+if [ -n "$PHCODE" ]; then ok "the phone that scans it pairs, and shows a code"; else bad "the phone did not pair"; cat "$W/err"; fi
+refused "the pairing code works once"                      "$BIN/testphone" --phone "$W/testphone2.json" pair "$PLINK"
+says    "the console lists the phone with the same code"   "$PHCODE  waits for a passkey" "$SK" admin phone list
+says    "the phone is told that no passkey allowed it yet" "waits for a passkey" tp status
+says    "the Passkeys page asks to allow it, with its code" "data-act=\"allow_phone\" data-code=\"$PHCODE\"" tk get /passkeys
+unlock fleet --for 1m --reason "before a passkey allowed the phone" || exit 1
+prints  "until then the phone is told of no request"       "" tp list
+refused "and approves none"                                tp approve "$ID"
+refused "the page cannot allow it under another code"      tk --code 0000-0000 allowphone iphone
+works   "the approver allows the phone with the passkey"   tk --code "$PHCODE" allowphone iphone
+says    "now the phone is told of the request, as asked"   "$ID key fleet on box,box2 as $ME for 1m0s, asked by mac: before a passkey allowed the phone" tp list
+says    "the console says who allowed it"                  "allowed by tester" "$SK" admin phone list
+if [ -z "${TK_NOBOX:-}" ]; then
+  says    "a key kept only with passkeys is not ready for it yet" "not ready" tp list
+  refused "so the phone cannot approve this one"           tp approve "$ID"
+fi
+works   "the Mac accepts the phone, by its code"           accept_all
+says    "trust list shows the phone's code"                "$PHCODE" trust list
+says    "status says Face ID on the phone unlocks here"    "Face ID on iphone $PHCODE" "$SK" status
+works   "a passkey approves this one"                      tk approve "$ID"
+wait "$REQ_PID"
+if [ -z "${TK_NOBOX:-}" ]; then
+  if until_ok 10 state_key "assert 'iphone' in k['phone_copies']"; then ok "while unlocked, the agent locked a copy of the new half to the phone"; else bad "no copy for the phone"; tail -3 "$W/agent.log"; fi
+  says    "the audit log says the phone got a copy"        '"phones":["iphone"]' cat "$W/state/audit.log"
+fi
+"$SK" lock fleet >/dev/null
+# The app asks to be told when a request waits: it says where Apple reaches this phone.
+works   "the app says where Apple reaches the phone"       tp push "$(printf 'ab%.0s' $(seq 32))"
+says    "the console says the phone is told of requests"   "told when a request waits" "$SK" admin phone list
+unlock fleet --for 1m --reason "approved with Face ID" || exit 1
+says    "the next request is ready for the phone"          "approved with Face ID (ready)" tp list
+if [ "$RELAY" != off ]; then
+  if until_ok 5 grep -qF '"body":"A request is waiting for your approval."' "$W/apple.jsonl"; then ok "the relay has Apple tell the phone that a request waits"
+  else bad "no notification reached the stand-in for Apple"; tail -3 "$W/serve.log" "$W/relay.log"; fi
+  # Not the key, the reason, the phone's name, the user or the request's id. (The servers are
+  # box and box2, which Apple's own "sandbox" would match.)
+  if grep -qE "fleet|approved with|iphone|$ME|$ID" "$W/apple.jsonl"; then bad "the notification says something of the request"; cat "$W/apple.jsonl"
+  else ok "in the relay's fixed words, with nothing of the request"; fi
+  says  "notify lists the app on the phone"                "the SecondKey app on iphone" "$SK" notify
+fi
+refused "Face ID's signature to deny does not approve"     tp forge "$ID"
+works   "ssh is still refused"                             denied
+works   "the phone approves with Face ID"                  tp approve "$ID"
+wait "$REQ_PID"
+says    "unlock reports the key unlocked"                  "is unlocked for" cat "$W/unlock.out"
+prints  "and ssh logs in"                                  "$ME" login id -un
+says    "the audit log says Face ID on the phone approved" '"approver":"Face ID on iphone"' cat "$W/state/audit.log"
+says    "with the phone's code and its signature"          "\"face_id\":\"$PHCODE\"" cat "$W/state/audit.log"
+says    "the first page says who approved"                 "Face ID on iphone" page /
+"$SK" lock fleet >/dev/null
+if [ "$RELAY" != off ]; then
+  # A phone that cannot reach the Mac's own address, as one with no Tailscale: every call of
+  # tpr goes to the relay, which runs here in Node, and the address it has for the Mac is dead.
+  tpr() { "$BIN/testphone" --phone "$W/testphone.json" --relay --url http://127.0.0.1:9 "$@"; }
+  says  "the phone is told of the way through the relay"   "relay $RELAY mailbox" tp status
+  if until_ok 10 tpr status; then ok "through the relay alone, the phone reaches the Mac"; else bad "no call got through the relay"; tpr status; tail -3 "$W/serve.log" "$W/relay.log"; fi
+  refused "the Mac's own address is indeed dead for it"    "$BIN/testphone" --phone "$W/testphone.json" --url http://127.0.0.1:9 status
+  if until_ok 10 sh -c "'$SK' admin phone list | grep -qF 'Through the relay: connected'"; then ok "the console says the relay is connected"; else bad "the console does not say the relay is connected"; "$SK" admin phone list; fi
+  unlock fleet --for 1m --reason "approved through the relay" || exit 1
+  says  "the phone is told of a request there"             "approved through the relay (ready)" tpr list
+  works "and approves it with Face ID there"               tpr approve "$ID"
+  wait "$REQ_PID"
+  says  "unlock reports the key unlocked"                  "is unlocked for" cat "$W/unlock.out"
+  prints "and ssh logs in"                                 "$ME" login id -un
+  "$SK" lock fleet >/dev/null
+  if grep -qE "fleet|approved through|iphone|$ME" "$W/relay.log"; then bad "the relay wrote something of a call"; cat "$W/relay.log"; else ok "the relay learnt nothing of the request it carried"; fi
+  says  "the console turns the way through the relay off"  "no longer connects to the relay" "$SK" admin phone reach off
+  if until_fails 10 tpr status; then ok "then the relay carries nothing to this Mac"; else bad "a call still got through the relay"; fi
+  says  "the phone still reaches the Mac at its own address, and is told the other way is gone" "no relay" tp status
+  says  "the console says it is off"                       "Through the relay: off" "$SK" admin phone list
+  says  "and on again"                                     "reaches this Mac through the relay" "$SK" admin phone reach on
+  says  "the phone is told of it again"                    "relay $RELAY mailbox" tp status
+  if until_ok 10 tpr status; then ok "and reaches the Mac through the relay again"; else bad "no call got through the relay after it was turned on again"; tail -3 "$W/serve.log"; fi
+fi
+# For any program, so that no other request here is one that was denied before.
+unlock fleet --scope any --for 1m --reason "denied with Face ID" || exit 1
+works   "the phone denies with Face ID"                    tp deny "$ID"
+wait "$REQ_PID"
+prints  "a denied unlock exits with status 3"              "3" echo $?
+works   "and the key stays locked"                         denied
+works   "the app turns its notifications off"              tp push off
+says    "and the console says the phone is not told"       "not told of requests" "$SK" admin phone list
+# The Mac takes nobody's word: a phone the broker has, and this Mac's list has not, unlocks nothing.
+works   "the phone is taken off the Mac's own list"        accept_passkeys
+unlock fleet --for 1m --reason "a phone this Mac does not accept" || exit 1
+works   "the broker takes the phone's approval"            tp approve "$ID"
+wait "$REQ_PID"
+says    "the Mac refuses it: the phone is not on its list" "Face ID on an iPhone, that this Mac does not accept" cat "$W/unlock.out"
+works   "and ssh is refused"                               denied
+if until_ok 5 grep -q '"reason":"unknown"' "$W/state/audit.log"; then ok "the audit log says the Mac refused, and why"; else bad "no unlock_refused for the phone in the audit log"; tail -3 "$W/agent.log"; fi
+says    "the console takes the phone away"                 "approves nothing at this broker any more" "$SK" admin phone remove iphone
+refused "after that its calls are refused"                 tp status
+says    "and no phone is paired"                           "No phone is paired" "$SK" admin phone list
 
 section "Deny, lock and limits"
 unlock fleet --reason "to be denied" || exit 1

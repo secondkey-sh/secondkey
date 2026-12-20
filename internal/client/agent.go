@@ -696,7 +696,11 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	if err != nil && ok.Mac != nil {
 		// A key kept with passkeys, approved on another Mac: the copy this agent locked to
 		// that Mac's Touch ID, opened with what its chip answered.
-		got, err = a.openMacCopy(p, ok.Mac, v.Grant.Answer, box)
+		got, err = a.openMacCopy(p, ok.Mac.BoxKey, v.Grant.Answer, box)
+	}
+	if err != nil && ok.Phone != nil {
+		// The same, approved with Face ID on a phone: the copy locked to the phone's box key.
+		got, err = a.openMacCopy(p, ok.Phone.BoxKey, v.Grant.Answer, box)
 	}
 	if err != nil && ok.Approver == TouchIDApprover {
 		// A key kept with passkeys: the copy this agent locked to the Mac's Touch ID, opened
@@ -818,7 +822,7 @@ func (a *KeyAgent) resplit(h *heldKey) {
 	if list != nil {
 		touch = list.Local
 	}
-	if err := a.c.Resplit(h.name, h.grant, password, touch, usableMacs(list)); err != nil {
+	if err := a.c.Resplit(h.name, h.grant, password, touch, usableMacs(list), usablePhones(list)); err != nil {
 		a.logf("key %s: kept its halves as they were: %v", h.name, err)
 		return
 	}
@@ -1637,6 +1641,9 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 			}
 			for _, m := range usableMacs(list) {
 				out.Accepts = append(out.Accepts, AcceptedPasskey{Approver: wire.MacApprover(m.Agent), Code: m.Code})
+			}
+			for _, p := range usablePhones(list) {
+				out.Accepts = append(out.Accepts, AcceptedPasskey{Approver: wire.PhoneApprover(p.Name), Code: p.Code})
 			}
 		}
 		out.TouchID = a.touchIDStatus()

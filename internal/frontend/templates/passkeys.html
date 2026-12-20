@@ -54,6 +54,33 @@
   {{end}}
 </section>
 {{end}}
+{{if .V.Phones}}
+<section>
+  <h2 class="section">Face ID on the iPhone</h2>
+  {{range .V.Phones}}
+  <article class="card" data-card data-id="{{.Name}}">
+    <header><h2><b>{{.Name}}</b></h2>{{if .Allowed}}<span class="tag mode-command">allowed</span>{{end}}</header>
+    {{if .Allowed}}
+    <p class="hint">Face ID in the SecondKey app on this iPhone can approve unlocks of the keys of a Mac that accepts it. Code <span class="fp">{{.Code}}</span>, allowed by {{.AllowedBy}}. A key kept only with passkeys needs a passkey once more, at its next unlock, before the phone can approve it.</p>
+    <p class="hint">{{if .Notifies}}The app is told when an unlock waits: a notification with fixed words, sent through Apple by the SecondKey relay, which is told nothing of the request.{{else}}The app is not told when an unlock waits. To be told, turn notifications on in the app's settings.{{end}}</p>
+    <p class="hint">A Mac accepts it only when you say so there: run <code>sudo secondkey trust add</code> on that Mac and compare this code. The app is not open source. It is trusted to show the request it signs; the Mac still checks every approval against the request it made.</p>
+    <details class="more"><summary>Remove</summary>
+      <p class="hint">Face ID on this phone stops approving at once. On the Mac, also run <code>sudo secondkey trust remove {{.Code}}</code>, so the Mac drops it from its own list.</p>
+      <div class="actions"><button class="danger" type="button" data-act="remove_phone" data-code="{{.Code}}">Remove with passkey</button></div>
+    </details>
+    {{else}}
+    <p class="means">The SecondKey app on an iPhone asks to approve unlocks with Face ID. Its code is <span class="fp">{{.Code}}</span>.</p>
+    <p class="hint">Allow only if the app on your iPhone shows this same code and you just paired it at the Mac. Anyone whose face opens that phone could then approve unlocks of the keys of any Mac of yours that accepts it, for as long as asked, on all the servers asked for. Paired <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time>.</p>
+    <div class="actions">
+      <button class="primary" type="button" data-act="allow_phone" data-code="{{.Code}}">Allow with passkey</button>
+      <button type="button" data-act="remove_phone" data-code="{{.Code}}">Refuse with passkey</button>
+    </div>
+    {{end}}
+    <p class="status" role="status"></p>
+  </article>
+  {{end}}
+</section>
+{{end}}
 <section>
   <h2 class="section">Notifications on this phone</h2>
   <article class="card" data-card data-push-key="{{.V.PushKey}}">

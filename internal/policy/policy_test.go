@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 const good = `
@@ -142,5 +144,45 @@ func TestNotifySettings(t *testing.T) {
 		if _, err := load(t, text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want an error mentioning %q", n, err, want)
 		}
+	}
+}
+
+func TestTheRelayIsTheUsualOneUnlessThePolicyNamesAnotherOrTurnsItOff(t *testing.T) {
+	with := func(line string) string { return strings.Replace(good, "[broker]\n", "[broker]\n"+line+"\n", 1) }
+	p, err := load(t, good)
+	if err != nil || p.Broker.Relay != wire.DefaultRelay {
+		t.Fatalf("relay %q, %v", p.Broker.Relay, err)
+	}
+	if p, err = load(t, with(`relay = "off"`)); err != nil || p.Broker.Relay != "" {
+		t.Fatalf(`relay = "off" gives %q, %v`, p.Broker.Relay, err)
+	}
+	if p, err = load(t, with(`relay = "https://relay.example.com/"`)); err != nil || p.Broker.Relay != "https://relay.example.com" {
+		t.Fatalf("relay %q, %v", p.Broker.Relay, err)
+	}
+	if p, err = load(t, with(`relay = "http://127.0.0.1:8787"`)); err != nil || p.Broker.Relay != "http://127.0.0.1:8787" {
+		t.Fatalf("relay %q, %v", p.Broker.Relay, err)
+	}
+	for _, bad := range []string{"http://relay.example.com", "relay.example.com", "https://relay.example.com/v1/wake", "https://user@relay.example.com", "https://relay.example.com?x=1", "none"} {
+		if _, err := load(t, with(`relay = "`+bad+`"`)); err == nil {
+			t.Errorf("relay = %q was taken", bad)
+		}
+	}
+}
+
+func TestTheMailboxIsOnUnlessThePolicyOrTheRelayIsTurnedOff(t *testing.T) {
+	with := func(lines string) string { return strings.Replace(good, "[broker]\n", "[broker]\n"+lines+"\n", 1) }
+	for lines, want := range map[string]string{
+		"":                                  "on",
+		`mailbox = "on"`:                    "on",
+		`mailbox = "off"`:                   "off",
+		`relay = "off"`:                     "off",
+		"relay = \"off\"\nmailbox = \"on\"": "off",
+	} {
+		if p, err := load(t, with(lines)); err != nil || p.Broker.Mailbox != want {
+			t.Errorf("%q: mailbox %q, %v, want %q", lines, p.Broker.Mailbox, err, want)
+		}
+	}
+	if _, err := load(t, with(`mailbox = "sometimes"`)); err == nil {
+		t.Error(`mailbox = "sometimes" was taken`)
 	}
 }

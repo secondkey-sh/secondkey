@@ -81,6 +81,9 @@ func LoadTrust(home string) (*wire.TrustList, error) {
 	if err := checkMacs(TrustPath(home), &list); err != nil {
 		return nil, err
 	}
+	if err := checkPhones(TrustPath(home), &list); err != nil {
+		return nil, err
+	}
 	return &list, nil
 }
 
@@ -164,6 +167,8 @@ type Approved struct {
 	Opened bool
 	// Mac: the approval is by Touch ID on this other Mac, from the list.
 	Mac *wire.TrustedMac
+	// Phone: the approval is by Face ID on this phone, from the list.
+	Phone *wire.TrustedPhone
 	// Mark names this one approval: the hash of what the passkey signed. It stays the same
 	// whatever id the broker gives the grant, and however the signature is re-encoded.
 	Mark string
@@ -277,16 +282,29 @@ func CheckApproval(list *wire.TrustList, proof *wire.Proof, now time.Time, k *As
 				mac = &list.Macs[i]
 			}
 		}
-		if mac == nil {
-			return nil, refusal(wire.RefusedUnknown, "the approval was signed with a Touch ID key this Mac has not allowed")
+		phone := phoneWithKey(list, proof.Local.PublicKey)
+		switch {
+		case mac != nil:
+			if err := CheckTouchIDAllowed(list, mac.Agent, mac.PublicKey, mac.BoxKey, mac.Proof); err != nil {
+				return nil, refusal(wire.RefusedUnknown, "the approval was signed with Touch ID on the Mac %s, which no passkey on this Mac's list allows any more", mac.Agent)
+			}
+			if err := wire.VerifyTouchID(mac.PublicKey, proof.Nonce, proof.Intent, proof.Local.Signature); err != nil {
+				return nil, refusal(wire.RefusedSignature, "%v", err)
+			}
+			out = &Approved{Approver: wire.MacApprover(mac.Agent), Code: wire.TouchIDCode(mac.PublicKey, mac.BoxKey), Mark: approvalMark(proof, ""), Mac: mac}
+		case phone != nil:
+			// Face ID on a phone: its keys are on this Mac's list, and a passkey on the list
+			// allowed them (see phones.go).
+			if err := CheckPhoneAllowed(list, phone.Name, phone.PublicKey, phone.BoxKey, phone.Proof); err != nil {
+				return nil, refusal(wire.RefusedUnknown, "the approval was signed with Face ID on the phone %s, which no passkey on this Mac's list allows any more", phone.Name)
+			}
+			if err := wire.VerifyTouchID(phone.PublicKey, proof.Nonce, proof.Intent, proof.Local.Signature); err != nil {
+				return nil, refusal(wire.RefusedSignature, "the Face ID signature does not check")
+			}
+			out = &Approved{Approver: wire.PhoneApprover(phone.Name), Code: phone.Code, Mark: approvalMark(proof, ""), Phone: phone}
+		default:
+			return nil, refusal(wire.RefusedUnknown, "the approval was signed with a Touch ID or Face ID key this Mac has not allowed")
 		}
-		if err := CheckTouchIDAllowed(list, mac.Agent, mac.PublicKey, mac.BoxKey, mac.Proof); err != nil {
-			return nil, refusal(wire.RefusedUnknown, "the approval was signed with Touch ID on the Mac %s, which no passkey on this Mac's list allows any more", mac.Agent)
-		}
-		if err := wire.VerifyTouchID(mac.PublicKey, proof.Nonce, proof.Intent, proof.Local.Signature); err != nil {
-			return nil, refusal(wire.RefusedSignature, "%v", err)
-		}
-		out = &Approved{Approver: wire.MacApprover(mac.Agent), Code: wire.TouchIDCode(mac.PublicKey, mac.BoxKey), Mark: approvalMark(proof, ""), Mac: mac}
 	} else if proof.Local != nil {
 		// Touch ID on this Mac, with the key a passkey on the list allowed (see touchid.go).
 		if err := wire.VerifyTouchID(list.Local.PublicKey, proof.Nonce, proof.Intent, proof.Local.Signature); err != nil {
@@ -387,6 +405,12 @@ func refusedText(home string, r *Refusal) string {
 	case wire.RefusedNoList:
 		return "this Mac has no list of passkeys it accepts approvals from, so it unlocks nothing. At the Mac, run: " + add + "  and compare each code with the phone"
 	case wire.RefusedUnknown:
+		if strings.Contains(r.Why, "Face ID on the phone") {
+			return "the approval was made with Face ID on an iPhone that this Mac no longer accepts, so the key stays locked: the passkey that allowed it is off this Mac's list. If the phone is yours, allow it again on the Passkeys page, then run here: " + add + "  and compare its code with the one its SecondKey app shows"
+		}
+		if strings.Contains(r.Why, "Touch ID or Face ID") {
+			return "the approval was made with Touch ID on a Mac, or Face ID on an iPhone, that this Mac does not accept, so the key stays locked. If it is yours, run here: " + add + "  and compare its code with the one its SecondKey app shows. If it is not, somebody else approved this unlock: look at the Passkeys page"
+		}
 		if strings.Contains(r.Why, "Touch ID") {
 			return "the approval was made with Touch ID on a Mac that this Mac does not accept, so the key stays locked. If that Mac is yours, run here: " + add + "  and compare its code with the one its SecondKey app shows in Settings. If it is not, somebody else approved this unlock: look at the Passkeys page"
 		}

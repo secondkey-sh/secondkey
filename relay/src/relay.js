@@ -1,0 +1,267 @@
+// The SecondKey relay: it wakes an iPhone that has the SecondKey app, when a broker says a
+// request waits there. It runs as a Cloudflare Worker, and holds the one thing a broker on
+// somebody's Mac cannot: the key Apple takes notifications for the app from.
+//
+// It also carries the app's sealed calls to a Mac that no address reaches, and the sealed
+// answers back (mailbox.js). It can read none of them.
+//
+// It is not trusted, and is built so that it need not be:
+//
+//   - It is told nothing of a request. A call names a phone's push address and one of the kinds
+//     below, and that is all it takes.
+//   - Every word of a notification is written here. A caller picks a kind, never a text, so a
+//     broker that was taken over cannot use the relay to tell a person anything of its own.
+//   - A notification approves nothing. The app shows only what the signer sealed to it, and an
+//     approval is Face ID's signature, checked by the signer and again by the Mac that asked.
+//     Whoever holds this relay, or its key, can send a phone a false "a request is waiting"
+//     and can hold a true one back. Neither unlocks anything.
+//
+// Anybody who knows a phone's push address can ask for a notification to it. The address is 32
+// random bytes that only the phone and its own broker have; the limits below keep a caller who
+// has one from doing more than annoy.
+
+import { MAILBOX, MAX_FRAME, checkPass } from "./mailbox.js";
+
+export { Mailbox } from "./mailbox.js";
+
+// KINDS is everything this relay can say.
+export const KINDS = {
+  request: {
+    title: "SecondKey",
+    body: "A request is waiting for your approval.",
+    collapse: "request",
+    // As long as a request waits: a phone that was off is not told of one long gone.
+    keep: 600,
+  },
+  test: {
+    title: "SecondKey test",
+    body: "Notifications from your Mac reach this iPhone.",
+    collapse: "test",
+    keep: 60,
+  },
+};
+
+const APPLE = {
+  production: "https://api.push.apple.com",
+  sandbox: "https://api.sandbox.push.apple.com",
+};
+
+// An address Apple gives a device: 32 bytes today, and Apple says it may grow.
+const ADDRESS = /^[0-9a-f]{64,200}$/;
+
+const MAX_BODY = 1024;
+
+// Apple wants a provider's token renewed no more often than every twenty minutes and no less
+// often than every hour.
+const TOKEN_FOR = 40 * 60;
+
+let cached = { token: "", made: 0, for: "" };
+
+function json(status, body) {
+  return new Response(JSON.stringify(body) + "\n", {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// providerToken signs the token Apple asks of a sender: who it is and when it was made, under
+// the push key. The key is read from the Worker's secret and never leaves it.
+export async function providerToken(env, now) {
+  // The key is part of the name, so a new key is never answered with the old key's token.
+  const who = env.APNS_TEAM_ID + "/" + env.APNS_KEY_ID + "/" + env.APNS_KEY;
+  if (cached.token && cached.for === who && now - cached.made < TOKEN_FOR && now >= cached.made) {
+    return cached.token;
+  }
+  const pem = String(env.APNS_KEY || "").replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const text = new TextEncoder();
+  const head = b64url(text.encode(JSON.stringify({ alg: "ES256", kid: env.APNS_KEY_ID })));
+  const claims = b64url(text.encode(JSON.stringify({ iss: env.APNS_TEAM_ID, iat: now })));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, text.encode(head + "." + claims));
+  cached = { token: head + "." + claims + "." + b64url(sig), made: now, for: who };
+  return cached.token;
+}
+
+function configured(env) {
+  return Boolean(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_TOPIC);
+}
+
+// Apple's reasons that mean the address will never work again, so the broker should forget it.
+const GONE = new Set(["BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "ExpiredToken"]);
+
+// limited says whether a caller has asked too often. The limiter is Cloudflare's, when the
+// Worker has one; without it (a test, a self-hosted copy) nothing is limited.
+async function limited(limiter, key) {
+  if (!limiter) return false;
+  try {
+    return !(await limiter.limit({ key })).success;
+  } catch {
+    return false;
+  }
+}
+
+async function wake(request, env, deps) {
+  if (!configured(env)) {
+    return json(503, { error: "this relay has no push key yet" });
+  }
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) {
+    return json(413, { error: "the call is too long" });
+  }
+  let ask;
+  try {
+    ask = JSON.parse(raw);
+  } catch {
+    return json(400, { error: "the call is not JSON" });
+  }
+  const names = ask && typeof ask === "object" && !Array.isArray(ask) ? Object.keys(ask) : null;
+  if (!names || names.some((n) => n !== "address" && n !== "env" && n !== "kind")) {
+    // Nothing else is taken, so nothing else can be carried.
+    return json(400, { error: "a call names an address, an env and a kind, and nothing else" });
+  }
+  if (typeof ask.address !== "string" || !ADDRESS.test(ask.address)) {
+    return json(400, { error: "that is not a push address" });
+  }
+  if (typeof ask.env !== "string" || !Object.hasOwn(APPLE, ask.env)) {
+    return json(400, { error: "env is production or sandbox" });
+  }
+  const apple = APPLE[ask.env];
+  const kind = ask.kind === undefined ? "request" : ask.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(KINDS, kind)) {
+    return json(400, { error: "kind is request or test" });
+  }
+  const from = request.headers.get("cf-connecting-ip") || "unknown";
+  if ((await limited(env.PER_PHONE, ask.address)) || (await limited(env.PER_CALLER, from))) {
+    return json(429, { error: "too many notifications; try again in a minute" });
+  }
+
+  const say = KINDS[kind];
+  const now = Math.floor(deps.now() / 1000);
+  const payload = {
+    aps: { alert: { title: say.title, body: say.body }, sound: "default", "thread-id": "secondkey" },
+  };
+  let res;
+  try {
+    res = await deps.fetch(apple + "/3/device/" + ask.address, {
+      method: "POST",
+      headers: {
+        authorization: "bearer " + (await providerToken(env, now)),
+        "apns-topic": env.APNS_TOPIC,
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        "apns-expiration": String(now + say.keep),
+        "apns-collapse-id": say.collapse,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    return json(502, { error: "Apple could not be reached: " + String((e && e.message) || e) });
+  }
+  if (res.status === 200) {
+    return json(200, { sent: true });
+  }
+  let reason = "";
+  try {
+    reason = String((await res.json()).reason || "");
+  } catch {
+    // Apple answered with no reason.
+  }
+  // Apple's reasons are a fixed list of words; anything else is not passed on.
+  if (!/^[A-Za-z]{1,64}$/.test(reason)) reason = "";
+  if (res.status === 410 || GONE.has(reason)) {
+    return json(410, { error: "this iPhone no longer takes notifications at that address", gone: true, reason });
+  }
+  if (res.status === 403 || reason === "InvalidProviderToken" || reason === "ExpiredProviderToken") {
+    // The next call signs a new token.
+    cached = { token: "", made: 0, for: "" };
+  }
+  return json(502, { error: "Apple refused the notification", reason, apple: res.status });
+}
+
+// mailbox answers a call to one Mac's mailbox: the Mac's own, to listen, or a phone's frame.
+// What a mailbox does is in mailbox.js; here is who may reach it, and how often.
+async function mailbox(request, env, deps, id, listen) {
+  if (!MAILBOX.test(id)) {
+    return json(404, { error: "nothing is here" });
+  }
+  if (!env.MAILBOX) {
+    return json(503, { error: "this relay carries no calls" });
+  }
+  const from = request.headers.get("cf-connecting-ip") || "unknown";
+  const box = env.MAILBOX.get(env.MAILBOX.idFromName(id));
+  if (listen) {
+    if (request.method !== "GET" || (request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
+      return json(426, { error: "a Mac listens here over a WebSocket" });
+    }
+    const pass = (request.headers.get("authorization") || "").replace(/^bearer /i, "");
+    const why = await checkPass(id, pass, Math.floor(deps.now() / 1000));
+    if (why) {
+      return json(403, { error: why });
+    }
+    if (await limited(env.PER_CALLER, from)) {
+      return json(429, { error: "too many connections; try again in a minute" });
+    }
+    return box.fetch(request);
+  }
+  if (request.method !== "POST") {
+    return json(405, { error: "POST a frame here" });
+  }
+  if (Number(request.headers.get("content-length") || 0) > MAX_FRAME) {
+    return json(413, { error: "the frame is too long" });
+  }
+  const frame = new Uint8Array(await request.arrayBuffer());
+  if (frame.length === 0 || frame.length > MAX_FRAME) {
+    return json(frame.length ? 413 : 400, { error: frame.length ? "the frame is too long" : "the frame is missing" });
+  }
+  if ((await limited(env.PER_MAILBOX, id)) || (await limited(env.PER_CALLER, from))) {
+    return json(429, { error: "too many calls; try again in a minute" });
+  }
+  // Nothing of the phone's goes on but the frame: not its address, not its headers.
+  return box.fetch(new Request("https://mailbox/", { method: "POST", body: frame }));
+}
+
+const ABOUT = `SecondKey relay
+
+This service tells an iPhone with the SecondKey app that a request is waiting on its owner's
+Mac. It is told the phone's push address and nothing about the request, and it writes every
+word of the notification itself. A notification approves nothing.
+
+It also carries the app's calls to a Mac that the phone cannot reach by itself, and the Mac's
+answers. They are sealed between the phone and the Mac, and this service can read none.
+
+https://secondkey.secondstack.ai
+`;
+
+// handle answers one call. deps lets a test stand in for Apple and the clock.
+export async function handle(request, env, deps = {}) {
+  deps = { fetch: (...a) => fetch(...a), now: () => Date.now(), ...deps };
+  const url = new URL(request.url);
+  if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(ABOUT, { headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
+  if (url.pathname === "/v1/wake") {
+    if (request.method !== "POST") {
+      return json(405, { error: "POST a call here" });
+    }
+    return wake(request, env, deps);
+  }
+  const box = /^\/v1\/mailbox\/([^/]+)(\/listen)?$/.exec(url.pathname);
+  if (box) {
+    return mailbox(request, env, deps, box[1], Boolean(box[2]));
+  }
+  return json(404, { error: "nothing is here" });
+}
+
+export default {
+  fetch(request, env) {
+    return handle(request, env);
+  },
+};

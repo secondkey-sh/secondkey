@@ -53,6 +53,8 @@ type touchIDNonce struct {
 	ephemeral []byte
 	// dur: how long the approval is for, which intent names.
 	dur time.Duration
+	// deny: a phone's challenge to deny the request, not to approve it.
+	deny bool
 }
 
 // touchIDDuration is the time a Touch ID challenge is asked for: the request's own with no body,
@@ -65,12 +67,22 @@ func touchIDDuration(r *Req, body []byte) (time.Duration, error) {
 	if err := decodeStrict(body, &in); err != nil {
 		return 0, fmt.Errorf("bad request body: %v", err)
 	}
-	if in.Seconds == 0 {
+	d, err := shorterTime(r, in.Seconds)
+	if err != nil {
+		return 0, fmt.Errorf("Touch ID approves for %v", err)
+	}
+	return d, nil
+}
+
+// shorterTime is the time an approval without a passkey may be for: the request's own when
+// seconds is 0, or one of the shorter times the pages offer. Never longer.
+func shorterTime(r *Req, seconds int64) (time.Duration, error) {
+	if seconds == 0 {
 		return r.Duration, nil
 	}
-	d := time.Duration(in.Seconds) * time.Second
-	if in.Seconds < 0 || d > r.Duration || !slices.Contains(wire.ShorterTimes(r.Duration), d) {
-		return 0, fmt.Errorf("Touch ID approves for the time asked (%s) or one of the shorter times offered, never longer", r.Duration)
+	d := time.Duration(seconds) * time.Second
+	if seconds < 0 || d > r.Duration || !slices.Contains(wire.ShorterTimes(r.Duration), d) {
+		return 0, fmt.Errorf("the time asked (%s) or one of the shorter times offered, never longer", r.Duration)
 	}
 	return d, nil
 }

@@ -159,6 +159,8 @@ view_session      = "12h"                           # how long a passkey sign-in
 max_command_bytes = 2048                            # hard limit 16384
 read_users        = ["claude-ro"]                   # the only users `auto` may be used with
 notify            = ["ntfy", "slack"]
+# relay           = "off"                           # the service that tells the iPhone app a request waits; left out, the usual one
+# mailbox         = "off"                           # do not connect to the relay for the iPhone app's calls: the app then works only where the phone reaches public_url
 
 [notify.ntfy]
 url = "https://ntfy.example.com/secondkey-ivan"

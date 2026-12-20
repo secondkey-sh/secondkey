@@ -357,6 +357,8 @@ type TrustList struct {
 	Passkeys []TrustedPasskey `json:"passkeys"`
 	// Macs: other Macs whose Touch ID may approve this Mac's unlocks.
 	Macs []TrustedMac `json:"macs,omitempty"`
+	// Phones: iPhones whose Face ID may approve this Mac's unlocks (phone.go).
+	Phones []TrustedPhone `json:"phones,omitempty"`
 	// Local is not in the file: the local agent fills it in from its Touch ID key, once a
 	// passkey on this list has allowed that key.
 	Local *TrustedLocal `json:"-"`

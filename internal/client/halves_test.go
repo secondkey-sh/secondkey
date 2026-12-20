@@ -74,7 +74,7 @@ func TestNewHalvesAreLockedTheWayTheBrokerKeepsThem(t *testing.T) {
 	half := randomBytes(32)
 	signer, _ := sealbox.NewKey()
 	b64 := base64.StdEncoding
-	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer", Fingerprint: "SHA256:x"}, signer.PublicKey().Bytes(), "g1", half, nil, nil)
+	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer", Fingerprint: "SHA256:x"}, signer.PublicKey().Bytes(), "g1", half, nil, nil, nil)
 	if err != nil || len(body.Copies) != 0 {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestNewHalvesAreLockedTheWayTheBrokerKeepsThem(t *testing.T) {
 	p1, _ := sealbox.NewKey()
 	p2, _ := sealbox.NewKey()
 	holders := map[string]string{"aaaa": b64.EncodeToString(p1.PublicKey().Bytes()), "bbbb": b64.EncodeToString(p2.PublicKey().Bytes())}
-	body, err = c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signer.PublicKey().Bytes(), "g1", half, nil, nil)
+	body, err = c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signer.PublicKey().Bytes(), "g1", half, nil, nil, nil)
 	if err != nil || body.Sealed != "" || len(body.Copies) != 2 || body.Holders["aaaa"] != holders["aaaa"] {
 		t.Fatalf("copies for passkeys: %v %+v", err, body)
 	}
@@ -95,7 +95,7 @@ func TestNewHalvesAreLockedTheWayTheBrokerKeepsThem(t *testing.T) {
 			t.Fatalf("passkey %s cannot open its copy: %v", code, err)
 		}
 	}
-	if _, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys"}, signer.PublicKey().Bytes(), "g1", half, nil, nil); err == nil {
+	if _, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys"}, signer.PublicKey().Bytes(), "g1", half, nil, nil, nil); err == nil {
 		t.Fatal("new halves with no passkey to hold them")
 	}
 }

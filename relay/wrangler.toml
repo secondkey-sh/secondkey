@@ -1,0 +1,65 @@
+# The SecondKey relay as its author runs it: in a Cloudflare account of its own, on the free
+# plan, which refuses calls past its daily number and never bills for them.
+#
+# To run a copy of your own you need an app of your own too: Apple takes notifications for an
+# app only from a sender that holds that app's push key. Change the route, the topic and the
+# two ids, then:
+#
+#   npx wrangler deploy
+#   npx wrangler secret put APNS_KEY < AuthKey_XXXXXXXXXX.p8
+#
+# The push key is the one secret. It goes from your disk to Cloudflare with the second line and
+# is in no file here.
+# The address is https://NAME.SUBDOMAIN.workers.dev, where the subdomain is the account's.
+name = "relay"
+main = "src/relay.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# The app's bundle id, the Apple developer team, and the id of the push key (not the key).
+APNS_TOPIC = "ai.secondstack.secondkey"
+APNS_TEAM_ID = "27D969CU98"
+APNS_KEY_ID = "3R2V5QV7Z7"
+
+# At most 20 notifications a minute to one phone, and 120 calls a minute from one caller
+# (notifications asked for, frames posted and connections opened together).
+[[ratelimits]]
+name = "PER_PHONE"
+namespace_id = "7101"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+[[ratelimits]]
+name = "PER_CALLER"
+namespace_id = "7102"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+# At most 240 calls a minute to one Mac's mailbox: a phone with the app open asks every few
+# seconds, and an approval is a handful of calls.
+[[ratelimits]]
+name = "PER_MAILBOX"
+namespace_id = "7103"
+
+  [ratelimits.simple]
+  limit = 240
+  period = 60
+
+# A Mac's mailbox: one object for each Mac that listens, which sleeps while the Mac only waits.
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+# Nothing of a call is kept: no logs.
+[observability]
+enabled = false

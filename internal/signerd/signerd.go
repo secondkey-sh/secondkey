@@ -64,6 +64,13 @@ func Serve(ctx context.Context, core *signer.Core, runDir, frontendGroup string)
 			return core.HandleAPI(ctx, req.Envelope)
 		case "ui":
 			return core.HandleUI(req.Args["op"], req.Payload)
+		case "phone":
+			// A sealed frame of a paired phone. The front end cannot read it or its answer.
+			var in wire.PhoneFrame
+			if err := json.Unmarshal(req.Payload, &in); err != nil {
+				return 400, wire.ErrorBody{Error: "bad message"}
+			}
+			return core.HandlePhone(ctx, in.Frame)
 		case "config":
 			return 200, core.FrontendConfig()
 		case "alerts":
@@ -78,6 +85,22 @@ func Serve(ctx context.Context, core *signer.Core, runDir, frontendGroup string)
 			if err := core.PushGone(req.Args["id"]); err != nil {
 				return 500, wire.ErrorBody{Error: err.Error()}
 			}
+			return 200, struct{}{}
+		case "phone.push.gone":
+			// The relay said Apple no longer knows a phone's address. Not trusted, as above.
+			if err := core.PhonePushGone(req.Args["name"], req.Args["address"]); err != nil {
+				return 500, wire.ErrorBody{Error: err.Error()}
+			}
+			return 200, struct{}{}
+		case "mailbox.pass":
+			// What the front end listens at the relay with, for the iPhone app's calls, or
+			// that it is not to. The pass opens a connection for a few minutes; the key behind
+			// it stays with the signer.
+			return 200, core.MailboxPass()
+		case "mailbox.seen":
+			// Whether the front end's connection to the relay is up. Its word, for a line in
+			// the app.
+			core.MailboxSeen(req.Args["up"] == "true")
 			return 200, struct{}{}
 		case "push.result":
 			// Whether a device said it showed a notification. The front end's word: at worst a
@@ -217,6 +240,24 @@ func adminOp(core *signer.Core, req *wire.RPCRequest) (int, any) {
 			return fail(err)
 		}
 		return 200, list
+	case "phone.pair":
+		// A pairing code for a new phone. It approves nothing: the phone that scans it counts
+		// only after a passkey allowed its keys, and a Mac puts it on its own list itself.
+		p, err := core.PhonePair(a["name"], a["url"])
+		if err != nil {
+			return fail(err)
+		}
+		return 200, p
+	case "phone.list":
+		return 200, core.Phones()
+	case "phone.reach":
+		// Whether phones reach this Mac through the relay too. No secret.
+		return 200, map[string]string{"reach": core.Reach()}
+	case "phone.remove":
+		if err := core.PhoneRemove(a["name"]); err != nil {
+			return fail(err)
+		}
+		return 200, struct{}{}
 	case "approver.remove":
 		if err := core.ApproverRemove(a["name"]); err != nil {
 			return fail(err)

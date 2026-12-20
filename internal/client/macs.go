@@ -90,9 +90,10 @@ func macCopies(agent, key string, half []byte, macs []wire.TrustedMac, body *wir
 	return nil
 }
 
-// openMacCopy opens the copy another Mac's Touch ID released, with that Mac's chip's answer,
-// which came locked to this request's one-time key.
-func (a *KeyAgent) openMacCopy(p *pendingUnlock, mac *wire.TrustedMac, answer string, box []byte) ([]byte, error) {
+// openMacCopy opens the copy another Mac's Touch ID, or a phone's Face ID, released, with that
+// device's chip's answer, which came locked to this request's one-time key. boxKey is the
+// device's box key from this Mac's own list.
+func (a *KeyAgent) openMacCopy(p *pendingUnlock, boxKey []byte, answer string, box []byte) ([]byte, error) {
 	sealed, err := base64.StdEncoding.DecodeString(answer)
 	if err != nil || len(sealed) == 0 {
 		return nil, errors.New("the other Mac sent nothing that opens its copy of the key's half")
@@ -105,7 +106,7 @@ func (a *KeyAgent) openMacCopy(p *pendingUnlock, mac *wire.TrustedMac, answer st
 	if len(shared) != 32 {
 		return nil, errors.New("the other Mac sent a bad answer from its chip")
 	}
-	return sealbox.OpenP256Shared(shared, mac.BoxKey, wire.TouchIDHalfInfo(a.c.Cfg.Agent, p.key), box)
+	return sealbox.OpenP256Shared(shared, boxKey, wire.TouchIDHalfInfo(a.c.Cfg.Agent, p.key), box)
 }
 
 // link is a broker this Mac's Touch ID may approve at: the agent's own, for the other Macs of

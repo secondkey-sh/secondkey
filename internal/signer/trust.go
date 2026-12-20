@@ -126,6 +126,7 @@ func (c *Core) ApproverExport(name string) (wire.TrustList, error) {
 	sort.SliceStable(out.Passkeys, func(i, j int) bool { return out.Passkeys[i].Approver < out.Passkeys[j].Approver })
 	if name == "" {
 		out.Macs = c.macsLocked()
+		out.Phones = c.trustedPhonesLocked()
 	}
 	return out, nil
 }

@@ -54,8 +54,12 @@ type EnclaveKey struct {
 	TouchIDKey  []byte `json:"touch_id_key,omitempty"`
 	// MacCopies: the same for other Macs whose Touch ID this key's Mac accepts, by that Mac's
 	// name, each locked to that Mac's box key (MacKeys).
-	MacCopies   map[string][]byte `json:"mac_copies,omitempty"`
-	MacKeys     map[string][]byte `json:"mac_keys,omitempty"`
+	MacCopies map[string][]byte `json:"mac_copies,omitempty"`
+	MacKeys   map[string][]byte `json:"mac_keys,omitempty"`
+	// PhoneCopies: the same for the phones whose Face ID this key's Mac accepts, by the phone's
+	// name, each locked to that phone's box key (PhoneKeys).
+	PhoneCopies map[string][]byte `json:"phone_copies,omitempty"`
+	PhoneKeys   map[string][]byte `json:"phone_keys,omitempty"`
 	Created     time.Time         `json:"created"`
 	Confirmed   bool              `json:"confirmed,omitempty"`
 	ConfirmedBy string            `json:"confirmed_by,omitempty"`
@@ -442,6 +446,7 @@ func (c *Core) keyHalves(agent, name string, body []byte) (int, any) {
 		ek.Secret = half
 		ek.TouchIDCopy, ek.TouchIDKey = nil, nil
 		ek.MacCopies, ek.MacKeys = nil, nil
+		ek.PhoneCopies, ek.PhoneKeys = nil, nil
 	} else {
 		holders := c.holdersLocked(name)
 		if len(in.Copies) == 0 || len(in.Copies) != len(holders) || len(in.Holders) != len(holders) {
@@ -483,11 +488,16 @@ func (c *Core) keyHalves(agent, name string, body []byte) (int, any) {
 		if len(macNames) > 0 {
 			data["macs"] = macNames
 		}
+		phoneCopies, phoneKeys, phoneNames := c.phoneCopiesLocked(&in)
+		if len(phoneNames) > 0 {
+			data["phones"] = phoneNames
+		}
 		if err := c.log.Append("key_halves_changed", data); err != nil {
 			return 500, errBody("audit log: %v", err)
 		}
 		ek.Wrapped = copies
 		ek.MacCopies, ek.MacKeys = macCopies, macKeys
+		ek.PhoneCopies, ek.PhoneKeys = phoneCopies, phoneKeys
 		ek.TouchIDCopy, ek.TouchIDKey = touch, nil
 		if touch != nil {
 			ek.TouchIDKey = bytes.Clone(c.allowedTouchIDLocked(agent).BoxKey)

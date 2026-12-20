@@ -56,6 +56,27 @@ claude mcp add --scope user secondkey -- secondkey mcp   # let Claude Code ask t
 The [quickstart](https://secondkey.secondstack.ai) has every step and what to do when one fails. To
 build from source instead, see [Prototype](#prototype).
 
+## The iPhone app
+
+The SecondKey iPhone app approves an unlock with Face ID, with no web page and no passkey
+prompt, and works with Tailscale off on the phone. It is one more way to approve, beside your
+passkeys and a Mac's Touch ID.
+
+It is in testing on TestFlight and not in the App Store. To get it:
+
+1. Subscribe to
+   [the iPhone app testing issue](https://github.com/secondkey-sh/secondkey/issues/1). The
+   TestFlight link is posted there once Apple has reviewed the build. You send nothing: no
+   email and no Apple ID.
+2. Install SecondKey 0.11.0 or later on the Mac, with a passkey enrolled. The iPhone needs
+   iOS 17 or later.
+3. Pair: `sudo secondkey admin phone add NAME` on the Mac, scan the code in the app, compare the
+   short codes, and tap **Allow with passkey** on the Passkeys page.
+
+Problems and questions go in a new issue, not in that one, so that it stays quiet for those
+who wait for the link. The app is not open source. What it speaks and signs is: see
+[Approving on an iPhone with Face ID](docs/enclave-keys.md#approving-on-an-iphone-with-face-id).
+
 ## Documentation
 
 - [Enclave keys on a Mac](docs/enclave-keys.md): how it works, what it protects against, setup.
@@ -85,7 +106,7 @@ signatures through a socket, with plain `ssh`.
 ```
 go build -o bin/secondkey ./cmd/secondkey
 swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave
-test/e2e/enclave.sh                       # 409 checks on the real chip, no containers, no root
+test/e2e/enclave.sh                       # 525 checks on the real chip, no containers, no root
 
 sudo packaging/macos/setup.sh             # guided set-up of everything on this Mac (below)
 secondkey ssh web1                        # unlocks web1 only (30m) if locked, waits, connects
@@ -342,6 +363,24 @@ from the Mac's console. A notification's link opens the request it is about.
   the certificate makes a marker on the host before running and refuses if it is there; renewed
   certificates share the marker.
 - The **MCP server** (`secondkey mcp`), built on the official Go SDK.
+- **Approving on an iPhone with Face ID** (the broker's and the Mac's side; the app itself is
+  in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
+  app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
+  on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
+  as asked, or for a shorter time, and can deny one; nothing else. The app is not open source.
+  What it speaks and signs is: `internal/channel`, `internal/wire/phone.go` and the Swift package
+  `swift/SecondKeyProtocol`, tested against the signer, with a software phone
+  (`internal/phone/softphone`) in the app's place. Anyone whose face opens the phone can approve.
+  The app can be told when an unlock waits: the front end gives the phone's push address to the
+  relay (`relay/`, a Cloudflare Worker that holds the app's push key), which is told nothing of
+  the request and writes the notification's fixed words itself. `[broker] relay = "off"` in the
+  policy turns that off.
+  The app also works where the phone cannot reach the Mac (no Tailscale on it): the Mac keeps
+  a connection open to the relay, and the relay carries the app's sealed calls to it and the
+  sealed answers back, reading none. On once an iPhone is paired;
+  `sudo secondkey admin phone reach off` turns it off. The relay sees that a phone and the Mac
+  talk, when, and from which addresses.
+  See [Approving on an iPhone with Face ID](docs/enclave-keys.md#approving-on-an-iphone-with-face-id).
 - **Approving from another Mac**: a second Mac's Touch ID approves the first one's unlocks, once
   a passkey allowed its keys and the first Mac put them on its own list (`sudo secondkey trust
   add`, with a code to compare). The second Mac holds no key and no half. A Mac that has its own

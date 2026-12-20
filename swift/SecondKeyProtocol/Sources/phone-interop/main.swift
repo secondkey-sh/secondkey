@@ -1,0 +1,186 @@
+// A scripted phone for the open repository's test of this package against the signer
+// (internal/signer/swift_test.go). It does what the iPhone app does, with keys in memory where
+// the app's are in the Secure Enclave behind Face ID, and talks over standard input and output:
+//
+//   frame BASE64     a sealed call; the test answers "reply BASE64"
+//   say WORDS        something for the test to check
+//   wait WORD        the test does its part, then answers with any line
+//
+// It is a test tool and pairs with nothing real.
+
+import CryptoKit
+import Foundation
+#if canImport(SecondKeyProtocol)
+import SecondKeyProtocol
+#endif
+
+struct SoftSigner: SigningKey {
+    let key = P256.Signing.PrivateKey()
+    var publicKey: Data { key.publicKey.x963Representation }
+    func signature(for message: Data) throws -> Data { try key.signature(for: message).derRepresentation }
+}
+
+struct SoftBox: BoxKey {
+    let key = P256.KeyAgreement.PrivateKey()
+    var publicKey: Data { key.publicKey.x963Representation }
+    func sharedSecret(with ephemeral: Data) throws -> Data {
+        let shared = try key.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: ephemeral))
+        return shared.withUnsafeBytes { Data($0) }
+    }
+}
+
+func out(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
+func fail(_ why: String) -> Never {
+    out("fail " + why)
+    exit(1)
+}
+
+func wait(_ what: String) {
+    out("wait " + what)
+    guard readLine() != nil else { fail("the test went away at " + what) }
+}
+
+struct Transport: Error {}
+
+guard CommandLine.arguments.count == 2 else { fail("usage: phone-interop PAIRING-LINK") }
+let pairing: Pairing
+do { pairing = try Pairing(link: CommandLine.arguments[1]) } catch { fail("the pairing code was not read: \(error)") }
+out("say pairing \(pairing.name) \(pairing.endpoint.absoluteString) \(pairing.relay?.endpoint.absoluteString ?? "no-relay")")
+
+// A second way that is not whole and well-formed is no way: the mailbox goes into an address.
+let box32 = String(repeating: "0a", count: 16)
+guard RelayWay(relay: "https://relay.example.com", mailbox: box32)?.endpoint.absoluteString == "https://relay.example.com/v1/mailbox/" + box32,
+      RelayWay(relay: "https://relay.example.com/", mailbox: box32) != nil,
+      RelayWay(relay: "http://127.0.0.1:8787", mailbox: box32)?.endpoint.absoluteString == "http://127.0.0.1:8787/v1/mailbox/" + box32,
+      RelayWay(relay: "http://relay.example.com", mailbox: box32) == nil,
+      RelayWay(relay: "https://relay.example.com/v1/elsewhere", mailbox: box32) == nil,
+      RelayWay(relay: "https://relay.example.com?x=1", mailbox: box32) == nil,
+      RelayWay(relay: "https://user@relay.example.com", mailbox: box32) == nil,
+      RelayWay(relay: "relay.example.com", mailbox: box32) == nil,
+      RelayWay(relay: "", mailbox: box32) == nil,
+      RelayWay(relay: "https://relay.example.com", mailbox: "../../v1/wake") == nil,
+      RelayWay(relay: "https://relay.example.com", mailbox: box32.uppercased()) == nil,
+      RelayWay(relay: "https://relay.example.com", mailbox: box32 + "0") == nil,
+      RelayWay(relay: "https://relay.example.com", mailbox: "") == nil else { fail("a way through the relay is read wrongly") }
+
+let device = SoftSigner(), approval = SoftSigner(), box = SoftBox()
+let phone = PhoneClient(name: pairing.name, signerKey: pairing.signerKey, device: device) { frame in
+    out("frame " + frame.base64EncodedString())
+    guard let line = readLine(), line.hasPrefix("reply "), let answer = Data(base64Encoded: String(line.dropFirst(6))) else {
+        throw Transport()
+    }
+    return answer
+}
+
+/// The one request that waits.
+func waiting() async throws -> PhoneWaiting {
+    let list = try await phone.list()
+    guard list.requests.count == 1 else { fail("the phone is told of \(list.requests.count) requests, want 1") }
+    return list.requests[0]
+}
+
+func decide(_ request: PhoneRequest, seconds: Int64? = nil, deny: Bool = false) async throws {
+    let challenge = try await phone.challenge(for: request, seconds: seconds, deny: deny)
+    try await phone.send(try phone.decision(challenge, approval: approval, box: box), deny: deny)
+}
+
+do {
+    let enrolled = try await phone.enrol(token: pairing.token, approval: approval, box: box)
+    out("say code \(enrolled.code) \(approval.publicKey.base64EncodedString()) \(box.publicKey.base64EncodedString())")
+    let first = try await phone.status()
+    out("say allowed \(first.allowed) requests \(try await phone.list().requests.count) way \(first.way?.endpoint.absoluteString ?? "no-relay")")
+
+    // Where Apple delivers a notification to this phone, and then that it wants none.
+    let address = String(repeating: "5e", count: 32)
+    try await phone.push(address: address, sandbox: false)
+    out("say told \(address)")
+    try await phone.push(address: nil, sandbox: false)
+    out("say told-no-more")
+    try await phone.push(address: address, sandbox: true)
+    out("say told \(address)")
+
+    // A key whose half the signer keeps: approve for the time asked.
+    wait("allow")
+    var w = try await waiting()
+    let hex = w.request.hash.map { String(format: "%02x", $0) }.joined()
+    out("say allowed \(try await phone.status().allowed) request \(w.request.id) \(hex) ready \(w.ready) times \(w.request.times.map(String.init).joined(separator: ","))")
+    try await decide(w.request)
+    out("say approved \(w.request.id)")
+
+    // What an unlock opens is read from the signed users and server names, as internal/wire
+    // reads them: a name that only looks like an account or a namespace is a server.
+    var kind = w.request
+    func opens(_ user: String, _ hosts: [String]) -> Opens { kind.user = user; kind.hosts = hosts; return kind.opens }
+    guard w.request.opens == .servers,
+          opens("aws", ["aws-123456789012"]) == .aws(["123456789012"]),
+          opens("aws", ["aws-123456789012", "web1"]) == .servers,
+          opens("aws", ["aws-12345678901"]) == .servers,
+          opens("sign", ["sign-release", "sign-git"]) == .sign(["release", "git"]),
+          opens("sign", ["sign-"]) == .servers,
+          opens("root,sign", ["sign-release"]) == .servers,
+          opens("git", ["github"]) == .git,
+          opens("git,root", ["github"]) == .servers else { fail("what a request opens is read wrongly") }
+    kind.user = "root@web1,ubuntu@proxy,deploy@web1"
+    guard kind.usersPerServer, kind.users(on: "web1") == ["root", "deploy"], kind.users(on: "proxy") == ["ubuntu"],
+          !w.request.usersPerServer, w.request.users(on: "any") == w.request.user.split(separator: ",").map(String.init) else {
+        fail("the users of a request are read wrongly")
+    }
+
+    // A key kept only with passkeys: approve with the answer for this phone's copy.
+    wait("copy")
+    w = try await waiting()
+    try await decide(w.request)
+    out("say approved \(w.request.id) ready \(w.ready)")
+
+    wait("shorter")
+    w = try await waiting()
+    do {
+        try await decide(w.request, seconds: w.request.seconds * 2)
+        out("say ASKED-FOR-A-LONGER-TIME")
+    } catch PhoneError.notATimeOffered {
+        try await decide(w.request, seconds: w.request.times.last)
+        out("say approved \(w.request.id) for \(w.request.times.last!)")
+    }
+
+    wait("deny")
+    w = try await waiting()
+    try await decide(w.request, deny: true)
+    out("say denied \(w.request.id)")
+
+    // The test now changes the text it hands over to sign. The app must sign nothing.
+    wait("tamper")
+    w = try await waiting()
+    do {
+        try await decide(w.request)
+        out("say SIGNED-A-TEXT-THAT-IS-NOT-FOR-THE-REQUEST-SHOWN")
+    } catch PhoneError.notTheRequestShown {
+        out("say signed-nothing")
+    }
+    // And what the app shows is what it hashes: one changed fact is another hash.
+    var shown = w.request
+    shown.reason += "."
+    out("say changed-reason-changes-hash \(shown.hash != w.request.hash)")
+
+    // The test now answers with frames the signer did not seal.
+    wait("impostor")
+    do {
+        _ = try await phone.list()
+        out("say TOOK-AN-ANSWER-THAT-IS-NOT-THE-SIGNERS")
+    } catch PhoneError.notTheSigner {
+        out("say took-no-answer")
+    }
+
+    wait("remove")
+    try await phone.remove()
+    do {
+        _ = try await phone.status()
+        out("say STILL-PAIRED")
+    } catch PhoneError.refused(let status, _) {
+        out("say removed \(status)")
+    }
+} catch {
+    fail("\(error)")
+}

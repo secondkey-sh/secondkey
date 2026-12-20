@@ -191,6 +191,16 @@ func logicTests() async {
         expectEqual(TestRecord.terminalScripts.count, 0, "no window")
     }
 
+    await Tests.run("pairing an iPhone opens the command as root in a terminal, and only for a name that is one") {
+        try Phone.pair("ivans-iphone")
+        expectContains(TestRecord.terminalScripts.last, "\nsudo '\(Program.installed)' 'admin' 'phone' 'add' 'ivans-iphone'\n")
+        expectEqual(TestRecord.terminalScripts.count, 1, "one window")
+        for bad in ["", "-x", "a b", "a;id", "$(id)", "--url=http://evil", "a/b", String(repeating: "a", count: 33), "телефон"] {
+            do { try Phone.pair(bad); expect(false, "opened a terminal for \(String(reflecting: bad))") } catch {}
+        }
+        expectEqual(TestRecord.terminalScripts.count, 1, "and no window for the others")
+    }
+
     await Tests.run("Connect asks for the key's usual time, cut to its longest, for that one ssh") {
         UserDefaults.standard.set(1800, forKey: "connectSeconds")
         defer { UserDefaults.standard.removeObject(forKey: "connectSeconds") }

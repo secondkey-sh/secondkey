@@ -472,9 +472,10 @@ struct MainWindow: View {
                     Button { store.addSign() } label: { Label("Key that signs files…", systemImage: "signature") }
                     Divider()
                     Button { store.showAddPasskey = true } label: { Label("Passkey…", systemImage: "person.badge.key") }
+                    Button { store.showAddPhone = true } label: { Label("iPhone with Face ID…", systemImage: "faceid") }
                 } label: { Label("Add", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
-                    .help("Add servers, from your ssh config or typed in, a key for GitHub or GitLab, an AWS account, a key that signs files, or a passkey for another phone or Mac")
+                    .help("Add servers, from your ssh config or typed in, a key for GitHub or GitLab, an AWS account, a key that signs files, a passkey for another phone or Mac, or an iPhone that approves with Face ID")
                 Button { Task { await store.lockAll() } } label: { Label("Lock all", systemImage: "lock.fill") }
                     .labelStyle(.titleAndIcon)
                     .help("Lock every unlocked key and withdraw waiting requests")
@@ -485,6 +486,7 @@ struct MainWindow: View {
         .sheet(isPresented: $store.showAddAWS) { AddAWSSheet().environmentObject(store) }
         .sheet(isPresented: $store.showAddSign) { AddSignSheet().environmentObject(store) }
         .sheet(isPresented: $store.showAddPasskey) { AddPasskeySheet().environmentObject(store) }
+        .sheet(isPresented: $store.showAddPhone) { AddPhoneSheet().environmentObject(store) }
         .onDisappear { NSApp.setActivationPolicy(.accessory) }
     }
 }
@@ -915,8 +917,8 @@ struct PasskeysPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Passkeys", about: "The passkeys this Mac accepts. The local agent unlocks a key only on a "
-                + "signature from one of them, which it checks itself. The broker cannot change this list.")
+            PageHeader(title: "Passkeys", about: "The passkeys this Mac accepts, and any Mac's Touch ID or iPhone's Face ID that a passkey allowed. "
+                + "The local agent unlocks a key only on a signature from one of them, which it checks itself. The broker cannot change this list.")
             Panel(title: "Accepted") {
                 VStack(alignment: .leading, spacing: 6) {
                     if store.accepts.isEmpty {
@@ -943,10 +945,14 @@ struct PasskeysPane: View {
                             + "cannot add a passkey of its own. It happens in Terminal, where you compare each code with the one the page shows.")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Add a passkey…") { store.showAddPasskey = true }
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Button("Add a passkey…") { store.showAddPasskey = true }
+                            Button("Add an iPhone…") { store.showAddPhone = true }
+                        }
                     }
                     CommandRow("sudo secondkey trust add", note: "accept passkeys the broker has")
                     CommandRow("sudo secondkey trust remove CODE", note: "stop accepting one")
+                    CommandRow("sudo secondkey admin phone remove NAME", note: "take an iPhone away")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

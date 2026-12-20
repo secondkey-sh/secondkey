@@ -39,6 +39,10 @@ func (c *Core) notifyStatus() (int, any) {
 		}
 		out.Phones = append(out.Phones, ph)
 	}
+	for _, w := range c.wakeLocked() {
+		out.Apps = append(out.Apps, w.Name)
+	}
+	out.Reach = c.reachLocked()
 	return 200, out
 }
 

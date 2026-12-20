@@ -229,6 +229,8 @@
     remove_key: 'Key removed.',
     allow_touch_id: 'Allowed. The Mac checks this signature too, and then asks with Touch ID.',
     remove_touch_id: 'Touch ID no longer approves for that Mac.',
+    allow_phone: 'Allowed. The Mac accepts the phone once you say so there, at the Mac.',
+    remove_phone: 'Face ID on that phone no longer approves.',
   };
 
   // ---- notifications on the home-screen app (Web Push) ----
@@ -340,7 +342,7 @@
         const keep = card.querySelector('input[name="keep"]:checked');
         if (keep) req.keep = keep.value;
         if (req.keep === 'passkeys') flash = 'Key confirmed. Its other half is now kept only with your passkeys.';
-      } else if (action === 'allow_touch_id' || action === 'remove_touch_id') {
+      } else if (action === 'allow_touch_id' || action === 'remove_touch_id' || action === 'allow_phone' || action === 'remove_phone') {
         // The code the person compared: the signer refuses if the key has changed since.
         req.code = button.dataset.code;
       } else if (action === 'add_passkey') {

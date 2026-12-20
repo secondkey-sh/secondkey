@@ -4,3 +4,8 @@ test/e2e/.tmp*/
 /dist/
 /.claude/worktrees/
 /.claude/settings.local.json
+/swift/*/.build/
+/swift/*/.swiftpm/
+/relay/.wrangler/
+/relay/node_modules/
+/relay/.wrangler/

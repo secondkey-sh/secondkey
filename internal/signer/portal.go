@@ -194,6 +194,7 @@ func (c *Core) passkeysLocked(s *session) wire.UIPasskeys {
 	}
 	c.trustLocked(&out)
 	out.TouchID = c.touchIDLocked()
+	out.Phones = c.phonesLocked()
 	c.pushViewLocked(s, &out)
 	return out
 }

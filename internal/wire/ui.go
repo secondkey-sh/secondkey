@@ -289,6 +289,8 @@ type UIPasskeys struct {
 	// TouchID: the Macs whose Touch ID key a passkey may allow, or has allowed, to approve
 	// unlocks of keys the broker holds a half of.
 	TouchID []UITouchID `json:"touch_id,omitempty"`
+	// Phones: the iPhones whose Face ID a passkey may allow, or has allowed, to approve unlocks.
+	Phones []UIPhone `json:"phones,omitempty"`
 }
 
 // UITouchID is one agent's Touch ID key. Code is what the Mac app shows, to compare.

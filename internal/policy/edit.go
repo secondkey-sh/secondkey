@@ -918,6 +918,47 @@ func SetNotify(path string, n NewNotify, random func(int) (string, error)) (stri
 	return topic, replaceChecked(path, text)
 }
 
+var mailboxLineRE = regexp.MustCompile(`^\s*mailbox\s*=`)
+
+// SetMailbox turns the iPhone app's way through the relay on or off: whether the front end
+// listens at the relay for the app's calls. On is the policy's own default, so on takes the
+// line out. It changes nothing when the policy turns the whole relay off.
+func SetMailbox(path string, on bool) error {
+	cur, _, err := Load(path)
+	if err != nil {
+		return fmt.Errorf("the policy file as it is now: %w", err)
+	}
+	if on && cur.Broker.Relay == "" {
+		return errors.New(`the policy turns the relay off ([broker] relay = "off"), and the app's calls go through the relay. Take that line out first`)
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimRight(string(old), "\n"), "\n")
+	var out []string
+	placed := false
+	for _, b := range blocks(lines) {
+		for i := b.start; i < b.end; i++ {
+			l := lines[i]
+			if b.header == "[broker]" && mailboxLineRE.MatchString(l) {
+				continue
+			}
+			out = append(out, l)
+			if b.header == "[broker]" && !placed && headerRE.MatchString(l) {
+				placed = true
+				if !on {
+					out = append(out, `mailbox     = "off"`)
+				}
+			}
+		}
+	}
+	if !placed {
+		return errors.New("the policy has no [broker] section")
+	}
+	return replaceChecked(path, strings.TrimRight(strings.Join(out, "\n"), "\n")+"\n")
+}
+
 // MoveServer takes a server out of the key called from and gives it to the key called to, in
 // one change of the policy file. A key called to that does not exist yet is declared, for the
 // one server, with from's agent, times and open_only, and logging in as from does there; one

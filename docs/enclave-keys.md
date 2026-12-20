@@ -340,6 +340,217 @@ with its own half.
   notification for 30 seconds. A Mac that says you are there when you are not delays the phone
   by that much, for requests it could approve itself.
 
+## Approving on an iPhone with Face ID
+
+The SecondKey iPhone app approves an unlock with Face ID, with no passkey prompt and no web
+page. It is one more way to approve, beside your passkeys and a Mac's Touch ID. It replaces
+neither: nothing is synced to it, and a lost phone locks you out of nothing.
+
+**Where this stands.** The signer's side, the Mac's side, the command that pairs a phone, the
+Passkeys page and the protocol are built and tested, against a software phone
+(`internal/phone/softphone`). A first build of the app exists and has paired, approved, denied
+and unpaired in the iPhone simulator, against the test broker of `test/e2e/enclave.sh`. The
+simulator has no chip and no Face ID. A TestFlight build has since paired on a real iPhone, with
+its keys behind Face ID, and the deployed relay has had Apple show it a notification. The way
+through the relay for a phone with no Tailscale is tested with the software phone, against the
+relay's code in Node and in Cloudflare's local runtime, and has been seen once for real: with
+Tailscale off, the author's iPhone approved an unlock through the relay on Cloudflare. The app
+is not in the App Store. It is in testing on TestFlight, and Apple has not yet reviewed a build
+for testers outside the author's team: the [README](../README.md#the-iphone-app) says how to
+get it when that is done. Until then there is no phone to pair but the author's.
+
+**The app is not open source.** What it speaks and what it signs are open: the sealed frames
+(`internal/channel`), the calls (`internal/wire/phone.go`), and the Swift package the app is
+built on (`swift/SecondKeyProtocol`), which a test runs against the signer. The app is trusted
+for one thing: to show the request it signs. It cannot widen a request, and every approval it
+sends is checked by the signer and again by the Mac that asked, against the request that Mac
+made. So the app can refuse an unlock and cannot cause one that was not asked for.
+
+**The phone's keys.** The app makes three keys in the phone's chip. Two need Face ID, with the
+faces enrolled when they were made and no passcode in its place: one signs approvals, and the
+box key opens the phone's copies of halves. Add a face later and both keys are gone, and the
+phone has to be paired again. The third, the device key, needs no face. It signs the phone's
+calls, so the signer knows which phone is calling; it approves nothing.
+
+**Pairing.** A passkey comes first. A phone approves only after one of your passkeys allowed
+it, and only while that passkey stays, so a broker with no passkey gives no pairing code and
+says to enrol one. Then three things have to agree, as for another Mac, and each is yours to do:
+
+1. **At the Mac, as root:** `sudo secondkey admin phone add NAME` (or **Add an iPhone…** in the
+   menu bar app, which opens that command in a terminal). It shows a code to scan. The code
+   holds the signer's channel key, the address the phone reaches the Mac at, and a token that
+   works once, for ten minutes. The app scans it and sends its three public keys. The terminal
+   and the app then each show a short code, made from the phone's keys. Compare them and
+   answer y.
+2. **A passkey allows the phone's keys.** The Passkeys page shows "Face ID on the iPhone" with
+   the phone's name and the same code. Tap **Allow with passkey**. The passkey signs a text
+   that names the phone and both its keys.
+3. **The Mac accepts them.** The command of step 1 waits for the passkey, checks its signature
+   against the Mac's own list of passkeys, and puts the phone on that list. On another Mac of
+   the same broker: `sudo secondkey trust add`, which shows the code and asks. The entry counts
+   only while the passkey's signature checks against a passkey still on the list.
+
+`secondkey admin phone list` shows the paired phones. `sudo secondkey admin phone remove NAME`
+takes one away, and so does **Remove with passkey** on the Passkeys page, or the app itself.
+`sudo secondkey trust remove CODE` takes it off a Mac's own list.
+
+**Several Macs.** One iPhone can be paired with several Macs that each run a SecondKey of
+their own: in the app's Settings, **Pair with another Mac…**, then the same three steps at that
+Mac. The app makes new keys for each Mac, so what it signs for one is of no use at another, and
+no Mac is told of another. A request is approved at the Mac it waits at, with the keys made for
+that Mac; with several Macs paired, the app says over each Mac's requests which Mac it asked,
+by the address it was paired at. That line is the phone's own and no part of what is signed.
+Every paired Mac is given the same address for notifications, so the relay can tell that those
+Macs have a phone in common. Two Macs that share one broker need one pairing, as in step 3.
+
+**What the phone can do.** Less than a passkey. It is told of the unlocks of keys that wait,
+with exactly the facts the request's hash covers and nothing else. It can approve one, on all
+the servers asked for, for the time asked or one of the shorter times the pages offer, never
+longer. It can deny one. It starts no unlock, approves no certificate, confirms no key, and
+changes nothing. Fewer servers still need a passkey. A phone that no passkey has allowed is
+told of no request.
+
+**An approval.** The app asks the signer what to sign for the request on its screen. Before
+Face ID, it works the request's hash out again from what it shows and takes the text only if
+it is the one it would write itself: the same text a passkey signs. The signer issues a nonce
+for that request and that phone, good for two minutes and for one try. The signer checks the
+signature against the keys a passkey allowed, writes the approval to the audit log with the
+phone's name, its code and the signature, and releases the half to the request's one-time key.
+The Mac that asked checks the signature again, against its own list and the request as it made
+it, and refuses an approval for longer than it asked.
+
+**Keys kept only with your passkeys.** At each change of halves the Mac locks one more copy of
+the broker's half to the box key of each phone on its list. So such a key needs your passkey
+once after the phone was added; until then the app says the request is not ready for it. On an
+approval the phone's chip works out what opens its copy, under the same Face ID, and the app
+locks that answer to the request's one-time key. The broker passes the copy and the answer on
+and can open neither. The phone never holds a half.
+
+**How the phone reaches the Mac.** Every call is one sealed frame, posted to `/v1/phone` on
+the front end, and the answer is one sealed frame. A call is sealed to the signer's channel
+key, from the pairing code, and signed by the phone's device key. The answer is sealed to a
+one-time key that was inside the call, so only the signer can have made it. The front end, and
+anything else on the way, can read neither and can make neither; a frame is taken once.
+
+There are two ways for a frame. **The Mac's own address**: the approval pages' address, which
+the phone reaches over Tailscale, or another address given with `--url` when pairing. And
+**through the relay**, for a phone that cannot reach that address: one with no Tailscale, or
+with Tailscale off.
+
+**Through the relay.** The Mac's front end keeps one connection open, outwards, to the relay:
+to a mailbox there that only this Mac can listen on. The app posts the same sealed frame to
+that mailbox, the relay passes it down the connection, the front end hands it to the signer as
+it does one posted to it, and the sealed answer goes back the same way. Nothing new listens on
+the Mac, and nothing is stored at the relay: with no Mac connected, the app is told so at once.
+
+- **The app tries the Mac's own address first.** It asks that address a question that carries
+  nothing; on the Mac's network or with Tailscale on, the answer comes in a fraction of a second
+  and the app goes there, where the Mac holds a call open and a new request shows at once.
+  Without an answer in a third of a second it goes through the relay, and asks the Mac again
+  every few seconds while the app is on the screen. It finds out again when the phone changes
+  network. A frame goes one way only, never both.
+- **The mailbox is named after a key the signer holds**, and listening takes a pass signed with
+  that key, good for a few minutes (`internal/mailbox`). So nobody else can listen on your Mac's
+  mailbox and swallow the phone's calls. The front end is given passes, never the key. The key
+  approves nothing.
+- **The pairing code names the relay and the mailbox**, so a phone with no Tailscale can pair
+  too. A phone paired before learns of them the next time it reaches the Mac at its own
+  address: the signer says them in its sealed answer to the app's first call.
+- **It is on once an iPhone is paired**, and while a pairing code is out. With no phone the Mac
+  does not connect to the relay. `sudo secondkey admin phone reach off` turns it off, and so
+  does the switch under **Approve in the iPhone app** in the menu bar app's Settings; `on` turns
+  it on again. In the policy file it is `[broker] mailbox = "off"`. `relay = "off"` turns it off
+  together with the app's notifications. `secondkey admin phone list` says whether the Mac is
+  connected.
+- **The passkey step still needs the approval pages.** Allowing a new phone on the Passkeys page
+  is done with a passkey, in a browser that reaches those pages: Safari on the Mac, or a phone
+  with Tailscale. The relay carries the app's calls and nothing else.
+
+**Notifications.** The app can be told when an unlock waits. You turn that on in the app, under
+its settings. Apple then gives the app an address for notifications on that phone, and the app
+sends the address to the signer in a sealed call. When an unlock of a key waits, the front end
+hands the address to **the relay**, and the relay asks Apple to show a notification. A tap
+opens the app, which asks the Mac what waits.
+
+The relay exists for notifications because of one key. Apple takes notifications for an app only from a sender
+that holds that app's push key. There is one such key for the SecondKey app, and it cannot be
+on every Mac that runs a broker. So it is on one small public service, a Cloudflare Worker that
+the app's author runs. Its code is in `relay/`. `[broker] relay` in the policy file names it;
+left out, it is `wire.DefaultRelay`. With `relay = "off"` the front end calls no relay and the
+app is told of nothing.
+
+The relay is not trusted, and is told as little as there is:
+
+- **It is told a push address and a kind, and nothing else.** Not the key, the servers, the
+  agent, the reason, the request's id, the phone's name or the broker's address. A test in
+  `internal/frontend` fails if any of them is sent.
+- **It writes every word of a notification itself.** There are two kinds: "A request is waiting
+  for your approval." and a test. A call that carries anything more is refused. So a broker that
+  was taken over cannot say anything of its own to your phone through it. This is stricter than
+  the other notifications, which name the agent and the key.
+- **A notification approves nothing, and the app reads nothing from it.** What waits is what the
+  signer seals to the phone.
+
+While you are at the Mac and Touch ID there can approve, the app is told only if the request
+still waits after 30 seconds, as the other notifications are.
+
+The app's notification stands beside the others and replaces none. Apple says that it took a
+notification, never that the phone showed it, so the home-screen app, ntfy and Telegram go on
+as before. A phone with both the app and the approval site on its Home Screen gets two
+notifications for one request; turn one of them off. `secondkey notify` lists the phones whose
+app is told, `secondkey notify test phone` sends them the test text, and the menu bar app's
+settings show and test the same.
+
+**What this does not protect.**
+
+- **Anyone whose face opens the phone's Face ID can approve any key of a Mac that accepts the
+  phone**, for as long as asked, on all the servers asked for. The phone is one more place where
+  one look is enough. The passcode alone does not approve.
+- **The app is closed.** You cannot read what it does. A dishonest or broken build could show
+  one request and sign another that also waits, or approve a waiting request without asking,
+  in the moments after Face ID. It could not approve what no Mac asked for, nor for longer or
+  for other servers or users than were asked: the Mac checks that itself.
+- **A broker that has been taken over can learn its half of one key, at the cost of one Face
+  ID,** for a key kept only with passkeys, as with another Mac's Touch ID: it can show the phone
+  a request with a one-time key of its own. The Mac refuses that signature. A half does nothing
+  without the other half, the wrapped key and the Mac's chip.
+- **The phone is told what waits**: key names, the names of the servers, the users, the reason
+  the agent gave and the program an unlock is for. It is told from the moment a passkey allows
+  it, before any Mac has put it on its list.
+- **Whoever carries the frames sees when the phone calls, from where, and how long each frame
+  is.** Not what is in them. Through the relay that is the relay and Cloudflare: they see the
+  internet addresses of the phone and of the Mac, that the two talk, and when. The Mac's
+  connection to the relay is open all the time a phone is paired, so the relay also knows
+  when the Mac is on.
+- **The relay can stop the app from working away from the Mac's network, and nothing more.**
+  It can drop a call, answer in the Mac's place with an error, or keep a frame and send it
+  again. The first two stop an approval. The third gets it nothing: the signer takes a frame
+  once and only within a minute of when it was made, and the app takes no answer the signer
+  did not seal for the call it made. Somebody who learns a mailbox's name can post to it, and
+  so make the Mac's front end and signer look at frames they then refuse; the relay and the
+  front end both limit how many.
+- **A front end that was taken over can listen at the relay for as long as the signer gives it
+  passes**, as it can read the frames posted to it today. It can read none of them.
+- **The relay and Apple learn when a request waits.** With notifications on in the app, each
+  unlock that waits makes one call from your Mac to the relay and one notification through
+  Apple. Both learn that this phone has the app and when something waits for it, and the relay
+  sees the internet address your Mac calls from. Neither learns what the request is.
+- **A notification can be false, and can be held back.** Whoever runs the relay, takes it over,
+  or learns the phone's push address (the phone, its broker and the relay have it) can make the
+  phone show "A request is waiting" when none is. The app then shows no request. The relay, or
+  a broker that was taken over, can also hold a true one back. Neither unlocks anything.
+- **The relay is one service for everyone who uses the app, run by one person, on Cloudflare's
+  free plan.** When it is down, or its daily number of calls is used up, the app is told of
+  nothing and reaches the Mac only at the Mac's own address. The other notifications still
+  work, and so does opening the app where the phone reaches the Mac.
+- **A notification stays on the phone after its request ended somewhere else,** until you open
+  the app. It is not replaced, as the home-screen app's is.
+- **A phone taken off the Passkeys page stays on a Mac's own list** until `sudo secondkey trust
+  remove CODE`, as a passkey does. The signer no longer takes its approvals, so it unlocks
+  nothing; the list still names it.
+- **The device key needs no face.** Malware on the phone that can use the app's keys could read
+  the list of waiting requests and unpair the phone. It could not approve.
+
 ## The pages
 
 - **Home** shows each key as one row with an icon: locked, unlocked with the time left, unlocking
@@ -361,7 +572,9 @@ with its own half.
   can be added by pasting a list; that is a change, so it takes a passkey signature. Servers
   named in the policy file are changed there.
 - **Passkeys** lists yours by name and short code, which keys each holds a copy for, and
-  whether the Mac accepts it. Adding one takes two things: a code from the Mac (`sudo secondkey
+  whether the Mac accepts it. Under **Face ID on the iPhone** it lists each paired phone with its
+  code: **Allow with passkey** for one that waits, **Remove with passkey** for one that was
+  allowed (see "Approving on an iPhone with Face ID"). Adding one takes two things: a code from the Mac (`sudo secondkey
   admin approver code NAME`, which works once, for ten minutes) and a signature from a passkey
   you already have. Then you get a link that works once. The same command then asks you to
   compare the new passkey's code, which is what lets the Mac unlock on its approvals. Removing
@@ -901,6 +1114,7 @@ Asking is open to every program of yours on purpose: an unlock still needs your 
 | The AI agent is misled while the key is locked | It can send a request, which the approver sees |
 | Touch ID is on, and a program running as you asks for an unlock | The window shows the request as the local agent made it, and Touch ID signs exactly that. The program chooses the reason, so a misleading one is shown as written, as on the phone. **Not prevented**: anyone at the Mac with an enrolled finger can approve any key, including one kept only with your passkeys once it has its Touch ID copy, so with Touch ID on, the phone is no longer the only way. The broker still cannot open such a key on its own. The program cannot get the Touch ID keys, cannot show its own Touch ID prompt for it, and cannot turn Touch ID on |
 | Another Mac of yours approves with its Touch ID | The Mac that asks unlocks only if that Mac's keys are on its own list, put there as root after you compared the code, and only while a passkey on the list allowed them. **Not prevented**: anyone with a finger enrolled on that Mac can approve any key here; malware with root there can spend a touch of yours on a waiting request; and a broker that was taken over can learn its half of one key from one touch there, which opens nothing by itself |
+| An iPhone approves with Face ID in the SecondKey app | The Mac that asks unlocks only if the phone's keys are on its own list, put there as root after you compared the code, and only while a passkey on the list allowed them. It checks every approval against the request it made, so the app, which is closed, and whatever carries its frames can refuse an unlock and cannot cause one. **Not prevented**: anyone whose face opens that phone can approve any key here, as asked; a dishonest build of the app could approve a waiting request you did not mean; and a broker that was taken over can learn its half of one key from one Face ID, which opens nothing by itself |
 | You walk away from the Mac with Touch ID on and **Approve first on** set to Automatic | **Not prevented, for up to five minutes and 30 seconds:** the app counts you as there until the keyboard and mouse have been idle five minutes or the screen locks, so for a request in that time the phone is notified 30 seconds late. The same holds for another Mac of yours that approves for this one: walking away from either delays the phone. Set **Approve first on** to Phone, on the Mac you leave, when you leave without locking the screen. A wrong word approves nothing; a broker taken over could hold notifications back anyway |
 | Malware runs as your account and wants lasting access | It cannot read the password, a half or the key, and could not use them outside the service |
 | Malware runs as your account, or the AI agent is misled, **while the key is unlocked** | The misled agent can use the key until the grant ends or is revoked, on the servers that unlock covers and no others. Other programs can use it only if they run inside the program it was unlocked for (see "Which programs may use an unlocked key"), or if it was unlocked for any program. Not prevented inside that program; limited by unlocking for few servers and a short time |
@@ -1397,6 +1611,15 @@ key in a file, whoever has the file and its passphrase.
   **Git** (the keys for GitHub, GitLab and other git hosts, one card each: the account, which
   app it is unlocked for and how long, Lock), **Map**, **Passkeys**, **Agent** (whether the three
   services run, Restart, and Stop behind a menu) and **Settings**.
+- **Approve in the iPhone app**, in Settings once an iPhone is paired: whether the app reaches
+  this Mac through the relay where the phone cannot reach the Mac's own address, whether the
+  Mac is connected to the relay now, and a switch that runs `secondkey admin phone reach on` or
+  `off` as an administrator. It says there what the relay sees.
+- **Add an iPhone…** on the Passkeys page, and under **+**, opens `sudo secondkey admin phone
+  add NAME` in a terminal and lists the steps: scan the code with the iPhone app, compare the
+  short codes, allow the phone with a passkey. The app here pairs nothing itself and handles
+  no secret of the pairing. A phone this Mac accepts is on the Passkeys page as "Face ID on
+  NAME", with its code.
 - **Other Macs.** On a Mac that approves for another, the sidebar has a row for that Mac, with
   the number of its requests that wait. Its page shows those requests with a Touch ID button,
   its keys and whether each is unlocked, as its broker says, and what this Mac approved. The
@@ -1554,7 +1777,7 @@ not give the protection described above.
 
 | | What it covers |
 |---|---|
-| `test/e2e/enclave.sh` | 409 checks on the real chip with a software passkey and two throwaway `sshd`s: create, confirm (keeping the half with the broker, and only with the passkeys in the same tap), the chip refusing the broker's half alone, the Mac refusing to unlock with no list of passkeys and on a passkey it does not accept, a login as another user and a signature that is no login refused, a broker that swaps two servers' addresses, `trust host`, `secondkey ssh` unlocking one server and connecting, unlock, new halves at each unlock, `ssh` and `scp`, the pages, a server check without unlocking, adding and removing a server, expiry, an unlock for one server that the other then refuses, a key with another user on its second server refusing a login there as the first one's, the MCP tools, a login outside an unlock found and dismissed, adding a passkey with the Mac's code and giving it a copy, a grant opened by the approver, revoke, deny, `lock`, limits, both kinds of key from before the split unlocking and being split, rotation, taking a key off its servers and refusing a delete or rotation your own ssh could not reach, a locked key for git asking once for two logins at the same time and not again right after a denial. No containers, no root. `TK_NOBOX=1` runs it with a passkey that cannot derive a secret (265 checks). `SK_WORK=/short/path` gives it another work directory, for a checkout whose path is too long for a Unix socket. `STOP_AT=servers` leaves it running to look at the pages |
-| `go test ./...` | The agent's own check of an approval, case by case: no list, an unknown passkey, a signature for other text, another request's one-time key, a different reason, a longer time, a server not asked for, a stale unlock from the phone, users that differ by server and users written any other way than the one way. Replies from the broker with hostile names, addresses and ids, and what reaches `ssh_config`. Host keys remembered, changed and swapped, against SSH servers in the test. Everything the approval page shows being in the request hash. The host script with two similar key names. The signer's side: only a half ever reaches the broker or the page, new halves only under a live unlock and only to the passkey keys on record, keys from before the split converting, a password goes only to the approved request's one-time key, the page refusing a swapped recipient, no passkey secret asked at sign-in, a passkey added only with the console's code, a key is never a rule mode, rotation ends grants, one state per key on the first page, servers added on the pages, sign-ins kept across a restart. The local agent putting halves together. `box.js` run in Node against the Go code. Also every page in every state |
+| `test/e2e/enclave.sh` | 541 checks on the real chip with a software passkey and two throwaway `sshd`s: create, confirm (keeping the half with the broker, and only with the passkeys in the same tap), the chip refusing the broker's half alone, the Mac refusing to unlock with no list of passkeys and on a passkey it does not accept, a login as another user and a signature that is no login refused, a broker that swaps two servers' addresses, `trust host`, `secondkey ssh` unlocking one server and connecting, unlock, new halves at each unlock, `ssh` and `scp`, the pages, a server check without unlocking, adding and removing a server, expiry, an unlock for one server that the other then refuses, a key with another user on its second server refusing a login there as the first one's, the MCP tools, a login outside an unlock found and dismissed, adding a passkey with the Mac's code and giving it a copy, a grant opened by the approver, revoke, deny, `lock`, limits, both kinds of key from before the split unlocking and being split, rotation, taking a key off its servers and refusing a delete or rotation your own ssh could not reach, a locked key for git asking once for two logins at the same time and not again right after a denial. An iPhone, as a software phone: pairing, a passkey allowing it, approving and denying with its keys, and its app asking to be told, with the relay's own code in Node and a stand-in for Apple receiving the fixed words; then the same phone with the Mac's own address dead, reaching the Mac only through that relay, the chip unlocking on its approval there, and the way switched off and on at the console. No containers, no root. `TK_NOBOX=1` runs it with a passkey that cannot derive a secret (524 checks). `SK_WORK=/short/path` gives it another work directory, for a checkout whose path is too long for a Unix socket. `STOP_AT=servers` leaves it running to look at the pages |
+| `go test ./...` | The agent's own check of an approval, case by case: no list, an unknown passkey, a signature for other text, another request's one-time key, a different reason, a longer time, a server not asked for, a stale unlock from the phone, users that differ by server and users written any other way than the one way. Replies from the broker with hostile names, addresses and ids, and what reaches `ssh_config`. Host keys remembered, changed and swapped, against SSH servers in the test. Everything the approval page shows being in the request hash. The host script with two similar key names. The signer's side: only a half ever reaches the broker or the page, new halves only under a live unlock and only to the passkey keys on record, keys from before the split converting, a password goes only to the approved request's one-time key, the page refusing a swapped recipient, no passkey secret asked at sign-in, a passkey added only with the console's code, a key is never a rule mode, rotation ends grants, one state per key on the first page, servers added on the pages, sign-ins kept across a restart. The local agent putting halves together. `box.js` run in Node against the Go code. Also every page in every state. For the iPhone: a software phone (`internal/phone/softphone`) against the signer and the local agent, case by case (no approval before a passkey allowed it, a pairing code that works once, a frame taken once, a signature tried once and only for the request and action it names, never a longer time, no certificate, a text that is not for the request shown is not signed, the copy and the answer for a key kept only with passkeys), everything a phone is sent of a request being in its hash, and the Swift package the app is built on (`swift/SecondKeyProtocol`) built with `swiftc` and run against the signer, skipped where there is no `swiftc`. For the app's notifications: a phone is woken only once a passkey allowed it and its app asked, the front end sends the relay a push address and a kind and nothing of the request, and the relay itself (`relay/`), with its own tests, run in Node against the front end's call with a stand-in for Apple, skipped where there is no `node`. For the way through the relay: the front end listens only while the signer says to (a phone paired or a pairing code out, and the policy allows it), a pass opens only its own key's mailbox and only for minutes, in Go and against the relay's own check, a software phone that reaches only the relay pairs and calls through the real signer, a frame sent twice or changed is refused and a kept answer is not taken, nobody without the signer's pass listens, and the WebSocket client (`internal/wsock`) against a server in the test |
 | `test/app/run.sh` | The menu bar app, with no agent, chip or root: its JSON against the Go types (every field the local agent sends is read or named as ignored, with why; every field of its requests reaches the agent), through a Go program on a real ssh-agent socket; what it asks of a fake local agent and shows of the answers (refresh, Lock, Withdraw, Lock all, an agent that errs, is missing or hangs up, the notifications it would show); the Touch ID steps up to the chip (the window opening once by itself, a shorter time asking for a new prompt, a cancelled wait, the agent refusing a touch, Deny); what it would run as root, in a terminal, on another Mac over ssh or as you, refused before any dialog when a value is not plain; the servers of a request as ranges; and every view the `app-ui` skill knows drawn offscreen, light and dark, as not blank. **Not covered:** the chip and the fingerprint (`TouchID.make`, `TouchID.approve`, `LAAuthenticationView`), clicks, what a view looks like, sheets over the window, the administrator dialog and the terminal window themselves, and the real agent's socket |
 | `test/e2e/demo.sh enclave` | The demo estate with two hosts that take a plain key, approvals from a phone. Uses the service if it is installed |

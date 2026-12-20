@@ -208,6 +208,11 @@ struct NotifyStatus: Decodable, Hashable {
     // An ntfy topic is in the policy, not in use.
     var ntfyKept: Bool?
     var phones: [NotifyPhone]?
+    // The iPhones whose SecondKey app takes notifications, by name.
+    var apps: [String]?
+    // Whether an iPhone's app reaches this Mac through the relay too: "up", "down" (the Mac is
+    // not connected to it right now) or "off". Nil when no iPhone is paired.
+    var reach: String?
 
     var hasBackup: Bool { ntfy || telegram }
 }

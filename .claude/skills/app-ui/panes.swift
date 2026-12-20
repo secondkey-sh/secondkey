@@ -11,7 +11,7 @@ let probePaneNames = [
     "menu", "keys", "servers", "git", "map", "passkeys", "agent", "settings", "settings:offered", "settings:approver",
     "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign",
     "touchid", "touchid:git", "touchid:mac", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:sign",
-    "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add",
+    "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add", "phone:add",
     "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups",
     "backup", "backup:start", "backup:found", "backup:several",
     "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
@@ -173,6 +173,8 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         await draw(AnyView(BackupSheet(m: m).environmentObject(store)), nil, wait)
     } else if name == "passkey:add" {
         await draw(AnyView(AddPasskeySheet().environmentObject(store)), nil, wait)
+    } else if name == "phone:add" {
+        await draw(AnyView(AddPhoneSheet().environmentObject(store)), nil, wait)
     } else if name == "add:many" {
         // The last step for forty servers, six of them not done: the buttons must stay in
         // sight.
@@ -281,7 +283,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done mac:add:sign add:result add:many passkey:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

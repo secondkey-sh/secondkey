@@ -87,13 +87,12 @@
       <div class="iphone">
         <div class="island"></div>
         <picture>
-          <source srcset="/img/phone-request-dark.jpg" media="(prefers-color-scheme: dark)">
-          <img src="/img/phone-request-light.jpg" width="390" height="844" alt="The approval page on the iPhone: unlock key work on web1 and web2 as root for 30 minutes, the agent's reason, and Approve with passkey.">
+          <img src="/img/phone-app.jpg" width="390" height="848" alt="The SecondKey app on the iPhone: any command as root on web1 and web2 for 30 minutes, with key work on mac, the agent's reason, and Approve with Face ID.">
         </picture>
         <div class="faceid" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M4 13V9a5 5 0 0 1 5-5h4M27 4h4a5 5 0 0 1 5 5v4M36 27v4a5 5 0 0 1-5 5h-4M13 36H9a5 5 0 0 1-5-5v-4M14 15v3M26 15v3M20 15v8h-2M14 28c3.5 3 8.5 3 12 0"/></svg></div>
         <div class="approved" aria-hidden="true"><span></span>Approved</div>
       </div>
-      <div class="who"><p class="name">Your iPhone</p><p class="tag">Face ID and a passkey</p></div>
+      <div class="who"><p class="name">Your iPhone</p><p class="tag">Face ID</p></div>
     </div>
 
     <div class="actor mini">
@@ -134,14 +133,14 @@
    </div>
    <ol class="steps">
      <li><button type="button" data-go="0"><b>The agent asks</b><span>Which key, which servers or account, and why. It cannot approve, so your Mac asks you.</span></button></li>
-     <li><button type="button" data-go="1"><b>You approve</b><span>With Face ID and your passkey on the iPhone, or Touch ID on a Mac. Either shows exactly what it asked.</span></button></li>
+     <li><button type="button" data-go="1"><b>You approve</b><span>With Face ID on the iPhone, in the app or with your passkey, or Touch ID on a Mac. Each shows exactly what it asked.</span></button></li>
      <li><button type="button" data-go="2"><b>The chip unlocks the key</b><span>It was made in the Mac's Secure Enclave and never leaves it.</span></button></li>
      <li><button type="button" data-go="3"><b>The agent works</b><span>On what that key opens, for the time you chose. Other programs on the Mac cannot use it.</span></button></li>
      <li><button type="button" data-go="4"><b>It locks again</b><span>By itself, or when the agent is done.</span></button></li>
    </ol>
   </figure>
 
-  <p class="honest">Runs on your Mac, with no cloud service. A prototype with no security review yet, and it cannot stop malware with root on your Mac. <a href="/guide.html#protects">What it protects</a></p>
+  <p class="honest">Runs on your Mac. No cloud service holds a key or can approve. A prototype with no security review yet, and it cannot stop malware with root on your Mac. <a href="/guide.html#protects">What it protects</a></p>
 </main>
 
 <footer class="foot"><a href="/quickstart.html">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html">Architecture</a><a href="/agent.md">For AI agents</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/secondkey-sh/secondkey">GitHub</a><span>Functional Source License, Apache 2.0 after two years</span></footer>

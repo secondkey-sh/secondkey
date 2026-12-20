@@ -286,6 +286,10 @@ type KeyHalves struct {
 	// code, with the box key it was locked to (MacKeys).
 	Macs    map[string]string `json:"macs,omitempty"`
 	MacKeys map[string]string `json:"mac_keys,omitempty"`
+	// Phones: the same copy for each phone whose Face ID this Mac accepts, by the phone's name,
+	// with the box key it was locked to (PhoneKeys).
+	Phones    map[string]string `json:"phones,omitempty"`
+	PhoneKeys map[string]string `json:"phone_keys,omitempty"`
 }
 
 // KeyView is one enclave key as the policy and the signer know it.
@@ -381,6 +385,11 @@ type FrontendConfig struct {
 	// Push: the devices that get notifications on the home-screen app, each with a token its
 	// push service accepts for an hour. The key behind the tokens stays with the signer.
 	Push []PushTarget `json:"push,omitempty"`
+
+	// Relay and Wake: the iPhones whose app asked to be told of a waiting unlock, and the relay
+	// that tells them. Empty when the policy turns the relay off.
+	Relay string      `json:"relay,omitempty"`
+	Wake  []PhoneWake `json:"wake,omitempty"`
 }
 
 // PushTarget is one subscription to send a notification to.
@@ -402,6 +411,15 @@ type NotifyStatus struct {
 	// nothing new in the ntfy app.
 	NtfyKept bool          `json:"ntfy_kept,omitempty"`
 	Phones   []NotifyPhone `json:"phones"`
+	// Apps: the iPhones whose SecondKey app asked to be told, by name. Apple tells them, through
+	// the relay, and neither says whether a phone showed a notification.
+	Apps []string `json:"apps,omitempty"`
+	// Reach: whether an iPhone's app reaches this Mac through the relay, where the phone
+	// cannot reach the Mac itself: ReachOff, ReachUp or ReachDown. Empty when no iPhone is
+	// paired. Up and down are the front end's word, and show a line and nothing else. It is
+	// about approving, not about being told: it travels here because this is what the Mac's
+	// app is given of the broker's phones, and the app shows it in a section of its own.
+	Reach string `json:"reach,omitempty"`
 }
 
 // NotifyPhone is one device with the approval site on its Home Screen. Tried and Shown are
@@ -427,7 +445,7 @@ type NotifyTest struct {
 // NotifySent is how one test notification went. Accepted: the push service, ntfy or Telegram
 // took it. Shown: the phone said it showed it, AfterMS milliseconds later; only a phone can.
 type NotifySent struct {
-	Channel  string `json:"channel"` // phone, ntfy, telegram
+	Channel  string `json:"channel"` // phone, app (the iPhone app; ID is the phone's name), ntfy, telegram
 	ID       string `json:"id,omitempty"`
 	Service  string `json:"service,omitempty"`
 	Accepted bool   `json:"accepted"`

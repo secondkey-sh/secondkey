@@ -62,7 +62,7 @@ type challenge struct {
 	// add_passkey: the hash of the console's one-time code this challenge was issued against.
 	codeHash string
 	// allow_touch_id and remove_touch_id: the Mac's Touch ID key, as it was when the challenge
-	// was issued.
+	// was issued. allow_phone and remove_phone: the phone's keys, with its name in agent.
 	touchID []byte
 	// add_push: the browser's subscription the signature is for.
 	push *webpush.Subscription
@@ -430,6 +430,10 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 		if status, body := c.touchIDBeginLocked(in, ch); status != 0 {
 			return status, body
 		}
+	case "allow_phone", "remove_phone":
+		if status, body := c.phoneBeginLocked(in, ch); status != 0 {
+			return status, body
+		}
 	default:
 		return 400, errBody("unknown action")
 	}
@@ -633,6 +637,8 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 		return c.pushFinishLocked(s, ch, who, evidence)
 	case "allow_touch_id", "remove_touch_id":
 		return c.touchIDFinishLocked(ch, who, evidence, proof)
+	case "allow_phone", "remove_phone":
+		return c.phoneFinishLocked(ch, who, evidence, proof)
 	}
 	return 400, errBody("unknown action")
 }

@@ -305,12 +305,7 @@ struct SettingsPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if store.touchID?.allowed == true {
-                    Picker("Approve first on", selection: Binding(get: { store.approveOn }, set: { store.setApproveOn($0) })) {
-                        ForEach(ApproveOn.allCases) { Text($0.title).tag($0) }
-                    }
-                    .fixedSize()
-                    Text(approveOnText(store.approveOn))
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    // Where a request asks first is chosen above, under How you hear of a request.
                     // Only the keys Touch ID cannot approve yet are listed; the rest is one line.
                     let keys = store.keys.filter { $0.touchId != nil }
                     let later = keys.filter { $0.touchId != "ready" }
@@ -334,6 +329,7 @@ struct SettingsPane: View {
                      + "Another Mac of yours can approve for this one the same way: turn this on there, allow it on the Passkeys page, "
                      + "then run sudo secondkey trust add here and compare its code.")
             }
+            PhoneReach()
             Panel(title: "Notifications on this Mac") {
                 Toggle("When an unlock is approved, or the request ends without one", isOn: $settings.notifyAnswers)
                 Toggle("Five minutes before a key locks", isOn: $settings.notifySoon)

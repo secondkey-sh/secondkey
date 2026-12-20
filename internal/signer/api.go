@@ -513,13 +513,16 @@ func subset(a, b []string) bool {
 // requestHash covers everything an approval is for: all that the approval page shows of a
 // request, the reason included. The passkey signs it. The local agent works the same hash out
 // from what it asked for, so the fields and their order live in wire, in one copy.
-func requestHash(r *Req) []byte {
-	return wire.RequestHash(&wire.RequestFacts{
+func requestHash(r *Req) []byte { return wire.RequestHash(requestFacts(r)) }
+
+// requestFacts is what the hash covers of a request.
+func requestFacts(r *Req) *wire.RequestFacts {
+	return &wire.RequestFacts{
 		ID: r.ID, Agent: r.Agent, Hosts: r.Hosts, User: r.User, Mode: r.Mode, Command: r.Command,
 		Repeat: r.Repeat, Duration: r.Duration, Reason: r.Reason, Created: r.Created,
 		Key: r.Key, Fingerprint: r.Fingerprint, Recipient: r.Recipient,
 		Scope: r.Scope, Program: r.Program,
-	})
+	}
 }
 
 func (c *Core) listGrants(agent string) (int, any) {

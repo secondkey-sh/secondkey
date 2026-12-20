@@ -519,6 +519,27 @@ func rootTests() async {
         expectEqual(s.notes["prod"], nil)
     }
 
+    await Tests.run("the switch for the way through the relay goes to admin phone reach on or off") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        let m = NotifyModel()
+        await m.switchReach(s, on: false)
+        await m.switchReach(s, on: true)
+        expectEqual(calls().count, 2)
+        expectContains(calls().first?.script, "'admin' 'phone' 'reach' 'off'")
+        expectContains(calls().last?.script, "'admin' 'phone' 'reach' 'on'")
+        expectEqual(m.reach.count, 0)
+        // A refusal is said under the switch, and a cancelled dialog says nothing.
+        s.asRoot = { _, _ in throw ProvisionError.failed("the policy turns the relay off") }
+        await m.switchReach(s, on: true)
+        expectContains(m.reach.first?.text, "the policy turns the relay off")
+        s.asRoot = { _, _ in throw ProvisionError.cancelled }
+        await m.switchReach(s, on: true)
+        expectEqual(m.reach.count, 0)
+    }
+
     await Tests.run("open-only goes to admin key open-only on or off, and a bad name never gets there") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }

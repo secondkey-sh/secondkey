@@ -124,6 +124,12 @@ func sentLine(s wire.NotifySent) (string, bool) {
 			return name + ": the push service took it, but the phone did not say it showed it. If nothing appeared: on the phone's Passkeys page, tap Stop with passkey, then turn notifications on again", false
 		}
 		return name + ": " + s.Error, false
+	case "app":
+		name := "the SecondKey app on " + showName(s.ID)
+		if s.Accepted {
+			return name + ": Apple took it. Apple cannot say whether the iPhone showed it: look", true
+		}
+		return name + ": " + s.Error, false
 	case "ntfy", "telegram":
 		name := map[string]string{"ntfy": "ntfy", "telegram": "Telegram"}[s.Channel]
 		if s.Accepted {
@@ -136,8 +142,11 @@ func sentLine(s wire.NotifySent) (string, bool) {
 
 func printNotify(n *wire.NotifyStatus) {
 	fmt.Println("A request that waits is announced like this:")
-	if len(n.Phones) == 0 {
-		fmt.Println("  phone:  none has SecondKey's notifications on. Turn them on from the Passkeys page, with SecondKey on the Home Screen")
+	for _, name := range n.Apps {
+		fmt.Printf("  iPhone: the SecondKey app on %s, through Apple. Neither says whether the iPhone showed a notification\n", showName(name))
+	}
+	if len(n.Phones) == 0 && len(n.Apps) == 0 {
+		fmt.Println("  phone:  none has SecondKey's notifications on. Turn them on in the SecondKey app on an iPhone, or from the Passkeys page with SecondKey on the Home Screen")
 	}
 	for _, p := range n.Phones {
 		line := "  phone:  on " + p.Service + "'s push service"
@@ -153,17 +162,31 @@ func printNotify(n *wire.NotifyStatus) {
 		}
 		fmt.Println(line)
 	}
+	// Apple says it took a notification for the app, never that the iPhone showed it.
+	shows := "shows the notification, nobody is told"
+	if len(n.Apps) > 0 {
+		shows = "says it showed the notification, nobody else is told"
+	}
+	// Only a phone with the approval site says it showed a notification, so only that can
+	// hold the backup back.
+	when := "when no phone says it showed the approval site's notification"
+	switch {
+	case len(n.Phones) == 0 && len(n.Apps) > 0:
+		when = "every time, with the app's notification: Apple does not say whether the iPhone showed that one"
+	case len(n.Phones) == 0:
+		when = "every time: no phone is told another way"
+	}
 	switch {
 	case n.Ntfy && n.Telegram:
-		fmt.Println("  backup: ntfy and Telegram, when no phone says it showed the notification")
+		fmt.Println("  backup: ntfy and Telegram, " + when)
 	case n.Ntfy:
-		fmt.Println("  backup: ntfy, when no phone says it showed the notification")
+		fmt.Println("  backup: ntfy, " + when)
 	case n.Telegram:
-		fmt.Println("  backup: Telegram, when no phone says it showed the notification")
+		fmt.Println("  backup: Telegram, " + when)
 	case n.NtfyKept:
-		fmt.Println("  backup: none. When no phone shows the notification, nobody is told. An ntfy topic is kept: sudo secondkey admin notify set ntfy")
+		fmt.Println("  backup: none. When no phone " + shows + ". An ntfy topic is kept: sudo secondkey admin notify set ntfy")
 	default:
-		fmt.Println("  backup: none. When no phone shows the notification, nobody is told. sudo secondkey admin notify set ntfy")
+		fmt.Println("  backup: none. When no phone " + shows + ". sudo secondkey admin notify set ntfy")
 	}
 	fmt.Println("Test it: secondkey notify test")
 }

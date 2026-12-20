@@ -63,6 +63,13 @@ type Broker struct {
 	MaxCommandBytes int      `toml:"max_command_bytes"`
 	ReadUsers       []string `toml:"read_users"`
 	Notify          []string `toml:"notify"`
+	// Relay is the service that tells the iPhone app of a waiting unlock (wire.DefaultRelay
+	// when not set). "off": no iPhone is told that way, and the front end calls no relay.
+	Relay string `toml:"relay"`
+	// Mailbox: whether the front end listens at the relay for the iPhone app's calls, so a
+	// phone that cannot reach this Mac's address still reaches it. On when not set; "off":
+	// the app works only where the phone reaches public_url. With relay "off" it is off too.
+	Mailbox string `toml:"mailbox"`
 
 	// Derived from public_url: what a passkey is bound to.
 	Origin string `toml:"-"`
@@ -271,6 +278,32 @@ func (p *Policy) validate() ([]string, error) {
 			return nil, fmt.Errorf("[broker] public_url must be https (passkeys need it); plain http is accepted for localhost only")
 		}
 		b.Origin, b.RPID = u.Scheme+"://"+u.Host, u.Hostname()
+	}
+	switch b.Relay {
+	case "":
+		b.Relay = wire.DefaultRelay
+	case "off":
+		b.Relay = ""
+	default:
+		u, err := url.Parse(b.Relay)
+		if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+			return nil, fmt.Errorf(`[broker] relay must look like https://relay.example.com, or be "off"`)
+		}
+		local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+		if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+			return nil, fmt.Errorf("[broker] relay must be https; plain http is accepted for localhost only")
+		}
+		b.Relay = u.Scheme + "://" + u.Host
+	}
+	switch b.Mailbox {
+	case "", "on":
+		b.Mailbox = "on"
+	case "off":
+	default:
+		return nil, fmt.Errorf(`[broker] mailbox is "on" or "off"`)
+	}
+	if b.Relay == "" {
+		b.Mailbox = "off"
 	}
 	seen := map[string]bool{}
 	for _, a := range p.Approvers {

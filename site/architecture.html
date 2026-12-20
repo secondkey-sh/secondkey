@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Architecture · SecondKey</title>
 <link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
-<meta name="description" content="How SecondKey is built: the parts on the Mac and the iPhone, what each one holds, and what happens when an AI agent asks for SSH access.">
+<meta name="description" content="How SecondKey is built: the parts on the Mac and the iPhone, the relay the iPhone app uses, what each one holds, and what happens when an AI agent asks for SSH access.">
 <link rel="stylesheet" href="/style.css">
 <style>
   .figure { margin: 8px 0 24px; overflow-x: auto; }
@@ -52,33 +52,43 @@
 <p class="lead">What SecondKey is made of, what each part holds, and what happens when an AI agent asks for SSH access.</p>
 
 <h2 id="overview">Overview</h2>
-<p>Everything runs on your Mac, apart from the passkey on your iPhone. There is no SecondKey cloud service. Your servers see an ordinary SSH key.</p>
+<p>Everything that decides runs on your Mac. Your iPhone holds the passkey that approves, and the SecondKey app if you use it. Your servers see an ordinary SSH key.</p>
+<p>The app is the one part that uses a service on the internet: the relay. It asks Apple to show a notification, and it carries the app's calls when the phone cannot reach the Mac. It can read none of them and approves nothing. Without a paired iPhone app, the Mac never contacts it. The app is in testing: <a href="/guide.html#iphone-app">how to get it</a>.</p>
 
 <figure class="figure">
 <svg viewBox="0 0 1000 600" role="img" aria-labelledby="fig-title fig-desc">
   <title id="fig-title">SecondKey architecture</title>
-  <desc id="fig-desc">An AI agent on the Mac asks the local agent for an unlock. The request reaches the signer, a notification goes through ntfy.sh to the iPhone, you approve with a passkey over Tailscale, the signer releases its half of the password to the local agent, the Secure Enclave signs, and ssh logs in to the server.</desc>
+  <desc id="fig-desc">An AI agent on the Mac asks the local agent for an unlock. The request reaches the signer. A notification goes to the iPhone, through ntfy.sh or, for the SecondKey app, through the relay. You approve with Face ID in the app, which reaches the Mac over Tailscale or through the relay, or with a passkey on the approval site over Tailscale. The signer releases its half of the password to the local agent, the Secure Enclave signs, and ssh logs in to the server.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
 
-  <!-- ntfy.sh -->
-  <rect class="box" x="10" y="22" width="150" height="66" rx="10"/>
-  <text class="t" x="85" y="51" text-anchor="middle">ntfy.sh</text>
-  <text class="s" x="85" y="73" text-anchor="middle">notifications</text>
+  <!-- relay -->
+  <rect class="box" x="10" y="10" width="150" height="90" rx="10"/>
+  <text class="t" x="85" y="40" text-anchor="middle">Relay</text>
+  <text class="s" x="85" y="63" text-anchor="middle">asks Apple to notify</text>
+  <text class="s" x="85" y="84" text-anchor="middle">carries sealed calls</text>
 
   <!-- iPhone -->
-  <rect class="zone" x="10" y="150" width="150" height="262" rx="22"/>
+  <rect class="zone" x="10" y="150" width="150" height="326" rx="22"/>
   <text class="t" x="85" y="184" text-anchor="middle">iPhone</text>
-  <rect class="box" x="22" y="202" width="126" height="58" rx="8"/>
-  <text class="b" x="85" y="227" text-anchor="middle">Passkey</text>
+  <rect class="box" x="16" y="202" width="138" height="58" rx="8"/>
+  <text class="b" x="85" y="227" text-anchor="middle">SecondKey app</text>
   <text class="s" x="85" y="248" text-anchor="middle">Face ID</text>
-  <rect class="box" x="22" y="270" width="126" height="58" rx="8"/>
-  <text class="b" x="85" y="295" text-anchor="middle">Approval site</text>
-  <text class="s" x="85" y="316" text-anchor="middle">in Safari</text>
-  <rect class="box" x="22" y="338" width="126" height="58" rx="8"/>
-  <text class="b" x="85" y="363" text-anchor="middle">ntfy app</text>
-  <text class="s" x="85" y="384" text-anchor="middle">alerts</text>
+  <rect class="box" x="16" y="270" width="138" height="58" rx="8"/>
+  <text class="b" x="85" y="295" text-anchor="middle">Passkey</text>
+  <text class="s" x="85" y="316" text-anchor="middle">Face ID</text>
+  <rect class="box" x="16" y="338" width="138" height="58" rx="8"/>
+  <text class="b" x="85" y="363" text-anchor="middle">Approval site</text>
+  <text class="s" x="85" y="384" text-anchor="middle">in Safari</text>
+  <rect class="box" x="16" y="406" width="138" height="58" rx="8"/>
+  <text class="b" x="85" y="431" text-anchor="middle">ntfy app</text>
+  <text class="s" x="85" y="452" text-anchor="middle">alerts</text>
+
+  <!-- ntfy.sh -->
+  <rect class="box" x="10" y="520" width="150" height="66" rx="10"/>
+  <text class="t" x="85" y="549" text-anchor="middle">ntfy.sh</text>
+  <text class="s" x="85" y="571" text-anchor="middle">notifications</text>
 
   <!-- Mac -->
   <rect class="zone" x="205" y="10" width="600" height="580" rx="16"/>
@@ -124,8 +134,8 @@
   <text class="b" x="693" y="512" text-anchor="middle">Secure Enclave</text>
   <text class="s" x="693" y="536" text-anchor="middle">SSH keys never leave</text>
 
-  <rect class="tag" x="150" y="430" width="96" height="28" rx="14"/>
-  <text class="s" x="198" y="449" text-anchor="middle">Tailscale</text>
+  <rect class="tag" x="158" y="296" width="76" height="28" rx="14"/>
+  <text class="s" x="196" y="315" text-anchor="middle">Tailscale</text>
 
   <!-- servers -->
   <rect class="zone" x="840" y="150" width="150" height="262" rx="16"/>
@@ -139,18 +149,26 @@
   <!-- flows -->
   <path class="flow" d="M693,158 L693,226" marker-end="url(#ah)"/>
   <path class="flow" d="M613,292 L587,292" marker-end="url(#ah)"/>
-  <path class="flow" d="M237,246 C183,246 183,55 162,55" marker-end="url(#ah)"/>
-  <path class="flow" d="M85,88 L85,148" marker-end="url(#ah)"/>
-  <path class="flow" d="M148,299 C195,299 192,395 235,395" marker-end="url(#ah)"/>
+  <path class="flow" d="M237,246 C183,246 183,55 162,55" marker-end="url(#ah)" marker-start="url(#ah)"/>
+  <path class="flow" d="M85,102 L85,148" marker-end="url(#ah)" marker-start="url(#ah)"/>
+  <path class="flow" d="M154,231 C192,231 197,280 235,280" marker-end="url(#ah)"/>
+  <path class="flow" d="M154,367 C192,367 197,345 235,345" marker-end="url(#ah)"/>
+  <path class="flow" d="M237,410 C195,410 200,553 162,553" marker-end="url(#ah)"/>
+  <path class="flow" d="M85,518 L85,478" marker-end="url(#ah)"/>
   <path class="flow" d="M585,372 L611,372" marker-end="url(#ah)"/>
   <path class="flow" d="M693,426 L693,476" marker-end="url(#ah)" marker-start="url(#ah)"/>
   <path class="flow" d="M773,292 L838,292" marker-end="url(#ah)"/>
 
   <g class="num"><circle cx="712" cy="192" r="12"/><text x="712" y="197">1</text></g>
   <g class="num"><circle cx="599" cy="272" r="12"/><text x="599" y="277">2</text></g>
-  <g class="num"><circle cx="183" cy="150" r="12"/><text x="183" y="155">3</text></g>
-  <g class="num"><circle cx="104" cy="118" r="12"/><text x="104" y="123">3</text></g>
-  <g class="num"><circle cx="196" cy="346" r="12"/><text x="196" y="351">4</text></g>
+  <g class="num"><circle cx="187" cy="150" r="12"/><text x="187" y="155">3</text></g>
+  <g class="num"><circle cx="177" cy="92" r="12"/><text x="177" y="97">4</text></g>
+  <g class="num"><circle cx="66" cy="125" r="12"/><text x="66" y="130">3</text></g>
+  <g class="num"><circle cx="104" cy="125" r="12"/><text x="104" y="130">4</text></g>
+  <g class="num"><circle cx="192" cy="252" r="12"/><text x="192" y="257">4</text></g>
+  <g class="num"><circle cx="192" cy="358" r="12"/><text x="192" y="363">4</text></g>
+  <g class="num"><circle cx="198" cy="481" r="12"/><text x="198" y="486">3</text></g>
+  <g class="num"><circle cx="104" cy="499" r="12"/><text x="104" y="504">3</text></g>
   <g class="num"><circle cx="599" cy="392" r="12"/><text x="599" y="397">5</text></g>
   <g class="num"><circle cx="712" cy="451" r="12"/><text x="712" y="456">6</text></g>
   <g class="num"><circle cx="806" cy="272" r="12"/><text x="806" y="277">7</text></g>
@@ -162,10 +180,10 @@
 <ol class="steps">
   <li><span><strong>Ask.</strong> The AI agent asks for an unlock through its MCP tool, or you run <code>secondkey unlock</code>. The local agent makes a one-time encryption key for this request and keeps it in memory.</span></li>
   <li><span><strong>Request.</strong> The local agent signs the request with its own key and sends it, through the front end, to the signer: which key, which servers, how long, and the reason.</span></li>
-  <li><span><strong>Notify.</strong> A notification goes through ntfy.sh to your iPhone. It carries a link and nothing else: not the reason, not the servers.</span></li>
-  <li><span><strong>Approve.</strong> You open the link over Tailscale, read the request, and approve with Face ID. The passkey signs that exact request, reason included. The signer checks the signature itself; the front end only carries it.</span></li>
-  <li><span><strong>Release.</strong> The signer writes the approval to the audit log, then sends its half of the password, encrypted to the request's one-time key, together with your passkey's signature. Only the local agent can open the half.</span></li>
-  <li><span><strong>Check and sign.</strong> The local agent checks the signature itself, against its own list of passkeys, and checks that it is for the request it made. Then it joins the two halves, and the Secure Enclave accepts the password. Right away it picks new halves, so the half that just travelled is worth nothing later. When <code>ssh</code> connects, the agent has the chip sign the login.</span></li>
+  <li><span><strong>Notify.</strong> A notification goes through ntfy.sh to your iPhone. It carries a link and nothing else: not the reason, not the servers. For the SecondKey app, the front end gives the relay only the phone's address for notifications; the relay asks Apple to show one, in words the relay writes itself.</span></li>
+  <li><span><strong>Approve.</strong> You open the link over Tailscale, read the request, and approve with Face ID. The passkey signs that exact request, reason included. Or you approve in the SecondKey app: it shows the same request, and a key in the phone's chip, behind Face ID, signs the same text. The app reaches the Mac at its own address over Tailscale, or through the relay when it cannot. Either way its calls are sealed to the signer. The signer checks the signature itself; the front end and the relay only carry it.</span></li>
+  <li><span><strong>Release.</strong> The signer writes the approval to the audit log, then sends its half of the password, encrypted to the request's one-time key, together with the signature that approved. Only the local agent can open the half.</span></li>
+  <li><span><strong>Check and sign.</strong> The local agent checks the signature itself, against its own list of passkeys and of the iPhones a passkey allowed, and checks that it is for the request it made. Then it joins the two halves, and the Secure Enclave accepts the password. Right away it picks new halves, so the half that just travelled is worth nothing later. When <code>ssh</code> connects, the agent has the chip sign the login.</span></li>
   <li><span><strong>Log in.</strong> The server sees an ordinary SSH key login. When the time is up, or you lock the key, the local agent forgets the password and the chip refuses again.</span></li>
 </ol>
 
@@ -173,12 +191,14 @@
 <p>The three services run under three hidden macOS accounts that cannot log in. They are separate so that a fault in one does not hand over what the others hold, and so that none of it can be read by your own programs.</p>
 <table>
   <tr><th>Part</th><th>Holds</th><th>Can not</th></tr>
-  <tr><td><strong>Front end</strong><br><code>_secondkey_web</code></td><td>Nothing secret. Serves the approval pages and relays the agent's requests.</td><td>Approve, release a password, or change anything. Everything it relays is checked by the signer.</td></tr>
+  <tr><td><strong>Front end</strong><br><code>_secondkey_web</code></td><td>Nothing secret. Serves the approval pages and relays the agent's requests.</td><td>Approve, release a password, or change anything. Everything it relays is checked by the signer. It cannot read the iPhone app's calls, which are sealed to the signer.</td></tr>
   <tr><td><strong>Signer</strong><br><code>_secondkey_signer</code></td><td>The rules (which key opens which servers, for how long), your passkeys' public keys, one half of each key's password, and the audit log.</td><td>Talk to the network. It has no network code and listens only on a local socket. Unlock a key by saying you approved: the local agent wants your passkey's signature.</td></tr>
   <tr><td><strong>Local agent</strong><br><code>_secondkey</code></td><td>The keys' handles, which only this Mac's chip can use, the other half of each password, its own list of the passkeys it accepts, and the host keys of the servers it has seen. While a key is unlocked, the whole password, in memory only.</td><td>Unlock a key without the signer's half and a passkey signature it has checked itself.</td></tr>
   <tr><td><strong>Secure Enclave</strong></td><td>The SSH private keys.</td><td>Give a key out. It signs only when given the right password.</td></tr>
   <tr><td><strong>The Mac app</strong><br>your account</td><td>Nothing secret. It shows the keys and servers, asks the local agent for unlocks and locks as the commands do, and runs changes that need an administrator through macOS's own dialog.</td><td>Approve anything, or unlock a key: it is a client of the local agent like any program of yours.</td></tr>
   <tr><td><strong>Your iPhone</strong></td><td>The passkey that approves.</td><td>Be approved for by anyone else: every change needs a fresh signature from it.</td></tr>
+  <tr><td><strong>The SecondKey iPhone app</strong><br>in testing</td><td>Three keys in the phone's chip: one signs approvals and one opens the phone's copy of a half, both behind Face ID; the third signs the app's calls and approves nothing. No password and no half of one.</td><td>Do more than a passkey. It approves or denies an unlock that waits, for the time asked or shorter, and only after a passkey allowed its keys. It starts no unlock and changes nothing. The app is not open source; what it speaks and signs is, and the Mac checks every approval against the request it made.</td></tr>
+  <tr><td><strong>The relay</strong><br>a Cloudflare Worker</td><td>The app's push key, which Apple asks of whoever sends the app a notification. Nothing of yours: it stores no call and no answer.</td><td>Read, change or make a call or an answer: they are sealed between the app and the signer. Say anything of its own in a notification beyond its two fixed texts. Approve or unlock. It can drop calls, so an unlock through it can fail; the approval site still works.</td></tr>
   <tr><td><strong>Your servers</strong></td><td>One line per key in <code>~/.ssh/authorized_keys</code>, ending with a mark that names the key and this Mac, so keys of the same name from different Macs keep their own lines.</td><td>Tell SecondKey from any other SSH key. Nothing is installed on them.</td></tr>
 </table>
 
@@ -196,26 +216,31 @@
   <tr><td>iPhone and Mac</td><td>The approval pages and your passkey signatures</td><td>Over your tailnet only. The pages are not on the internet.</td></tr>
   <tr><td>Mac and ntfy.sh</td><td>A notification: fixed text and a link</td><td>HTTPS. The topic name is its only secret.</td></tr>
   <tr><td>Mac and Apple's push service</td><td>The same notification, for an iPhone with the approval site on its Home Screen, if you turned that on</td><td>HTTPS, encrypted to the phone. Apple sees that a notification was sent and the site's address, not what it says.</td></tr>
+  <tr><td>iPhone app and Mac</td><td>The app's calls and the signer's answers: what waits, and an approval or a denial</td><td>Each is sealed to the signer and signed by the phone. Over your tailnet to the Mac's own address, or through the relay when the phone cannot reach it. A call goes one way only.</td></tr>
+  <tr><td>Mac and the relay</td><td>The phone's address for notifications, when an unlock waits. And one connection the Mac keeps open outwards, down which the relay passes the app's sealed calls.</td><td>HTTPS. Only with an iPhone app paired. The relay is told nothing of a request. It sees that the phone and the Mac talk, when, and from which addresses.</td></tr>
+  <tr><td>The relay and Apple</td><td>A notification for the app: one of two fixed texts</td><td>HTTPS. Apple sees that the app was sent a notification.</td></tr>
   <tr><td>Mac and servers</td><td>SSH logins</td><td>Ordinary SSH, signed by the chip</td></tr>
   <tr><td>Mac and this site</td><td>Updates: a manifest naming the version, file and checksum, and the package</td><td>HTTPS. The manifest is signed with the release key, which the installed Mac already has; nothing unsigned is installed.</td></tr>
 </table>
-<p>Inside the Mac, the services talk over local sockets. The front end listens on <code>127.0.0.1</code>; Tailscale publishes it to your tailnet.</p>
+<p>Inside the Mac, the services talk over local sockets. The front end listens on <code>127.0.0.1</code>; Tailscale publishes it to your tailnet. The relay opens nothing on the Mac: the Mac connects out to it.</p>
 
 <h2 id="rules">Rules the design keeps</h2>
 <ul>
   <li>The signer has no network code.</li>
   <li>The front end is not trusted: the signer checks every signature and every rule itself.</li>
-  <li>Every change needs a passkey signature over a challenge the signer issued for that exact change. There is no approving from the command line.</li>
+  <li>Every change needs a passkey signature over a challenge the signer issued for that exact change. There is no approving from the command line. A Mac's Touch ID and the iPhone app's Face ID approve unlocks too, by signing the same challenge, and only after a passkey allowed their keys.</li>
   <li>An approval is written to the audit log before any password leaves the signer.</li>
   <li>A key never unlocks by itself. Every unlock needs an approval.</li>
-  <li>The local agent takes nobody's word. It unlocks only on a passkey signature it has checked against its own list, which only a person at the Mac can change, and it takes the time, servers and users from what was signed. Names, addresses and ids from the signer are checked before use.</li>
+  <li>The local agent takes nobody's word. It unlocks only on a signature it has checked against its own list, which only a person at the Mac can change: a passkey's, or a Touch ID or Face ID key's that a passkey on that list allowed. It takes the time, servers and users from what was signed. Names, addresses and ids from the signer are checked before use.</li>
   <li>An unlock for some servers only is checked against each server's own signature on the session, not against what <code>ssh</code> says, and against host keys the local agent has seen and written down itself.</li>
-  <li>A notification never carries the request's reason or command.</li>
+  <li>A notification never carries the request's reason or command. The relay is told nothing of a request and writes the app's notification itself.</li>
+  <li>The iPhone app can do no more than a passkey, and what it is shown of a request is exactly what the signature covers.</li>
 </ul>
 
 <h2 id="limits">What it does not cover</h2>
 <p>Malware with root on the Mac can keep the password from one real unlock and use the key afterwards, on this Mac. SecondKey reads each server's own login log at the next unlock and raises an alert for a login no unlock accounts for, but that is detection, not prevention. See <a href="/guide.html#protects">What it protects against</a> in the user guide.</p>
 <p>A signer that was taken over can refuse to unlock, hold back a lock you asked for on the phone until the unlock's own time is up, and show wrong information on the pages. It cannot unlock a key you did not approve.</p>
+<p>With the iPhone app, anyone whose face opens the phone can approve. The relay, which the app's author runs, sees that your phone and your Mac talk, when, and from which addresses; it can drop calls and notifications, and cannot unlock a key. The app is not open source, so it is trusted for one thing: to show the request it signs.</p>
 <p>SecondKey is a prototype and has not had a security review.</p>
 </main>
 </div>

@@ -42,6 +42,7 @@ final class Store: ObservableObject {
     // The Add servers sheet; with a key named, to add servers to that key.
     @Published var showAdd = false
     @Published var showAddPasskey = false
+    @Published var showAddPhone = false
     var addPresetKey: String?
     // The sheet opens on GitHub or GitLab.
     var addPresetGit = false
@@ -242,6 +243,9 @@ final class Store: ObservableObject {
         let phones = n.phones ?? []
         if phones.isEmpty { return nil }
         guard phones.allSatisfy({ ($0.missed ?? 0) > 0 }) else { return nil }
+        if !(n.apps ?? []).isEmpty {
+            return "The approval site on your phone did not show the last notification, and no backup is set up. The SecondKey app on the iPhone is still told."
+        }
         return "Your phone did not show the last notification, and no backup is set up: a request may wait unseen."
     }
 

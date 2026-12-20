@@ -83,7 +83,8 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	}, Reported: true, ReportedBy: []string{"mac"}, ReportedAt: now, Unknown: []string{"9d3e-0a11-77c2"},
 		PushKey: "BPushKey", Pushes: []wire.UIPush{{ID: "p1", Added: now, Service: "Apple", By: "0f21-b65c-6a3e", ByName: "iPhone", Shown: now},
 			{ID: "p2", Added: now, Service: "Apple", By: "0f21-b65c-6a3e", Missed: 3}},
-		TouchID: []wire.UITouchID{{Agent: "mac", Code: "aa11-bb22-cc33", Offered: now}, {Agent: "laptop", Code: "dd44-ee55-ff66", Offered: now, Allowed: true, AllowedBy: "admin"}}}
+		TouchID: []wire.UITouchID{{Agent: "mac", Code: "aa11-bb22-cc33", Offered: now}, {Agent: "laptop", Code: "dd44-ee55-ff66", Offered: now, Allowed: true, AllowedBy: "admin"}},
+		Phones:  []wire.UIPhone{{Name: "ivans-iphone", Code: "1a2b-3c4d-5e6f", Added: now}, {Name: "ipad", Code: "7a8b-9c0d-1e2f", Added: now, Allowed: true, AllowedBy: "admin"}}}
 	activity := wire.UIActivity{Approver: "admin", Keys: []string{"fleet"}, Stories: []wire.Story{
 		{ID: "s1", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Fingerprint: "SHA256:abc", Hosts: []string{"keya"}, Status: "live", Requested: "20m0s", Scope: "session", Program: "claude (process 4121) in T3 Code", Approver: "admin", Passkey: true, Decided: now, Granted: "10m0s", Ends: now, Released: true, Signatures: 2, SignedHosts: []string{"keya"}, Logins: []wire.Login{{Time: now, Host: "keya", User: "root"}, {Time: now}}},
 		{ID: "s2", Time: now, Agent: "mac", User: "root", Mode: "key", Key: "fleet", Hosts: []string{"keya"}, Status: "revoked", Opened: true, Ended: now, EndedBy: "admin"},
@@ -113,12 +114,12 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	}
 	out := render("home", map[string]any{"V": home, "State": "x", "Focus": "r1"})
 	for _, want := range []string{
-		`id="r-r1"`, "Unlock key <b>fleet</b> on <b>mac</b>", "Untick servers to allow fewer", `name="only" value="keya"`, "Approve with passkey", // a key request
+		`id="r-r1"`, "Unlock request", `<p class="k">Key</p><p class="v">fleet</p>`, `<p class="k">Mac</p><p class="v">mac</p>`, "Untick servers to allow fewer", `name="only" value="keya"`, "Approve with passkey", // a key request
 		"Only some servers", "1 of its 2 servers",
 		// Users that differ by server: beside each server, for one server in the sentence, and
 		// on the key's card. The signed text itself is never printed raw.
 		"<b>Any command</b> on <b>2 servers</b>, as the user named for each", `value="proxy" checked> proxy <span class="as">as ubuntu</span>`,
-		`value="keya" checked> keya <span class="as">as root</span>`, "<b>Any command</b> as <b>ubuntu</b> on <b>1 server</b>",
+		`value="keya" checked> keya <span class="as">as root</span>`, `<b>Any command</b> as <b>ubuntu</b> on <b class="mono">proxy</b>`,
 		"Opens keya as root; proxy as ubuntu ·", "each as the user the key names for it: keya as root; proxy as ubuntu.",
 		"<b>Any command</b> as <b>root</b> on <b>2 servers</b>", "Opens 2 servers as root ·", "not unlocked yet",
 		// A locked key is one short row that opens; the agent is named once, at the top.
@@ -192,6 +193,10 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		// Touch ID: the code to compare, a passkey to allow, and what it lets through, in words.
 		"Touch ID on the Mac", "aa11-bb22-cc33", `data-act="allow_touch_id" data-code="aa11-bb22-cc33"`, "shows this same code",
 		"A key kept only with passkeys needs a passkey once more", "sudo secondkey trust add</code> on that Mac", `data-act="remove_touch_id" data-code="dd44-ee55-ff66"`, "allowed by admin",
+		// Face ID on an iPhone: the same, and that the app is closed and whose face counts.
+		"Face ID on the iPhone", "ivans-iphone", `data-act="allow_phone" data-code="1a2b-3c4d-5e6f"`, `data-act="remove_phone" data-code="1a2b-3c4d-5e6f"`,
+		"Anyone whose face opens that phone", "you just paired it at the Mac", `data-act="remove_phone" data-code="7a8b-9c0d-1e2f"`,
+		"The app is not open source", "the Mac still checks every approval", "sudo secondkey trust remove 7a8b-9c0d-1e2f",
 		`data-push-test="p1"`, "It last showed a notification", "It has not said it showed the last 3 notifications", "turn notifications on again"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("passkeys: %q is missing", want)
@@ -202,9 +207,12 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	}
 	// With no report from any Mac, the page says nothing either way.
 	quiet := passkeys
-	quiet.Reported, quiet.Unknown = false, nil
+	quiet.Reported, quiet.Unknown, quiet.Phones = false, nil, nil
 	if out = render("passkeys", map[string]any{"V": quiet}); strings.Contains(out, "accepted by the Mac") || strings.Contains(out, "This Mac accepts") {
 		t.Error("passkeys: says what the Mac accepts without a report from it")
+	}
+	if strings.Contains(out, "Face ID") {
+		t.Error("passkeys: speaks of Face ID with no phone paired")
 	}
 	link := "https://mac.example.ts.net:9443/enrol/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg"
 	out = render("passkey_add", map[string]any{"Link": link, "Path": "/enrol/x", "QR": qrSVG(link)})

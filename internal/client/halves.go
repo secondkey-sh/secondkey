@@ -102,9 +102,9 @@ func (c *Client) settleHalves(name, which string) error {
 
 // halvesBody locks the broker's new half the way the broker keeps it: to the signer's pinned box
 // key, or to each passkey that holds the key, and then also to the Mac's Touch ID, if this
-// agent's own list says a passkey allowed it (touch), and to the Touch ID of each other Mac on
-// that list (macs).
-func (c *Client) halvesBody(k *wire.KeyView, signerBox []byte, grant string, half []byte, touch *wire.TrustedLocal, macs []wire.TrustedMac) (*wire.KeyHalves, error) {
+// agent's own list says a passkey allowed it (touch), to the Touch ID of each other Mac on
+// that list (macs), and to the Face ID of each phone on it (phones).
+func (c *Client) halvesBody(k *wire.KeyView, signerBox []byte, grant string, half []byte, touch *wire.TrustedLocal, macs []wire.TrustedMac, phones []wire.TrustedPhone) (*wire.KeyHalves, error) {
 	b64 := base64.StdEncoding
 	body := &wire.KeyHalves{Grant: grant, Fingerprint: k.Fingerprint}
 	switch k.Kept {
@@ -140,6 +140,9 @@ func (c *Client) halvesBody(k *wire.KeyView, signerBox []byte, grant string, hal
 		if err := macCopies(c.Cfg.Agent, k.Name, half, macs, body); err != nil {
 			return nil, err
 		}
+		if err := phoneCopies(c.Cfg.Agent, k.Name, half, phones, body); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("the broker does not say who keeps the half of key %q; is it older than this agent?", k.Name)
 	}
@@ -149,7 +152,7 @@ func (c *Client) halvesBody(k *wire.KeyView, signerBox []byte, grant string, hal
 // Resplit picks new halves for an unlocked key and gives the broker its new one. password is the
 // whole password, which only an unlocked key has here. touch: the Mac's Touch ID keys, from
 // this agent's own list, or nil.
-func (c *Client) Resplit(name, grant string, password []byte, touch *wire.TrustedLocal, macs []wire.TrustedMac) error {
+func (c *Client) Resplit(name, grant string, password []byte, touch *wire.TrustedLocal, macs []wire.TrustedMac, phones []wire.TrustedPhone) error {
 	list, err := c.BrokerKeys()
 	if err != nil {
 		return err
@@ -173,7 +176,7 @@ func (c *Client) Resplit(name, grant string, password []byte, touch *wire.Truste
 	}
 	defer clear(broker)
 	defer clear(agent)
-	body, err := c.halvesBody(k, box, grant, broker, touch, macs)
+	body, err := c.halvesBody(k, box, grant, broker, touch, macs, phones)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,196 @@
+import CryptoKit
+import Foundation
+
+/// All a phone is sent of a waiting request: the facts its hash covers, and nothing else.
+///
+/// The app shows these and only these as the request. Before Face ID signs, it works the hash
+/// out again from them (`hash`) and takes a text to sign only if it is the one it would write
+/// itself (`intent`). A test in the open repository fails when the signer sends a phone a field
+/// that the hash does not cover.
+public struct PhoneRequest: Codable, Equatable, Identifiable {
+    public var id: String
+    /// The Mac that asked.
+    public var agent: String
+    /// The servers the unlock is for.
+    public var hosts: [String]
+    /// The users it may log in as, as the signed text writes them.
+    public var user: String
+    public var mode: String
+    public var command: String
+    public var `repeat`: Bool
+    /// How long was asked, in seconds.
+    public var seconds: Int64
+    /// The reason the agent gave. It is the agent's claim, and is shown as one.
+    public var reason: String
+    /// When it was asked: nanoseconds since 1970, as the hash takes it.
+    public var created: Int64
+    public var key: String
+    public var fingerprint: String
+    /// The one-time key the key's half is released to. Part of what is signed.
+    public var recipient: Data
+    /// Which programs on the Mac may use the key once unlocked: session, app or any.
+    public var scope: String
+    /// The program the Mac tied the unlock to, in words.
+    public var program: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, agent, hosts, user, mode, command, `repeat`, seconds, reason, created, key, fingerprint, recipient, scope, program
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        agent = try c.decode(String.self, forKey: .agent)
+        hosts = try c.decodeIfPresent([String].self, forKey: .hosts) ?? []
+        user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+        `repeat` = try c.decodeIfPresent(Bool.self, forKey: .repeat) ?? false
+        seconds = try c.decode(Int64.self, forKey: .seconds)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        created = try c.decode(Int64.self, forKey: .created)
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+        fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        recipient = try c.decodeIfPresent(Data.self, forKey: .recipient) ?? Data()
+        scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? ""
+        program = try c.decodeIfPresent(String.self, forKey: .program) ?? ""
+    }
+
+    /// The hash an approval names: `wire.RequestHash`. Every fact is written as its length and
+    /// then its bytes, so no text in one (a reason, a command) can pass for another.
+    public var hash: Data {
+        var h = SHA256()
+        func field(_ b: Data) {
+            h.update(data: Data("\(b.count):".utf8))
+            h.update(data: b)
+            h.update(data: Data([0x0a]))
+        }
+        func text(_ s: String) { field(Data(s.utf8)) }
+        h.update(data: Data("secondkey-request-v2\n".utf8))
+        text(id)
+        text(agent)
+        text(String(hosts.count))
+        hosts.forEach(text)
+        text(user)
+        text(mode)
+        text(command)
+        text(`repeat` ? "true" : "false")
+        text(String(seconds))
+        text(reason)
+        text(String(created))
+        text(key)
+        text(fingerprint)
+        field(recipient)
+        if !scope.isEmpty {
+            text(scope)
+            text(program)
+        }
+        return Data(h.finalize())
+    }
+
+    /// The times this request can be approved for: the time asked first, then up to three of
+    /// the standard shorter ones, longest first. Never a longer one. (`wire.ShorterTimes`)
+    public var times: [Int64] {
+        var out = [seconds]
+        for step in [15, 30, 60, 120, 240, 480].map({ Int64($0) * 60 }).reversed() where step < seconds && out.count < 4 {
+            out.append(step)
+        }
+        return out
+    }
+
+    /// The text Face ID signs to approve this request for `seconds`, or to deny it: the same
+    /// text a passkey signs (`wire.ApproveIntent`).
+    public func intent(deny: Bool = false, seconds: Int64? = nil) -> String {
+        let hex = hash.map { String(format: "%02x", $0) }.joined()
+        return "secondkey-intent-v1\n\(deny ? "deny" : "approve")\n\(id)\n\(hex)\n\(seconds ?? self.seconds)"
+    }
+
+    /// What the chip's answer for this phone's copy is for: the Mac that asked, the key and
+    /// this request (`wire.MacAnswerInfo`).
+    var answerInfo: String { "touch-id-answer\n\(agent)\n\(key)\n\(id)" }
+}
+
+/// One waiting request as a phone is told of it. `ready`: the Mac can release the key's half
+/// on this phone's Face ID now; otherwise `why` says what is missing, in the signer's fixed
+/// words. Neither is part of what an approval is for.
+public struct PhoneWaiting: Decodable, Equatable, Identifiable {
+    public var request: PhoneRequest
+    public var ready: Bool
+    public var why: String?
+    public var id: String { request.id }
+}
+
+/// The answer to "list". `have` names the list, to wait for a change of it.
+public struct PhoneList: Decodable, Equatable {
+    public var requests: [PhoneWaiting]
+    public var have: String
+
+    enum CodingKeys: String, CodingKey { case requests, have }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requests = try c.decodeIfPresent([PhoneWaiting].self, forKey: .requests) ?? []
+        have = try c.decodeIfPresent(String.self, forKey: .have) ?? ""
+    }
+}
+
+/// The phone as the signer has it. `allowed`: a passkey allowed its keys.
+///
+/// `relay` and `mailbox`: the way through the relay as the Mac has it now, absent when the Mac
+/// does not listen there. The answer is sealed, so this is the signer's word. Keep `way` each
+/// time a status arrives, in place of what the pairing code said: a phone paired before there
+/// were mailboxes learns of it so, and a way that was turned off at the Mac is dropped.
+public struct PhoneStatus: Decodable, Equatable {
+    public var name: String
+    public var code: String
+    public var allowed: Bool
+    public var relay: String?
+    public var mailbox: String?
+
+    /// The way through the relay, if the Mac named one that is well-formed.
+    public var way: RelayWay? { RelayWay(relay: relay ?? "", mailbox: mailbox ?? "") }
+}
+
+/// What the signer asks Face ID to sign, as it arrives. The app never signs one of these as it
+/// comes: `PhoneClient.challenge` checks it against the request shown first.
+struct WireChallenge: Decodable {
+    var intent: String
+    var nonce: Data
+    var expires: String?
+    var ephemeral: Data?
+}
+
+/// A text to sign that was checked against the request on the screen. Only
+/// `PhoneClient.challenge` makes one, so nothing unchecked reaches Face ID.
+public struct CheckedChallenge {
+    public let request: PhoneRequest
+    public let deny: Bool
+    /// The time the approval is for, in seconds.
+    public let seconds: Int64
+    public let intent: String
+    let nonce: Data
+    let ephemeral: Data?
+
+    /// What the approval key signs: SHA-256 of the nonce and the text (`wire.Challenge`). The
+    /// key hashes it once more, as every signature does.
+    public var message: Data { Data(SHA256.hash(data: nonce + Data(intent.utf8))) }
+}
+
+struct LocalAssertion: Encodable {
+    var public_key: Data
+    var signature: Data
+}
+
+struct Proof: Encodable {
+    var intent: String
+    var nonce: Data
+    var local: LocalAssertion
+}
+
+/// An approval or a denial ready to send: Face ID's signature, and for a key kept only with
+/// passkeys the chip's answer that opens this phone's copy, locked to the request's one-time
+/// key so that only the Mac that asked can use it.
+public struct PhoneDecision: Encodable {
+    var id: String
+    var proof: Proof
+    var answer: Data?
+}

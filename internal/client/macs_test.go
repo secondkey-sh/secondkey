@@ -88,7 +88,7 @@ func TestNewHalvesOfAKeyKeptWithPasskeysGetACopyForEachOtherMacOnTheList(t *test
 	half := randomBytes(32)
 	macs := []wire.TrustedMac{air.mac("air", phone)}
 
-	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, nil, macs)
+	body, err := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "passkeys", Holders: holders}, signerBox.PublicKey().Bytes(), "g1", half, nil, macs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestNewHalvesOfAKeyKeptWithPasskeysGetACopyForEachOtherMacOnTheList(t *test
 		t.Error("another chip opens the copy")
 	}
 	// A half the signer keeps needs no copy.
-	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer"}, signerBox.PublicKey().Bytes(), "g1", half, nil, macs); len(body.Macs) != 0 {
+	if body, _ := c.halvesBody(&wire.KeyView{Name: "fleet", Kept: "signer"}, signerBox.PublicKey().Bytes(), "g1", half, nil, macs, nil); len(body.Macs) != 0 {
 		t.Error("a copy for another Mac of a half the signer keeps")
 	}
 }

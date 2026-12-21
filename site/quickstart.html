@@ -51,10 +51,10 @@
 <p>In Terminal (Apple silicon):</p>
 <div class="code"><pre><code><span class="cmd">curl -fsSL https://secondkey.secondstack.ai/install.sh | sh</span></code></pre></div>
 <p>It downloads the newest package, checks that it is signed with the SecondKey release key, and installs it; it asks for your password. Run it again later to upgrade. It puts the programs in <code>/Library/SecondKey</code> and the menu bar app in <code>/Applications</code>.</p>
-<p>Or download <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.12.0/SecondKey-0.12.0.pkg" download>SecondKey-0.12.0.pkg</a> and <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.12.0/SecondKey-0.12.0.pkg.sig" download>its signature</a> and install it yourself. Check it first; the second command must say <code>Good "secondkey-release" signature</code>:</p>
+<p>Or download <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.12.1/SecondKey-0.12.1.pkg" download>SecondKey-0.12.1.pkg</a> and <a href="https://github.com/secondkey-sh/secondkey/releases/download/v0.12.1/SecondKey-0.12.1.pkg.sig" download>its signature</a> and install it yourself. Check it first; the second command must say <code>Good "secondkey-release" signature</code>:</p>
 <div class="code"><pre><code><span class="cmd">curl -fL -o ~/Downloads/secondkey-signers https://secondkey.secondstack.ai/release-signers</span>
-<span class="cmd">ssh-keygen -Y verify -f ~/Downloads/secondkey-signers -I secondkey-release -n secondkey-release -s ~/Downloads/SecondKey-0.12.0.pkg.sig &lt; ~/Downloads/SecondKey-0.12.0.pkg</span>
-<span class="cmd">sudo installer -pkg ~/Downloads/SecondKey-0.12.0.pkg -target /</span></code></pre></div>
+<span class="cmd">ssh-keygen -Y verify -f ~/Downloads/secondkey-signers -I secondkey-release -n secondkey-release -s ~/Downloads/SecondKey-0.12.1.pkg.sig &lt; ~/Downloads/SecondKey-0.12.1.pkg</span>
+<span class="cmd">sudo installer -pkg ~/Downloads/SecondKey-0.12.1.pkg -target /</span></code></pre></div>
 <p>The package has no Apple signature, so Finder and <code>installer</code> do not check it for you.</p>
 <details>
 <summary>Build from source instead</summary>

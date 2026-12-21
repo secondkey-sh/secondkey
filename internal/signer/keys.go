@@ -110,10 +110,10 @@ func (c *Core) keyViewLocked(pk *policy.Key) wire.KeyView {
 	users := pk.KeyUsers()
 	v := wire.KeyView{
 		Name: pk.Name, Agent: pk.Agent, Status: "missing", Users: users.Union(),
-		MaxTTL: pk.MaxTTL.String(), OpenOnly: pk.OpenOnly, Hosts: []wire.HostAddr{},
+		MaxTTL: pk.Longest().String(), OpenOnly: pk.OpenOnly, UntilLocked: pk.UntilLocked, Hosts: []wire.HostAddr{},
 	}
-	if pk.DefaultTTL.Duration > 0 {
-		v.DefaultTTL = pk.DefaultTTL.String()
+	if pk.Usual() > 0 {
+		v.DefaultTTL = pk.Usual().String()
 	}
 	v.ByLabel = strings.Contains(pk.Hosts, "label:")
 	for _, h := range c.st.Extra[pk.Name] {

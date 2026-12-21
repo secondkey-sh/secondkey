@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/secondkey-sh/secondkey/internal/wire"
 )
 
 const editBase = `# Written by hand; this comment must survive every edit.
@@ -794,5 +796,44 @@ func TestAnEditNeverWritesThroughALinkNorReadsOne(t *testing.T) {
 	}
 	if err := SetTimes(path, "ibvm", 2*time.Hour, 0); err == nil || !strings.Contains(err.Error(), "link") {
 		t.Errorf("a policy that is a link was edited: %v", err)
+	}
+}
+
+func TestAKeyIsMadeToStayUnlockedUntilLockedAndBackAndASigningKeyIsRefused(t *testing.T) {
+	path := writePolicy(t, fleetBase)
+	if err := SetUntilLocked(path, "fleet", true); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := p.Key("fleet")
+	if !k.UntilLocked || p.Key("db").UntilLocked {
+		t.Fatalf("until_locked as loaded: fleet %v, db %v", k.UntilLocked, p.Key("db").UntilLocked)
+	}
+	if k.Longest() != wire.UntilLockedLongest || k.Usual() != wire.UntilLockedLongest || k.OpenLongest() != wire.AnyProgramLongest {
+		t.Errorf("longest %s, usual %s, opened on the pages %s", k.Longest(), k.Usual(), k.OpenLongest())
+	}
+	if k.MaxTTL.Duration != 2*time.Hour {
+		t.Errorf("max_ttl changed to %s; it counts again once until_locked is off", k.MaxTTL.Duration)
+	}
+	text := read(t, path)
+	if strings.Count(text, "until_locked") != 1 || !strings.Contains(text, "max_ttl = \"2h\"\nuntil_locked = true\n") {
+		t.Fatalf("the key's block:\n%s", text)
+	}
+	if err := SetUntilLocked(path, "fleet", false); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, path) != fleetBase {
+		t.Fatalf("turned off again, the file is not as it was:\n%s", read(t, path))
+	}
+	if p, _, _ = Load(path); p.Key("fleet").Longest() != 2*time.Hour || p.Key("fleet").OpenLongest() != 2*time.Hour {
+		t.Errorf("off: longest %s", p.Key("fleet").Longest())
+	}
+
+	signing := writePolicy(t, editBase+"\n[[host]]\nname = \"sign-secondkey-release\"\naddress = \"ssh-keygen\"\n\n[[key]]\nname = \"release\"\nagent = \"mac\"\nhosts = \"sign-secondkey-release\"\nusers = [\"sign\"]\nmax_ttl = \"1h\"\n")
+	if err := SetUntilLocked(signing, "release", true); err == nil || !strings.Contains(err.Error(), "signs files") {
+		t.Errorf("a key that signs files was made to stay unlocked: %v", err)
 	}
 }

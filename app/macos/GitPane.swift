@@ -24,6 +24,7 @@ func roughLeft(_ seconds: Int) -> String {
     let s = max(seconds, 0)
     if s < 60 { return "under a minute" }
     if s < 3600 { return "\(s / 60) min" }
+    if s >= Day.seconds { return s / 3600 % 24 == 0 ? "\(s / Day.seconds) d" : "\(s / Day.seconds) d \(s / 3600 % 24) h" }
     return s / 60 % 60 == 0 ? "\(s / 3600) h" : "\(s / 3600) h \(s / 60 % 60) min"
 }
 
@@ -33,7 +34,7 @@ struct GitPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             PageHeader(title: "Git", about: "Keys for git push and pull. The first git command in an app asks you to approve; "
-                + "then that app can use the key until the time is up or it quits.")
+                + "then that app can use the key until the time is up, you lock it, or it quits.")
             if store.gitKeys.isEmpty && store.loaded {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("No key for a git host yet.").foregroundStyle(.secondary)
@@ -87,7 +88,8 @@ struct GitCard: View {
                     Image(systemName: "lock.open.fill").foregroundStyle(.orange).frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Unlocked for \(programParts(u.who).name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        Text("\(roughLeft(left)) left · locks at \(store.now.addingTimeInterval(Double(max(left, 0))).formatted(date: .omitted, time: .shortened))")
+                        Text(key.staysUntilLocked(left) ? "Until you lock it · locks \(locksAt(store.now, left)) at the latest"
+                                                        : "\(roughLeft(left)) left · locks at \(locksAt(store.now, left))")
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     .help(u.who)

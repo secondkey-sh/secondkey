@@ -578,6 +578,23 @@ func rootTests() async {
         expectContains(s.notes["../x"]?.text, "is not a key name")
     }
 
+    await Tests.run("until-locked goes to admin key until-locked on or off, and a bad name never gets there") {
+        let agent = try FakeAgent([:])
+        defer { agent.stop() }
+        let s = store(agent)
+        let calls = recording(s)
+        s.setUntilLocked("github", true)
+        s.setUntilLocked("github", false)
+        s.setUntilLocked("../x", true)
+        expectEqual(calls().count, 2)
+        expectContains(calls().first?.script, "'admin' 'key' 'until-locked' 'github' 'on'")
+        expectContains(calls().last?.script, "'admin' 'key' 'until-locked' 'github' 'off'")
+        expectContains(s.notes["../x"]?.text, "is not a key name")
+        s.asRoot = { _, _ in throw ProvisionError.cancelled }
+        s.setUntilLocked("prod", true)
+        expectEqual(s.notes["prod"], nil)
+    }
+
     await Tests.run("users that are not user names are refused before any administrator dialog") {
         let agent = try FakeAgent([:])
         defer { agent.stop() }

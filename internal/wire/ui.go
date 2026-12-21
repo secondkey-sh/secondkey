@@ -190,6 +190,9 @@ type UIKey struct {
 	LastUnlocked time.Time `json:"last_unlocked,omitzero"`
 	// Limited: the servers this unlock is for, when it is not for all of the key's.
 	Limited []string `json:"limited,omitempty"`
+	// OpenTTL: the longest unlock opened on these pages, which is for any program: a day at
+	// most, even for a key that stays unlocked until it is locked when one program asks.
+	OpenTTL string `json:"open_ttl,omitempty"`
 	// Programs: for each live unlock, the programs on the Mac it is for ("any program" for one
 	// that is not tied to one). Locking the key ends them all.
 	Programs []string `json:"programs,omitempty"`

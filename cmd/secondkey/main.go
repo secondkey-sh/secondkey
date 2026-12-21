@@ -64,6 +64,8 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
                                                    how long when nobody asks for a time (with sudo)
   secondkey key open-only NAME [on|off]           show or change whether only the approval pages may
                                                    unlock it, and not the Mac or its programs (with sudo)
+  secondkey key until-locked NAME [on|off]        show or change whether an unlock a program asks for
+                                                   stays until you lock it, at most 7 days (with sudo)
   secondkey key users NAME [root,deploy]          show or change who it logs in as on servers that name
                                                    nobody of their own (with sudo); then key install
   secondkey key remove-server NAME SERVER [--via H] [--force]
@@ -161,6 +163,7 @@ On the broker:
                                                    a key's longest unlock and its usual one; 0 takes
                                                    the usual one out
   secondkey admin key open-only NAME [on|off]      only the approval pages may unlock it, or the Mac too
+  secondkey admin key until-locked NAME [on|off]   an unlock for one app or session stays until locked
   secondkey admin key users NAME [root,deploy]     who it logs in as, where a server names nobody
   secondkey admin key remove-server NAME SERVER    take a server out of a key, and out of the policy
   secondkey admin key move-server FROM SERVER TO   move a server to another key, made new if need be
@@ -764,7 +767,7 @@ func cmdAdmin(args []string) error {
 			fmt.Println(timesText(pos[1], max, usual) + ". Every unlock is still approved, with its time shown.")
 			return nil
 		}
-		if (len(pos) == 2 || len(pos) == 3) && (pos[0] == "open-only" || pos[0] == "users") {
+		if (len(pos) == 2 || len(pos) == 3) && (pos[0] == "open-only" || pos[0] == "until-locked" || pos[0] == "users") {
 			return adminKeySetting(p.policy, pos[0], pos[1:], rpc)
 		}
 		if len(pos) == 3 && pos[0] == "remove-server" {
@@ -789,7 +792,7 @@ func cmdAdmin(args []string) error {
 			return nil
 		}
 		if len(pos) != 1 || pos[0] != "list" {
-			return errors.New("usage: secondkey admin key list | line NAME | add NAME --servers ... [--users root] | import PLAN.json | times NAME [--max-ttl 8h] [--default-ttl 1h] | open-only NAME [on|off] | users NAME [root,deploy] | remove-server NAME SERVER | move-server FROM SERVER TO | remove NAME")
+			return errors.New("usage: secondkey admin key list | line NAME | add NAME --servers ... [--users root] | import PLAN.json | times NAME [--max-ttl 8h] [--default-ttl 1h] | open-only NAME [on|off] | until-locked NAME [on|off] | users NAME [root,deploy] | remove-server NAME SERVER | move-server FROM SERVER TO | remove NAME")
 		}
 		var out []wire.KeyView
 		if err := rpc("keys", nil, &out); err != nil {
@@ -1289,6 +1292,15 @@ func perUnlock(maxTTL, defaultTTL string) string {
 	return out
 }
 
+// leftText is how long an unlock has left, in days and hours once it is more than a day.
+func leftText(d time.Duration) string {
+	if d <= wire.AnyProgramLongest {
+		return d.String()
+	}
+	days, hours := d/(24*time.Hour), d%(24*time.Hour)/time.Hour
+	return fmt.Sprintf("%dd%dh", days, hours)
+}
+
 // timesText says a key's times, as `key times` shows them.
 func timesText(name string, max, usual time.Duration) string {
 	out := fmt.Sprintf("key %s: unlocks for up to %s", name, shortDuration(max))
@@ -1313,7 +1325,10 @@ func printAgentKey(k client.AgentKey) {
 	case k.Status == "unconfirmed":
 		state = "waiting for an approver to confirm it on the first page"
 	case k.Unlocked:
-		state = fmt.Sprintf("unlocked for another %s (grant %s)", (time.Duration(k.Left) * time.Second).String(), k.Grant)
+		state = fmt.Sprintf("unlocked for another %s (grant %s)", leftText(time.Duration(k.Left)*time.Second), k.Grant)
+		if k.UntilLocked && time.Duration(k.Left)*time.Second > wire.AnyProgramLongest {
+			state = fmt.Sprintf("unlocked until you lock it, at most another %s (grant %s)", leftText(time.Duration(k.Left)*time.Second), k.Grant)
+		}
 		if len(k.Only) > 0 {
 			state += ", only for " + strings.Join(k.Only, ", ")
 		}
@@ -1387,7 +1402,7 @@ func agentErr(rep *client.AgentReply, err error) error {
 }
 
 func cmdKey(args []string) error {
-	usage := errors.New("usage: secondkey key create NAME | rotate NAME [--force] | list | check NAME | install NAME [SERVER] [--via SSH-HOST] | uninstall NAME [SERVER] [--via SSH-HOST] | times NAME [--max-ttl 8h] [--default-ttl 1h] | open-only NAME [on|off] | users NAME [root,deploy] | remove-server NAME SERVER [--via SSH-HOST] [--force] | move-server FROM SERVER [--to KEY] [--via SSH-HOST] [--force] | delete NAME [--force]")
+	usage := errors.New("usage: secondkey key create NAME | rotate NAME [--force] | list | check NAME | install NAME [SERVER] [--via SSH-HOST] | uninstall NAME [SERVER] [--via SSH-HOST] | times NAME [--max-ttl 8h] [--default-ttl 1h] | open-only NAME [on|off] | until-locked NAME [on|off] | users NAME [root,deploy] | remove-server NAME SERVER [--via SSH-HOST] [--force] | move-server FROM SERVER [--to KEY] [--via SSH-HOST] [--force] | delete NAME [--force]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -1520,6 +1535,8 @@ func cmdKey(args []string) error {
 		return keyTimes(f, args[1:])
 	case args[0] == "open-only" && len(args) >= 2:
 		return keyOpenOnly(f, args[1:])
+	case args[0] == "until-locked" && len(args) >= 2:
+		return keyUntilLocked(f, args[1:])
 	case args[0] == "users" && len(args) >= 2:
 		return keyUsers(f, args[1:])
 	case args[0] == "remove-server" && len(args) >= 2:
@@ -1560,6 +1577,11 @@ func keyTimes(f *client.Front, args []string) error {
 		i := slices.IndexFunc(keys, func(k client.AgentKey) bool { return k.Name == name })
 		if i < 0 {
 			return fmt.Errorf("the policy declares no key %q for this Mac; see secondkey key list", name)
+		}
+		if keys[i].UntilLocked {
+			fmt.Println(untilLockedText(name, true))
+			fmt.Printf("Its own times count again once that is off: secondkey key until-locked %s off\n", name)
+			return nil
 		}
 		fmt.Printf("key %s: %s\n", name, perUnlock(keys[i].MaxTTL, keys[i].DefaultTTL))
 		fmt.Printf("To change: secondkey key times %s --max-ttl 8h --default-ttl 1h\n", name)

@@ -759,7 +759,7 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	a.c.keyInUse(p.key)
 	// How long, for which servers and for which users come from the signed text. The broker
 	// can only make the time shorter.
-	left := min(time.Duration(v.Grant.Left)*time.Second, ok.For)
+	left := unlockLeft(time.Duration(v.Grant.Left)*time.Second, ok.For, p.who)
 	h := &heldKey{
 		name: p.key, grant: v.ID, blob: blob, pub: pub, secret: secret,
 		until: contNow() + left, users: ok.Users, who: p.who, servers: ok.Servers,
@@ -797,6 +797,17 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	a.logf("key %s is unlocked for %s (grant %s, approved by %s with passkey %s, to log in as %s, for %s)%s",
 		p.key, left, v.ID, ok.Approver, ok.Code, ok.Users.Words(), p.who.describe(), limit)
 	return nil
+}
+
+// unlockLeft is how long an unlock lasts here: what the signed text says, or less if the broker
+// says less. One that any program on this Mac may use (who is nil) lasts a day at most, whatever
+// was signed: only an unlock for one app or session may stay until it is locked.
+func unlockLeft(broker, signed time.Duration, who *anchor) time.Duration {
+	left := min(broker, signed)
+	if who == nil {
+		left = min(left, wire.AnyProgramLongest)
+	}
+	return left
 }
 
 // checkOpened looks at an unlock the approver started, before the agent asks for anything under
@@ -1343,11 +1354,15 @@ type AgentKey struct {
 	OpenOnly bool     `json:"open_only,omitempty"`
 	ByLabel  bool     `json:"by_label,omitempty"`
 	Added    []string `json:"added,omitempty"`
-	Unlocked bool     `json:"unlocked"`
-	Only     []string `json:"only,omitempty"` // the unlock is for these hosts and no others
-	Left     int64    `json:"left,omitempty"` // seconds
-	Grant    string   `json:"grant,omitempty"`
-	Pending  string   `json:"pending,omitempty"` // request waiting for approval
+	// UntilLocked: an unlock a program asks for lasts until it is locked, at most a week. The
+	// broker's word, for what the app and the commands offer and say; how long an unlock lasts
+	// still comes from the signed text.
+	UntilLocked bool     `json:"until_locked,omitempty"`
+	Unlocked    bool     `json:"unlocked"`
+	Only        []string `json:"only,omitempty"` // the unlock is for these hosts and no others
+	Left        int64    `json:"left,omitempty"` // seconds
+	Grant       string   `json:"grant,omitempty"`
+	Pending     string   `json:"pending,omitempty"` // request waiting for approval
 	// For: which programs may use the unlock above, in words. Elsewhere: the key is unlocked,
 	// but for none of them is the program that asked for the status.
 	For       string `json:"for,omitempty"`
@@ -1390,7 +1405,7 @@ type AgentKey struct {
 // policyFrom copies how the policy has the key from the broker's view of it: open only, by
 // label, and the servers added on the pages, of those it has.
 func (k *AgentKey) policyFrom(b *wire.KeyView) {
-	k.OpenOnly, k.ByLabel, k.Added = b.OpenOnly, b.ByLabel, nil
+	k.OpenOnly, k.ByLabel, k.UntilLocked, k.Added = b.OpenOnly, b.ByLabel, b.UntilLocked, nil
 	for _, name := range b.Added {
 		if wire.ValidName(name) && slices.ContainsFunc(k.Hosts, func(h wire.HostAddr) bool { return h.Name == name }) {
 			k.Added = append(k.Added, name)

@@ -137,7 +137,7 @@ signatures through a socket, with plain `ssh`.
 ```
 go build -o bin/secondkey ./cmd/secondkey
 swiftc -O helper/enclave/main.swift -o bin/secondkey-enclave
-test/e2e/enclave.sh                       # 606 checks on the real chip, no containers, no root
+test/e2e/enclave.sh                       # 613 checks on the real chip, no containers, no root
 
 sudo packaging/macos/setup.sh             # guided set-up of everything on this Mac (below)
 secondkey ssh web1                        # unlocks web1 only (30m) if locked, waits, connects
@@ -151,6 +151,7 @@ secondkey name "Office Mac"               # what your other Macs and the app cal
 secondkey key uninstall fleet [SERVER]    # take this Mac's line off its servers
 secondkey key times fleet --max-ttl 8h --default-ttl 1h   # longest unlock, and the one when none is asked (sudo)
 secondkey key open-only fleet on|off      # only the approval pages may unlock it, or the Mac too (sudo)
+secondkey key until-locked github on|off  # an unlock for one app stays until you lock it, 7 days at most (sudo)
 secondkey key users fleet root,deploy     # who it logs in as (sudo); then key install fleet
 secondkey key remove-server fleet db1     # its line off db1 with your own ssh, then db1 out of the key (sudo)
 secondkey key move-server fleet db1       # give db1 a new key of its own (or --to KEY): old line off, new key on

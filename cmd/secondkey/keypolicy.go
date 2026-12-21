@@ -37,8 +37,17 @@ func openOnlyText(name string, on bool) string {
 	return "key " + name + ": the Mac and its programs may ask for an unlock, and each one is approved"
 }
 
-// adminKeySetting is `admin key open-only NAME [on|off]` and `admin key users NAME [A,B]`: with
-// no value it shows the setting, with one it changes the policy and reloads it.
+func untilLockedText(name string, on bool) string {
+	if on {
+		return "key " + name + ": an unlock a program asks for stays until you lock it, for at most " + shortDuration(wire.UntilLockedLongest) +
+			", for that app or terminal session only; an unlock for any program still ends within " + shortDuration(wire.AnyProgramLongest)
+	}
+	return "key " + name + ": each unlock ends after its time"
+}
+
+// adminKeySetting is `admin key open-only NAME [on|off]`, `admin key until-locked NAME [on|off]`
+// and `admin key users NAME [A,B]`: with no value it shows the setting, with one it changes the
+// policy and reloads it.
 func adminKeySetting(path, what string, args []string, rpc rpcFunc) error {
 	cur, _, err := policy.Load(path)
 	if err != nil {
@@ -52,6 +61,22 @@ func adminKeySetting(path, what string, args []string, rpc rpcFunc) error {
 	switch {
 	case what == "open-only" && len(args) == 1:
 		fmt.Println(openOnlyText(name, k.OpenOnly))
+		return nil
+	case what == "until-locked" && len(args) == 1:
+		fmt.Println(untilLockedText(name, k.UntilLocked))
+		return nil
+	case what == "until-locked":
+		on, err := onOff(args[1])
+		if err != nil {
+			return err
+		}
+		if err := policy.SetUntilLocked(path, name, on); err != nil {
+			return err
+		}
+		if err := rpc("reload", nil, nil); err != nil {
+			return fmt.Errorf("the policy file is changed, but the signer did not reload it: %w", err)
+		}
+		fmt.Println(untilLockedText(name, on) + ". Every unlock is still approved, with its time shown.")
 		return nil
 	case what == "users" && len(args) == 1:
 		fmt.Printf("key %s logs in as %s\n", name, keyUsersText(k))
@@ -169,6 +194,54 @@ func keyOpenOnly(f *client.Front, args []string) error {
 		return err
 	}
 	_, _ = f.Sync()
+	return nil
+}
+
+// keyUntilLocked is `key until-locked NAME [on|off]`. Turning it on changes nothing that is
+// unlocked now: the next unlock is the first that may stay. Turning it off locks nothing either;
+// an unlock approved for longer stays until its time or a lock.
+func keyUntilLocked(f *client.Front, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: secondkey key until-locked NAME [on|off]")
+	}
+	name := args[0]
+	k, err := findKey(f, name)
+	if err != nil {
+		return err
+	}
+	if k == nil {
+		return fmt.Errorf("the policy declares no key %q for this Mac; see secondkey key list", name)
+	}
+	if len(args) == 1 {
+		fmt.Println(untilLockedText(name, k.UntilLocked))
+		fmt.Printf("To change: secondkey key until-locked %s on|off\n", name)
+		return nil
+	}
+	on, err := onOff(args[1])
+	if err != nil {
+		return err
+	}
+	if on && k.Signs() != nil {
+		return fmt.Errorf("key %s signs files, and an unlock of it is given back as soon as they are signed; it does not stay unlocked", name)
+	}
+	if on == k.UntilLocked {
+		fmt.Println(untilLockedText(name, on) + " already; nothing was changed")
+		return nil
+	}
+	what := "Letting an unlock of the key stay until you lock it, in the policy"
+	if !on {
+		what = "Making each unlock of the key end after its time, in the policy"
+	}
+	if err := asRoot([]string{"admin", "key", "until-locked", name, map[bool]string{true: "on", false: "off"}[on]}, what); err != nil {
+		return err
+	}
+	_, _ = f.Sync()
+	if on {
+		fmt.Printf("The next unlock of %s is the first that stays; one already unlocked keeps its time. "+
+			"Anything that runs in the app or terminal it is unlocked for can use the key until you lock it: secondkey lock %s\n", name, name)
+	} else if k.Unlocked {
+		fmt.Printf("%s stays unlocked for the time already approved. To lock it now: secondkey lock %s\n", name, name)
+	}
 	return nil
 }
 

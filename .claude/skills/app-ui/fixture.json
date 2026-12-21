@@ -195,9 +195,20 @@
     "git"
    ],
    "status": "ready",
-   "max_ttl": "8h",
-   "default_ttl": "1h",
-   "unlocked": false,
+   "max_ttl": "168h0m0s",
+   "default_ttl": "168h0m0s",
+   "until_locked": true,
+   "unlocked": true,
+   "left": 518400,
+   "grant": "g-5a0b77c1",
+   "for": "the app T3 Code (Beta)",
+   "unlocks": [
+    {
+     "grant": "g-5a0b77c1",
+     "left": 518400,
+     "for": "the app T3 Code (Beta)"
+    }
+   ],
    "half": true,
    "kept": "signer",
    "split": true,

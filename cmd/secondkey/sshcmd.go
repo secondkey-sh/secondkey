@@ -148,6 +148,9 @@ func unlockForSSH(f *client.Front, k *client.AgentKey, server, dur, reason, scop
 
 // shortDuration writes 30m for 30m0s, and 1h30m for 1h30m0s.
 func shortDuration(d time.Duration) string {
+	if d >= 48*time.Hour && d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%d days", d/(24*time.Hour))
+	}
 	s := d.String()
 	if strings.HasSuffix(s, "m0s") {
 		s = strings.TrimSuffix(s, "0s")

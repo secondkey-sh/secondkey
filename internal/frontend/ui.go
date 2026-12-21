@@ -389,9 +389,13 @@ type option struct {
 	Selected bool
 }
 
-// short writes a duration the way a button can hold it: "15 min", "2 h", "1 h 30 min".
+// short writes a duration the way a button can hold it: "15 min", "2 h", "1 h 30 min", and
+// whole days from two on: "7 days".
 func short(d time.Duration) string {
 	d = d.Round(time.Second)
+	if day := 24 * time.Hour; d >= 2*day && d%day == 0 {
+		return fmt.Sprintf("%d days", d/day)
+	}
 	h, m, s := int(d/time.Hour), int(d%time.Hour/time.Minute), int(d%time.Minute/time.Second)
 	switch {
 	case s != 0:

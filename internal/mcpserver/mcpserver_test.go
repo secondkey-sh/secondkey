@@ -76,3 +76,23 @@ func TestALockedKeyAndAMissingCommandAreStillRefused(t *testing.T) {
 		t.Errorf("no command: %q", refusal)
 	}
 }
+
+func TestAnAgentIsToldToLeaveAKeyThePersonLocksAndNotTheOthers(t *testing.T) {
+	week, hour := int64(wire.UntilLockedLongest.Seconds()), int64(3600)
+	stay := client.AgentKey{KeyMeta: client.KeyMeta{Name: "github"}, UntilLocked: true}
+	plain := client.AgentKey{KeyMeta: client.KeyMeta{Name: "fleet"}}
+	if !strings.Contains(giveBack(stay, "g1", week), "do not call give_back_access") {
+		t.Errorf("a week of a key that stays: %s", giveBack(stay, "g1", week))
+	}
+	// One for any program lasts a day at most, as any other: the agent gives it back.
+	if !strings.Contains(giveBack(stay, "g1", hour*24), "Call give_back_access") {
+		t.Errorf("a day of a key that stays: %s", giveBack(stay, "g1", hour*24))
+	}
+	if !strings.Contains(giveBack(plain, "g2", hour), "Call give_back_access") {
+		t.Errorf("an hour of another key: %s", giveBack(plain, "g2", hour))
+	}
+	stay.Unlocked, stay.Left, stay.Grant = true, week, "g1"
+	if !strings.Contains(keyState(stay), "until the person locks it") {
+		t.Errorf("status of a key that stays: %s", keyState(stay))
+	}
+}

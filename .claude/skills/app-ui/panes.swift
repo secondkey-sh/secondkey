@@ -14,7 +14,7 @@ let probePaneNames = [
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:result", "add:many", "passkey:add", "phone:add",
     "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups", "add:confirm", "add:confirm:one", "key:staging", "guide:open",
     "backup", "backup:start", "backup:found", "backup:several",
-    "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
+    "key", "key:prod", "times:prod", "users:prod", "openonly:prod", "untillocked:github", "untillocked:prod", "remove:prod:web-1", "move:prod:web-1", "refused:prod",
     "server", "server:web-1", "servers:search", "server:held", "update",
 ]
 
@@ -208,6 +208,13 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         s.max = parseGoDuration(k.maxTtl) ?? 3600
         s.usual = parseGoDuration(k.defaultTtl) ?? 0
         await draw(AnyView(KeyTimesSheet(key: k.name, s: s).environmentObject(store)), CGSize(width: 440, height: 300), wait)
+    } else if name.hasPrefix("untillocked:") {
+        // The sheet that changes whether an unlock stays until it is locked, picked the other way
+        // from the key's: untillocked:NAME.
+        guard let k = store.keys.first(where: { $0.name == String(name.dropFirst(12)) }) ?? store.keys.first else { return "no key to draw" }
+        let s = KeySettingsState()
+        s.untilLocked = !(k.untilLocked ?? false)
+        await draw(AnyView(UntilLockedSheet(key: k, s: s).environmentObject(store)), CGSize(width: 480, height: 340), wait)
     } else if name.hasPrefix("users:") || name.hasPrefix("openonly:") {
         // The sheets that change who a key logs in as and who may ask: users:NAME, openonly:NAME.
         guard let k = store.keys.first(where: { $0.name == String(name.split(separator: ":")[1]) }) ?? store.keys.first else { return "no key to draw" }
@@ -333,7 +340,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY cancelled:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git map passkeys agent settings settings:offered settings:approver menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME untillocked:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY cancelled:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

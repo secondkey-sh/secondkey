@@ -237,8 +237,9 @@
     {{else if $locked}}
     {{if not .Online}}<p class="hint">{{.Agent}} is not answering. You can unlock now; it takes effect when that machine is back.</p>{{end}}
     {{if .OpenOnly}}<p class="hint">The policy lets this key be unlocked only from here.</p>{{end}}
+    {{if .UntilLocked}}<p class="hint">When an app or a terminal on {{.Agent}} asks for this key, its unlock stays until you lock it, for at most {{human .MaxTTL}}. Unlocked from here, it is for any program, and for at most {{human .OpenTTL}}.</p>{{end}}
     <p class="label">Unlock for</p>
-    <div class="chips" role="radiogroup" aria-label="Duration">{{range upto .MaxTTL .DefaultTTL}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
+    <div class="chips" role="radiogroup" aria-label="Duration">{{range upto (or .OpenTTL .MaxTTL) .DefaultTTL}}<button type="button" class="chip{{if .Selected}} on{{end}}" role="radio" aria-checked="{{if .Selected}}true{{else}}false{{end}}" data-value="{{.Value}}">{{.Label}}</button>{{end}}</div>
     <input type="text" name="note" maxlength="200" placeholder="What is this for? (optional)" aria-label="Note">
     {{if gt (len .Hosts) 1}}
     <details class="more"><summary>Only some servers</summary>
@@ -262,6 +263,7 @@
       {{else}}<p>{{.Agent}} can log in as {{join .Users ", "}} on {{if .Limited}}<b>{{len .Limited}} of its {{plural (len .Hosts) "server"}}</b>: {{join .Limited ", "}}{{else}}{{plural (len .Hosts) "server"}}{{end}}.</p>{{end}}
       {{if gt (len .Programs) 1}}<p>Unlocked {{len .Programs}} times, each for one program: {{join .Programs "; "}}. Locking ends them all.</p>
       {{else if .Programs}}{{if eq (index .Programs 0) "any program"}}<p>Any program on {{.Agent}} can use it.</p>{{else}}<p>Only {{index .Programs 0}} and what it starts can use it.</p>{{end}}{{end}}
+      {{if .UntilLocked}}<p>It stays unlocked until you lock it here, on the Mac or on your phone, for at most {{human .MaxTTL}}. Until then, anything that runs in the app or terminal it is for can use it, without asking you again.</p>{{end}}
       <p class="hint">{{if .ByYou}}You unlocked it{{else}}{{.Agent}} asked and {{.By}} approved{{end}} <time datetime="{{rfc .Since}}" data-rel>{{utc .Since}}</time>{{if .Note}} · {{.Note}}{{end}}</p>
       {{end}}
       <p class="hosts">{{if cloudKey .Users .Hosts}}AWS account {{hostAccounts .Hosts}}{{else if signKey .Users .Hosts}}Signs files as {{hostNamespaces .Hosts}}. It is on no server and logs in nowhere.{{else}}{{range $i, $h := .Hosts}}{{if $i}}, {{end}}{{$h.Name}}{{end}}{{end}}</p>

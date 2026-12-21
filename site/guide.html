@@ -82,15 +82,17 @@
 <div class="code"><pre><code><span class="cmd">secondkey key users <var>NAME</var> root,deploy</span>
 <span class="cmd">secondkey key install <var>NAME</var></span>
 <span class="cmd">secondkey key open-only <var>NAME</var> on</span>
+<span class="cmd">secondkey key until-locked <var>NAME</var> on</span>
 <span class="cmd">secondkey key remove-server <var>NAME</var> <var>SERVER</var></span>
 <span class="cmd">secondkey key move-server <var>NAME</var> <var>SERVER</var></span></code></pre></div>
 <ul>
   <li><strong>Users.</strong> Who the key logs in as. Afterwards put the key on its servers again, so they accept it as the new users. A key for GitHub, GitLab or AWS keeps its one user. A user you take away loses the key: every unlock names its users. Its line stays on the servers until you take it off.</li>
   <li><strong>Open only.</strong> On: the key is unlocked only when you open it on the approval site. Nothing on the Mac can ask for it, not an agent, not git or aws, and Touch ID is not asked. Off: programs may ask again, and you approve each unlock.</li>
+  <li><strong>Until you lock it.</strong> On: when an app or a terminal asks for the key (git by itself, or an agent in T3 Code), the unlock lasts until you lock it, seven days at most, for that whole app. You still approve each unlock and can choose less. It also ends when the app quits or SecondKey is updated. An unlock for any program, such as one you open on the approval site, still lasts a day at most. Use it for keys like GitHub's, where that is acceptable: until you lock it, everything in that app can use the key without asking you. Not for a key that signs files.</li>
   <li><strong>Remove a server.</strong> First the key's line comes off the server, with your own ssh. If that ssh cannot log in, nothing changes, because SecondKey may be your only way in; <code>--force</code> goes on and leaves the line. A key keeps at least one server: to stop using it, delete the key. A server you added on the approval site is taken out there.</li>
   <li><strong>A key of its own.</strong> To stop using a shared key on one server, give the server a new key: the old key's line comes off it with your own ssh, the new key is made on this Mac, you confirm it with your passkey, and its line goes on the server. It logs in as the same users, with the same times. <code>--to KEY</code> moves the server to a key you already have instead. A server that is its key's only one can go to a key you have, and the old key is then deleted; to give it a new key instead, rotate the key. On the server's page in the app: <strong>Put it on another key…</strong> or <strong>Rotate</strong>. If it stops halfway, run the same command again.</li>
 </ul>
-<p>Only an administrator of the Mac can change these, as with the rest of the settings. Turning open only off and adding a user let the key do more, so approve the administrator dialog only right after you clicked <strong>Change…</strong>.</p>
+<p>Only an administrator of the Mac can change these, as with the rest of the settings. Turning open only off, turning until you lock it on and adding a user let the key do more, so approve the administrator dialog only right after you clicked <strong>Change…</strong>.</p>
 
 <h3 id="new-key">Make a new key</h3>
 <p>A key always comes with the servers it opens, so you make one by adding servers.</p>
@@ -548,6 +550,7 @@ region = eu-central-1</span></code></pre></div>
   <tr><td><code>secondkey key times <var>KEY</var> [--max-ttl 8h] [--default-ttl 1h]</code></td><td>Show or change how long it may be unlocked (asks for your password)</td></tr>
   <tr><td><code>secondkey key users <var>KEY</var> [root,deploy]</code></td><td>Show or change who it logs in as (asks for your password); then <code>key install</code></td></tr>
   <tr><td><code>secondkey key open-only <var>KEY</var> [on|off]</code></td><td>Show or change whether only the approval site may unlock it (asks for your password)</td></tr>
+  <tr><td><code>secondkey key until-locked <var>KEY</var> [on|off]</code></td><td>Show or change whether an unlock for one app stays until you lock it, seven days at most (asks for your password)</td></tr>
   <tr><td><code>secondkey key remove-server <var>KEY</var> <var>SERVER</var> [--force]</code></td><td>Take its line off the server with your own SSH, then the server out of the key (asks for your password)</td></tr>
   <tr><td><code>secondkey key move-server <var>KEY</var> <var>SERVER</var> [--to <var>KEY</var>] [--force]</code></td><td>Give the server a new key of its own, or another key: old line off and new line on with your own SSH, the policy in between (asks for your password)</td></tr>
   <tr><td><code>secondkey key create <var>KEY</var></code></td><td>Create a declared key in this Mac's Secure Enclave</td></tr>

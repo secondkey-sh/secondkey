@@ -70,6 +70,10 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     // names its servers by label. added: its servers added on the approval pages. The broker's
     // word, for what the app offers; nothing is unlocked by them.
     var openOnly: Bool?
+    // untilLocked: an unlock a program asks for lasts until it is locked, at most 7 days, and
+    // then its max_ttl and default_ttl are those 7 days. The broker's word, for what the app
+    // offers and says; how long an unlock lasts comes from what was approved.
+    var untilLocked: Bool?
     var byLabel: Bool?
     var added: [String]?
     var unlocked: Bool?
@@ -131,6 +135,9 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     // A key that is on no server: for a cloud account, or one that signs files.
     var noServers: Bool { isCloud || isSign }
     var isUnlocked: Bool { unlocked ?? false }
+    // An unlock with this much left that stays until it is locked: longer than an unlock for any
+    // program may be, so one the person ends, not its time.
+    func staysUntilLocked(_ left: Int) -> Bool { (untilLocked ?? false) && left > Day.seconds }
     var isPending: Bool { !(pending ?? "").isEmpty }
     var allUnlocks: [AgentUnlock] {
         if let u = unlocks, !u.isEmpty { return u }
@@ -569,13 +576,19 @@ func parseGoDuration(_ s: String?) -> Int? {
     return num.isEmpty ? Int(total) : nil
 }
 
+enum Day {
+    static let seconds = 24 * 3600
+}
+
 func formatLeft(_ seconds: Int) -> String {
     let s = max(seconds, 0)
+    if s >= Day.seconds { return "\(s / Day.seconds) d \(s / 3600 % 24) h" }
     if s >= 3600 { return String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) }
     return String(format: "%d:%02d", s / 60, s % 60)
 }
 
 func formatDuration(_ seconds: Int) -> String {
+    if seconds >= 2 * Day.seconds && seconds % Day.seconds == 0 { return "\(seconds / Day.seconds) days" }
     if seconds % 3600 == 0 { return "\(seconds / 3600) h" }
     if seconds >= 3600 { return "\(seconds / 3600) h \(seconds / 60 % 60) min" }
     return "\(seconds / 60) min"

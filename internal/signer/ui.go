@@ -371,8 +371,10 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 			if err != nil || d < time.Second {
 				return 400, errBody("bad duration")
 			}
-			if d > pk.MaxTTL.Duration {
-				return 403, errBody("the policy allows at most %s for this key", pk.MaxTTL.Duration)
+			// An unlock opened here is for any program on the Mac: at most a day, even for a key
+			// that stays unlocked until it is locked when one program asks.
+			if d > pk.OpenLongest() {
+				return 403, errBody("an unlock opened here may last at most %s for this key", pk.OpenLongest())
 			}
 			if !wire.ValidNote(in.Note) {
 				return 400, errBody("the note may be one line of at most 200 characters")
@@ -607,7 +609,7 @@ func (c *Core) actFinishLocked(s *session, in *wire.UIRequest) (int, any) {
 			}
 			// "All servers" was signed for the servers the key had then: one added since is not
 			// among them.
-			if fingerprint(ek.PublicKey) != ch.fp || keyUser(pk) != ch.user || !subset(ch.hosts, pk.HostNames) || ch.dur > pk.MaxTTL.Duration ||
+			if fingerprint(ek.PublicKey) != ch.fp || keyUser(pk) != ch.user || !subset(ch.hosts, pk.HostNames) || ch.dur > pk.OpenLongest() ||
 				ch.all != (len(ch.hosts) == len(pk.HostNames)) {
 				return 409, errBody("the key or the policy changed; reload the page")
 			}

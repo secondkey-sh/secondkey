@@ -215,7 +215,9 @@ that key's line on the server, is their decision.
   --reason "..."`, then `ssh NAME`. Afterwards `secondkey lock KEY`, or `secondkey lock all`.
 - Ask for the shortest time and only the servers you need. Give an honest, specific reason: the
   person sees it on the approval page.
-- Give the key back when you are done.
+- Give the key back when you are done, unless it stays unlocked until the person locks it
+  (`scopes` and `secondkey key until-locked KEY` say so): leave that one, and never run
+  `secondkey lock` on it, which would end the person's unlock in every app.
 - A denial is an answer. Never ask the person to work around SecondKey, to approve something
   without reading it, or to add another way in to the server.
 

@@ -170,6 +170,7 @@ func AddKey(path string, k NewKey) error {
 	}
 	fmt.Fprintf(&b, "\n# The key %q opens these servers as these users, only after you approve an unlock,\n"+
 		"# and for at most max_ttl each time. open_only = true allows it only in an unlock you start.\n"+
+		"# until_locked = true lets an unlock a program asks for last until you lock it, at most 7 days.\n"+
 		"# A server written user@server is logged in to as that user and not as the users below.\n"+
 		"[[key]]\nname    = %q\nagent   = %q\nhosts   = %q\nusers   = [%s]\nmax_ttl = %q\n",
 		k.Name, k.Name, k.Agent, strings.Join(names, ","), strings.Join(quoted, ", "), durationText(k.MaxTTL))
@@ -489,18 +490,46 @@ func keyBlockLines(lines []string, name string) (block, bool) {
 	return block{}, false
 }
 
-var openOnlyLineRE = regexp.MustCompile(`^\s*open_only\s*=`)
+var (
+	openOnlyLineRE    = regexp.MustCompile(`^\s*open_only\s*=`)
+	untilLockedLineRE = regexp.MustCompile(`^\s*until_locked\s*=`)
+)
 
 // SetOpenOnly says whether the key called name may be unlocked only from the approval pages
 // (true), or also when the Mac or its agent asks (false). Either way every unlock is approved
 // with a passkey or Touch ID; turning it off lets the Mac ask, which it could not before.
 func SetOpenOnly(path, name string, on bool) error {
+	return setKeyFlag(path, name, "open_only", openOnlyLineRE, on, nil)
+}
+
+// SetUntilLocked says whether an unlock of the key called name that a program asks for may last
+// until it is locked, for at most wire.UntilLockedLongest, rather than for the key's times. Every
+// unlock is still approved, with its time shown; one for any program still lasts at most a day.
+// A key that signs files is refused: such an unlock is to be given back as soon as the files are
+// signed.
+func SetUntilLocked(path, name string, on bool) error {
+	return setKeyFlag(path, name, "until_locked", untilLockedLineRE, on, func(k *Key) error {
+		if on && wire.SignOf(k.Users, k.HostNames) {
+			return fmt.Errorf("key %s signs files, and an unlock of it is given back as soon as they are signed; it does not stay unlocked", k.Name)
+		}
+		return nil
+	})
+}
+
+// setKeyFlag writes "field = true" as the last setting of the key's block, or takes it out.
+func setKeyFlag(path, name, field string, lineRE *regexp.Regexp, on bool, check func(*Key) error) error {
 	cur, _, err := Load(path)
 	if err != nil {
 		return fmt.Errorf("the policy file as it is now: %w", err)
 	}
-	if cur.Key(name) == nil {
+	k := cur.Key(name)
+	if k == nil {
 		return fmt.Errorf("there is no key called %q in the policy", name)
+	}
+	if check != nil {
+		if err := check(k); err != nil {
+			return err
+		}
 	}
 	old, _, err := ownfile.Read(path)
 	if err != nil {
@@ -516,7 +545,7 @@ func SetOpenOnly(path, name string, on bool) error {
 	last := -1 // where the block's last setting is in out
 	for i := b.start; i < b.end; i++ {
 		l := strings.TrimSpace(lines[i])
-		if openOnlyLineRE.MatchString(lines[i]) {
+		if lineRE.MatchString(lines[i]) {
 			continue // written again below, or left out
 		}
 		out = append(out, lines[i])
@@ -528,7 +557,7 @@ func SetOpenOnly(path, name string, on bool) error {
 		if last < 0 {
 			return fmt.Errorf("could not find the settings of key %s in the policy file; change it there by hand", name)
 		}
-		out = slices.Insert(out, last, "open_only = true")
+		out = slices.Insert(out, last, field+" = true")
 	}
 	out = append(out, lines[b.end:]...)
 	return replaceChecked(path, strings.Join(out, "\n"))
@@ -1027,6 +1056,11 @@ func MoveServer(path, from, server, to string) (bool, bool, error) {
 		}
 		if k.OpenOnly {
 			if err := SetOpenOnly(work, to, true); err != nil {
+				return false, false, err
+			}
+		}
+		if k.UntilLocked {
+			if err := SetUntilLocked(work, to, true); err != nil {
 				return false, false, err
 			}
 		}

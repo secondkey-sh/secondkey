@@ -169,7 +169,10 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 		openOnly  bool
 		// namedHosts: a key request that asked for some of the key's hosts, not all of them.
 		namedHosts bool
-		err        error
+		// anyLimit: for a key request any program may use, the longest it may be, when that is
+		// shorter than limit.
+		anyLimit time.Duration
+		err      error
 	)
 	switch in.Mode {
 	case policy.ModeKey:
@@ -188,8 +191,13 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 		if err := wire.ValidScope(in.Scope, in.Program); err != nil {
 			return refuse(403, "%v", err)
 		}
-		hosts, limit, fp, openOnly = pk.HostNames, pk.MaxTTL.Duration, fingerprint(ek.PublicKey), pk.OpenOnly
-		usual = pk.DefaultTTL.Duration
+		hosts, limit, fp, openOnly = pk.HostNames, pk.Longest(), fingerprint(ek.PublicKey), pk.OpenOnly
+		usual = pk.Usual()
+		if in.Scope == "" || in.Scope == "any" {
+			// Any program on the Mac may use it: at most a day, whatever the key allows one
+			// program. Asked for no time, it gets that day; asked for longer, it is told why.
+			anyLimit = min(limit, wire.AnyProgramLongest)
+		}
 		if len(in.Hosts) > 0 {
 			if hosts, err = c.pol.Resolve(in.Hosts); err != nil {
 				return refuse(403, "%v", err)
@@ -223,12 +231,18 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 	if usual > 0 {
 		dur = min(usual, limit)
 	}
+	if anyLimit > 0 && anyLimit < limit {
+		dur = min(dur, anyLimit)
+	}
 	if in.Duration != "" {
 		if dur, err = time.ParseDuration(in.Duration); err != nil || dur < time.Second {
 			return refuse(403, "bad duration %q", in.Duration)
 		}
 		if dur > limit {
 			return refuse(403, "the policy allows at most %s here", limit)
+		}
+		if anyLimit > 0 && dur > anyLimit {
+			return refuse(403, "an unlock that any program may use lasts at most %s; ask for it for one app or terminal session (scope app or session) to have it longer", anyLimit)
 		}
 	}
 	// The reason is shown to the approver and signed, so nothing hidden may stay in it. The

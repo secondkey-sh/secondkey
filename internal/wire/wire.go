@@ -295,6 +295,15 @@ type KeyHalves struct {
 	PhoneKeys map[string]string `json:"phone_keys,omitempty"`
 }
 
+// How long one unlock may last at most. An unlock that any program on the Mac may use ends
+// within AnyProgramLongest, whatever the policy says: the signer refuses a longer one and the
+// local agent forgets it then. A key that stays unlocked until it is locked (until_locked in the
+// policy) may be unlocked for one program, an app or a terminal session, for UntilLockedLongest.
+const (
+	AnyProgramLongest  = 24 * time.Hour
+	UntilLockedLongest = 7 * 24 * time.Hour
+)
+
 // KeyView is one enclave key as the policy and the signer know it.
 type KeyView struct {
 	Name        string     `json:"name"`
@@ -306,8 +315,12 @@ type KeyView struct {
 	Users       []string   `json:"users"`
 	MaxTTL      string     `json:"max_ttl"`
 	// DefaultTTL: how long an unlock lasts when nobody asks for a time, if the policy says.
+	// For a key that stays unlocked until it is locked, both are UntilLockedLongest.
 	DefaultTTL string `json:"default_ttl,omitempty"`
 	OpenOnly   bool   `json:"open_only,omitempty"`
+	// UntilLocked: an unlock a program asks for lasts until it is locked, at most
+	// UntilLockedLongest, unless it asks for less or the approver allows less.
+	UntilLocked bool `json:"until_locked,omitempty"`
 	// ByLabel: the policy names the key's servers by label, so a command cannot take one
 	// out. Added: the servers given to it on the approval pages, which are taken out there.
 	ByLabel bool      `json:"by_label,omitempty"`

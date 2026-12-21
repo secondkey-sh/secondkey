@@ -57,6 +57,28 @@ func logicTests() async {
         expectEqual(formatLeft(-5), "0:00")
     }
 
+    await Tests.run("a week is written in days, and a time left of more than a day in days and hours") {
+        expectEqual(formatDuration(7 * 86400), "7 days")
+        expectEqual(formatDuration(2 * 86400), "2 days")
+        expectEqual(formatDuration(90000), "25 h")
+        expectEqual(formatLeft(86400), "1 d 0 h")
+        expectEqual(formatLeft(6 * 86400 + 23 * 3600 + 59 * 60), "6 d 23 h")
+        expectEqual(formatLeft(86399), "23:59:59")
+        expectEqual(roughLeft(3 * 86400), "3 d")
+        expectEqual(roughLeft(3 * 86400 + 5 * 3600), "3 d 5 h")
+    }
+
+    await Tests.run("an unlock stays until it is locked only for a key that says so, and only past a day") {
+        let stays = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("github", users: ["git"], ["until_locked": true, "unlocked": true, "left": 2 * 86400, "grant": "g1"])]])).keys?.first, "a key")
+        let plain = try require(AgentClient.decode(JSONSerialization.data(withJSONObject: ["keys": [agentKey("prod")]])).keys?.first, "a key")
+        expect(stays.staysUntilLocked(2 * 86400), "a long unlock of an until-locked key stays")
+        expect(!stays.staysUntilLocked(3600), "an hour's unlock of it, for any program or asked short, ends by its time")
+        expect(!plain.staysUntilLocked(2 * 86400), "a key that does not say so never reads as staying")
+        expectEqual(leftWords(stays, 2 * 86400), "until you lock it")
+        expectEqual(leftWords(stays, 600), "10:00 left")
+        expectEqual(stateWords(stays, left: 2 * 86400, detail: false), "Unlocked until you lock it")
+    }
+
     await Tests.run("the code to compare is the first ten bytes of the fingerprint, in five groups") {
         let raw = Data([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0xa3, 0x04, 0x05, 0xf6] + Array(repeating: 0, count: 22))
         let fp = "SHA256:" + raw.base64EncodedString().replacingOccurrences(of: "=", with: "")

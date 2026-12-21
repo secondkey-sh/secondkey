@@ -1,6 +1,7 @@
-// A key's other settings in the policy, as `secondkey key open-only`, `key users` and
-// `key remove-server` change them: whether only the approval pages may unlock it, who it logs in
-// as, and taking one server out of it. The policy is root's, so each change goes through the
+// A key's other settings in the policy, as `secondkey key open-only`, `key until-locked`,
+// `key users` and `key remove-server` change them: whether only the approval pages may unlock
+// it, whether an unlock stays until it is locked, who it logs in as, and taking one server out
+// of it. The policy is root's, so each change goes through the
 // system's administrator dialog with checked values, as KeyTimes.swift does. None unlocks
 // anything: every unlock is still approved on the phone or with Touch ID, and the text that is
 // signed names the servers and users, which the local agent goes by.
@@ -10,11 +11,12 @@ import SwiftUI
 @MainActor
 final class KeySettingsState: ObservableObject {
     enum Sheet: Identifiable {
-        case users, openOnly, remove(String)
+        case users, openOnly, untilLocked, remove(String)
         var id: String {
             switch self {
             case .users: return "users"
             case .openOnly: return "open-only"
+            case .untilLocked: return "until-locked"
             case .remove(let s): return "remove:" + s
             }
         }
@@ -22,6 +24,7 @@ final class KeySettingsState: ObservableObject {
     @Published var sheet: Sheet?
     @Published var users = ""
     @Published var openOnly = false
+    @Published var untilLocked = false
 }
 
 // The lines under a key's servers: who it logs in as, how long it may be unlocked, and who may
@@ -44,7 +47,19 @@ struct KeySettingsLines: View {
                     }
                 }
             }
-            KeyTimesLine(key: key)
+            // A key that stays unlocked has no times of its own to change: the line below says it.
+            if key.untilLocked != true { KeyTimesLine(key: key) }
+            if !key.isSign {
+                HStack(spacing: 6) {
+                    Label(key.untilLocked == true ? "Stays unlocked until you lock it (at most 7 days)" : "Each unlock ends after its time",
+                          systemImage: key.untilLocked == true ? "lock.open.rotation" : "timer")
+                        .help("Whether an unlock an app or a terminal asks for lasts until you lock it, or ends after its time")
+                    change {
+                        s.untilLocked = key.untilLocked == true
+                        s.sheet = .untilLocked
+                    }
+                }
+            }
             HStack(spacing: 6) {
                 Label(key.openOnly == true ? "Unlocked only from the approval pages" : "The Mac may ask for an unlock",
                       systemImage: key.openOnly == true ? "iphone" : "laptopcomputer")
@@ -59,6 +74,7 @@ struct KeySettingsLines: View {
             switch which {
             case .users: KeyUsersSheet(key: key, s: s)
             case .openOnly: OpenOnlySheet(key: key, s: s)
+            case .untilLocked: UntilLockedSheet(key: key, s: s)
             case .remove(let server): RemoveServerSheet(key: key, server: server)
             }
         }
@@ -197,6 +213,51 @@ struct OpenOnlySheet: View {
     }
 }
 
+struct UntilLockedSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let key: AgentKey
+    @ObservedObject var s: KeySettingsState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("How long an unlock of \(key.name) lasts").font(.title2.weight(.semibold))
+            Picker("", selection: $s.untilLocked) {
+                Text("Each unlock ends after its time").tag(false)
+                Text("It stays unlocked until you lock it, at most 7 days").tag(true)
+            }
+            .pickerStyle(.radioGroup).labelsHidden()
+            Text(s.untilLocked
+                 ? "When an app or a terminal asks for the key, you approve once, and it stays unlocked for that app or terminal "
+                   + "until you lock it: in this menu, on the approval pages or on your phone. A restart of SecondKey, or the app quitting, "
+                   + "locks it too. An unlock for any program still ends within a day."
+                 : "Each unlock lasts the time you approve, at most the key's longest time, and then the key locks by itself.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if s.untilLocked {
+                Label("Not protected: until you lock it, anything that runs in that app or terminal can use the key without asking you, "
+                      + "for up to 7 days. Use it for keys where that is acceptable.", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Every unlock is still approved, with its time shown. This is in the policy, so changing it asks for an administrator.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Change") {
+                    let on = s.untilLocked
+                    dismiss()
+                    store.setUntilLocked(key.name, on)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(s.untilLocked == (key.untilLocked == true))
+            }
+        }
+        .padding(20)
+        .frame(width: 480, height: 340)
+    }
+}
+
 struct RemoveServerSheet: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -257,6 +318,24 @@ extension Store {
             return
         }
         note(name, on ? "Unlocked only from the approval pages now." : "The Mac may ask for an unlock now.", .done)
+        Task { await refresh() }
+    }
+
+    // `secondkey admin key until-locked NAME on|off`, as an administrator. Nothing unlocked now
+    // changes: the next unlock is the first that stays, and one approved for longer keeps its time.
+    func setUntilLocked(_ name: String, _ on: Bool) {
+        do {
+            guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
+            try runAsAdmin(["admin", "key", "until-locked", name, on ? "on" : "off"],
+                           prompt: on ? "SecondKey wants to let an unlock of the key \(name) stay until you lock it."
+                                      : "SecondKey wants to make each unlock of the key \(name) end after its time.")
+        } catch ProvisionError.cancelled {
+            return
+        } catch {
+            note(name, error.localizedDescription, .problem)
+            return
+        }
+        note(name, on ? "Its next unlock stays until you lock it, at most 7 days." : "Each unlock ends after its time now.", .done)
         Task { await refresh() }
     }
 

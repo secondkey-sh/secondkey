@@ -570,3 +570,68 @@ func TestAReloadForgetsWhatWasFoundForAUserTheKeyNoLongerHas(t *testing.T) {
 		t.Errorf("the check for root on pve1 is still there: %v", f.core.st.HostChecks)
 	}
 }
+
+func TestAKeyThatStaysUntilLockedUnlocksForAWeekForOneAppAndADayForAnyProgram(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	f.core.mu.Lock()
+	f.core.pol.Key("fleet").UntilLocked = true
+	f.core.mu.Unlock()
+	ask := func(scope, program, dur string) (int, wire.RequestView) {
+		priv, _ := sealbox.NewKey()
+		var v wire.RequestView
+		status := f.call("POST", "/v1/requests", wire.RequestCreate{Mode: "key", Key: "fleet", Duration: dur, Scope: scope, Program: program,
+			Recipient: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())}, &v)
+		if status == 202 {
+			// Taken back, so that the next one is not refused for too many waiting.
+			f.call("DELETE", "/v1/requests/"+v.ID, nil, nil)
+		}
+		return status, v
+	}
+	if status, v := ask("app", "T3 Code", ""); status != 202 || v.Duration != wire.UntilLockedLongest.String() {
+		t.Errorf("for one app, with no time asked: %d %q, want a week", status, v.Duration)
+	}
+	if status, v := ask("session", "claude (process 42) in T3 Code", "2h"); status != 202 || v.Duration != (2*time.Hour).String() {
+		t.Errorf("for one session, asked for 2h: %d %q", status, v.Duration)
+	}
+	if status, v := ask("any", "", ""); status != 202 || v.Duration != wire.AnyProgramLongest.String() {
+		t.Errorf("for any program, with no time asked: %d %q, want a day", status, v.Duration)
+	}
+	if status, _ := ask("any", "", "48h"); status != 403 {
+		t.Errorf("for any program, asked for two days: %d, want 403", status)
+	}
+	if status, _ := ask("app", "T3 Code", "200h"); status != 403 {
+		t.Errorf("for one app, asked for longer than a week: %d, want 403", status)
+	}
+	// Opened on the pages, an unlock is for any program.
+	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "48h"}); status != 403 {
+		t.Errorf("opened on the pages for two days: %d, want 403", status)
+	}
+	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "24h"}); status != 200 {
+		t.Errorf("opened on the pages for a day: %d, want 200", status)
+	}
+	var list wire.KeyList
+	f.call("GET", "/v1/keys", nil, &list)
+	for _, k := range list.Keys {
+		if k.Name == "fleet" && (!k.UntilLocked || k.MaxTTL != wire.UntilLockedLongest.String() || k.DefaultTTL != wire.UntilLockedLongest.String()) {
+			t.Errorf("the Mac is told: until locked %v, longest %q, usual %q", k.UntilLocked, k.MaxTTL, k.DefaultTTL)
+		}
+	}
+}
+
+func TestAnUnlockForAnyProgramIsRefusedLongerThanADayWhateverThePolicySays(t *testing.T) {
+	f := setup(t)
+	f.readyKey("fleet")
+	f.core.mu.Lock()
+	f.core.pol.Key("fleet").MaxTTL = policy.Duration{Duration: 72 * time.Hour}
+	f.core.mu.Unlock()
+	for dur, want := range map[string]int{"48h": 403, "24h": 202} {
+		priv, _ := sealbox.NewKey()
+		var v wire.RequestView
+		status := f.call("POST", "/v1/requests", wire.RequestCreate{Mode: "key", Key: "fleet", Duration: dur,
+			Recipient: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())}, &v)
+		if status != want {
+			t.Errorf("a key whose max_ttl is three days, for any program, asked for %s: %d, want %d", dur, status, want)
+		}
+	}
+}

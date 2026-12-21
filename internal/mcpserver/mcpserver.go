@@ -32,7 +32,7 @@ How to work:
 5. Give an honest, specific reason. It is shown to the human as your claim.
 6. When work under an approved grant (session or command) is finished, call give_back_access so the access does not linger. Automatic read access needs no such step: it expires by itself within minutes.
 
-Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. You cannot unlock a key yourself, and you cannot delete or replace one or forget an AWS access key (secondkey key delete, key rotate, aws remove): those take an administrator's password, so give the human the command to run.
+Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. A key that stays unlocked until it is locked (scopes says so) is the exception: ask for it with no duration, and it is for every session of the app you run in, for as long as the approver allows; leave it unlocked when you are done, since the person locks it. You cannot unlock a key yourself, and you cannot delete or replace one or forget an AWS access key (secondkey key delete, key rotate, aws remove): those take an administrator's password, so give the human the command to run.
 
 Git hosts: a key whose user is git (scopes shows it) is for GitHub, GitLab or another git host. Unlock it with request_access before git push, pull, fetch or clone over ssh, then use git as usual; ssh_run is not for git hosts. If you run git without that, git itself asks the human and waits up to two minutes, with no reason of yours shown. It covers every repository the account can reach, so say in the reason which repository and what you will push.
 
@@ -122,6 +122,8 @@ func keyState(k client.AgentKey) string {
 		return "waiting for the approver to confirm it; it cannot be unlocked yet"
 	case k.Unlocked && len(k.Only) > 0:
 		return fmt.Sprintf("UNLOCKED for another %s, only for %s (grant %s)", time.Duration(k.Left)*time.Second, strings.Join(k.Only, ", "), k.Grant)
+	case k.Unlocked && stays(k, k.Left):
+		return fmt.Sprintf("UNLOCKED until the person locks it, at most another %s (grant %s)", time.Duration(k.Left)*time.Second, k.Grant)
 	case k.Unlocked:
 		return fmt.Sprintf("UNLOCKED for another %s (grant %s)", time.Duration(k.Left)*time.Second, k.Grant)
 	case k.Pending != "":
@@ -148,6 +150,9 @@ func (s *server) scopes(ctx context.Context, _ *mcp.CallToolRequest, _ none) (*m
 		ttl := ""
 		if k.MaxTTL != "" {
 			ttl = ", for up to " + k.MaxTTL
+		}
+		if k.UntilLocked {
+			ttl = ", stays unlocked until the person locks it (ask with no duration, and do not give it back)"
 		}
 		fmt.Fprintf(&b, "- enclave key %q: opens %s%s. Now: %s. Ask with request_access and key=%q.\n",
 			k.Name, wire.OpensText(k.Hosts, k.Users), ttl, keyState(k), k.Name)
@@ -224,12 +229,49 @@ func waitFor(secs int) time.Duration {
 }
 
 // unlock asks the local agent to have a key unlocked, and waits for the approver.
+//
+// A key that stays unlocked until it is locked is asked for the person's way, not the agent's:
+// for as long as the key allows, and for the app this runs in, so that every session of that
+// app can use it until the person locks it, as git's own ask does (client/askonuse.go). The
+// approver sees both and may allow less. Outside an app it is for this session.
 func (s *server) unlock(in requestIn) (*mcp.CallToolResult, any, error) {
-	rep, err := s.f.Call(&client.AgentRequest{Op: "unlock", Key: in.Key, Duration: in.Duration, Reason: in.Reason, Hosts: in.Hosts}, true)
+	req := client.AgentRequest{Op: "unlock", Key: in.Key, Duration: in.Duration, Reason: in.Reason, Hosts: in.Hosts}
+	if k := s.key(in.Key); k != nil && k.UntilLocked {
+		req.Duration, req.Scope = "", "app"
+	}
+	rep, err := s.f.Call(&req, true)
+	if err == nil && req.Scope == "app" && rep.Status == "" && strings.Contains(rep.Error, "inside an app") {
+		req.Scope = ""
+		rep, err = s.f.Call(&req, true)
+	}
 	if err != nil {
 		return fail("%v", err)
 	}
 	return s.unlocked(in.Key, rep, waitFor(in.WaitSeconds))
+}
+
+// key is the enclave key called name, if there is one.
+func (s *server) key(name string) *client.AgentKey {
+	for _, k := range s.keys() {
+		if k.Name == name {
+			return &k
+		}
+	}
+	return nil
+}
+
+// stays says whether an unlock is one the person locks, not the agent: of a key that stays
+// unlocked until it is locked, and longer than an unlock for any program could be.
+func stays(k client.AgentKey, left int64) bool {
+	return k.UntilLocked && time.Duration(left)*time.Second > wire.AnyProgramLongest
+}
+
+// giveBack is what to do with an unlock when the work is done.
+func giveBack(k client.AgentKey, id string, left int64) string {
+	if stays(k, left) {
+		return fmt.Sprintf("This key stays unlocked until the person locks it: do not call give_back_access for %q.", id)
+	}
+	return fmt.Sprintf("Call give_back_access with id %q when the work is finished; that locks the key again.", id)
 }
 
 // unlocked waits on a key request and reports how it stands.
@@ -251,9 +293,10 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 		return fail("The key was not unlocked: %s. Call scopes to see what may be asked for.", rep.Error)
 	}
 	_, _ = s.f.Sync()
-	only, hosts, git := "", "", false
+	only, hosts, git, back := "", "", false, giveBack(client.AgentKey{}, rep.ID, rep.Left)
 	for _, k := range s.keys() {
 		if k.Grant == rep.ID {
+			back = giveBack(k, rep.ID, rep.Left)
 			key, hosts, git = k.Name, hostNames(k.Hosts), wire.GitUsers(k.Users) && !slices.ContainsFunc(k.Hosts, func(h wire.HostAddr) bool { return len(h.Users) > 0 })
 			if len(k.Only) > 0 {
 				only, hosts = " This unlock is only for some of its hosts; logins to the others are refused.", strings.Join(k.Only, ", ")
@@ -262,8 +305,8 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 	}
 	for _, k := range s.keys() {
 		if k.Grant == rep.ID && k.Cloud != nil {
-			return text("Granted (%s): key %q is unlocked for the next %s, for AWS account %s.\nUse the aws command with --profile %s (or AWS_PROFILE=%s for other tools); it gets credentials from SecondKey that end with this unlock. If that profile is missing from ~/.aws/config, tell the user to run: secondkey aws profile %s\nCall give_back_access with id %q when the work is finished; that locks the key again.",
-				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, rep.ID)
+			return text("Granted (%s): key %q is unlocked for the next %s, for AWS account %s.\nUse the aws command with --profile %s (or AWS_PROFILE=%s for other tools); it gets credentials from SecondKey that end with this unlock. If that profile is missing from ~/.aws/config, tell the user to run: secondkey aws profile %s\n%s",
+				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, back)
 		}
 	}
 	for _, k := range s.keys() {
@@ -276,11 +319,11 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 		}
 	}
 	if git {
-		return text("Granted (%s): key %q is unlocked for the next %s, for git on: %s.%s\nUse git as usual (git push, git pull, git fetch) with ssh remotes such as git@%s:OWNER/REPO.git. If git does not use the key, run it with GIT_SSH_COMMAND='ssh -F %s'.\nCall give_back_access with id %q when the work is finished; that locks the key again.",
-			rep.ID, key, time.Duration(rep.Left)*time.Second, hosts, only, strings.SplitN(hosts, ", ", 2)[0], filepath.Join(s.f.Home, "ssh_config"), rep.ID)
+		return text("Granted (%s): key %q is unlocked for the next %s, for git on: %s.%s\nUse git as usual (git push, git pull, git fetch) with ssh remotes such as git@%s:OWNER/REPO.git. If git does not use the key, run it with GIT_SSH_COMMAND='ssh -F %s'.\n%s",
+			rep.ID, key, time.Duration(rep.Left)*time.Second, hosts, only, strings.SplitN(hosts, ", ", 2)[0], filepath.Join(s.f.Home, "ssh_config"), back)
 	}
-	return text("Granted (%s): key %q is unlocked for the next %s, on: %s.%s\nUse ssh_run, or plain ssh, scp, rsync or Ansible with: ssh -F %s <host>\nCall give_back_access with id %q when the work is finished; that locks the key again.",
-		rep.ID, key, time.Duration(rep.Left)*time.Second, hosts, only, filepath.Join(s.f.Home, "ssh_config"), rep.ID)
+	return text("Granted (%s): key %q is unlocked for the next %s, on: %s.%s\nUse ssh_run, or plain ssh, scp, rsync or Ansible with: ssh -F %s <host>\n%s",
+		rep.ID, key, time.Duration(rep.Left)*time.Second, hosts, only, filepath.Join(s.f.Home, "ssh_config"), back)
 }
 
 func (s *server) request(ctx context.Context, _ *mcp.CallToolRequest, in requestIn) (*mcp.CallToolResult, any, error) {
@@ -528,6 +571,14 @@ type releaseIn struct {
 }
 
 func (s *server) release(ctx context.Context, _ *mcp.CallToolRequest, in releaseIn) (*mcp.CallToolResult, any, error) {
+	// An unlock the person keeps until they lock it is theirs to end, not an agent's.
+	for _, k := range s.keys() {
+		for _, u := range k.Unlocks {
+			if u.Grant == in.ID && stays(k, u.Left) {
+				return text("Kept %s: key %s stays unlocked until the person locks it, as they chose. Nothing to give back.", in.ID, k.Name)
+			}
+		}
+	}
 	// A key grant is given back by the local agent, which forgets the password as it does.
 	rep, aerr := s.f.Call(&client.AgentRequest{Op: "lock", ID: in.ID}, false)
 	locked := aerr == nil && rep.Error == ""

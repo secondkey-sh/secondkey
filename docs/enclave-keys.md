@@ -1031,8 +1031,8 @@ it is locked for that program, the local agent does not refuse. It asks for an u
 and holds the login while you answer: the Touch ID window opens at the Mac, or the phone hears
 of it. Approve, and `git` goes on. The unlock is for the **app** the program runs in (T3 Code,
 Terminal, an editor): every program it started can push and pull, until the time is up (the key's `default_ttl` if it has one, else its `max_ttl`, eight
-hours from `git add`; you can choose less), until the app quits, or
-until you lock it. A program that runs in no app gets an unlock for itself alone.
+hours from `git add`; seven days for a key that stays unlocked until you lock it, below; you can
+choose less), until the app quits, or until you lock it. A program that runs in no app gets an unlock for itself alone.
 
 - **One request at a time** for each key and app: ten fetches while you decide make one request.
 - **After you deny, that app is not asked about again for ten minutes.** Its `git` fails with a
@@ -1578,6 +1578,7 @@ users   = ["root"]                           # as which users; "ubuntu@web1" in 
 max_ttl = "2h"                               # longest unlock
 # default_ttl = "30m"                        # an unlock that names no time lasts this long
 # open_only = true                           # only under a grant the approver opens
+# until_locked = true                        # an unlock for one app or session stays until you lock it, 7 days at most
 # options   = "restrict,pty"                 # the authorized_keys options; plain ones only, the Mac puts no other on a server
 ```
 
@@ -1600,6 +1601,40 @@ or **Change…** beside the times on the key's page in the app (an administrator
 sets at most a day; longer is for the policy file, by hand. Neither time unlocks anything: every
 unlock is still approved, and the approval shows its time and can make it shorter. Root on the
 Mac can change them, as it can change the rest of the policy.
+
+**A key that stays unlocked until you lock it.** For keys you count as lower risk, such as the
+keys for GitHub and GitLab, an unlock can last until you lock it instead of for the key's time:
+
+```
+secondkey key until-locked github                # shows the setting
+secondkey key until-locked github on|off         # changes it, with sudo
+```
+
+or **Change…** beside the setting on the key's page in the app (an administrator dialog). It
+works for a key you already have; a key that signs files is refused, since its unlock is given
+back as soon as the files are signed. With it on:
+
+- **An unlock that an app or a terminal asks for lasts until you lock it, seven days at most.**
+  That is the time asked when the program names none: `git` asking by itself, and an agent's
+  `request_access`, which for such a key asks for the whole app it runs in (T3 Code, an editor)
+  and not only for its own session, and does not give the key back when its work is done. You
+  still approve every unlock, and the approval shows the time and the app; you can choose less.
+- **An unlock for any program lasts a day at most, as for every key.** The signer refuses a
+  longer one and the local agent forgets it after a day whatever was signed. So an unlock you
+  open on the approval pages, which any program may use, is a day at most for this key too.
+- **It still ends** when you lock it (in the app, on the approval pages, with a tap on your phone,
+  or `secondkey lock github`), when the app it is for quits, when SecondKey is updated or the Mac
+  restarts (the password is only ever in the local agent's memory), when the broker takes the
+  unlock back, or when the broker is out of reach for longer than `offline_grace`.
+- The key's own `max_ttl` and `default_ttl` stay in the policy and count again once it is off.
+  Turning it on or off changes no unlock that is live now.
+
+**Not protected**: while such a key is unlocked, everything that runs in that app can use it,
+for days, without asking you: every session of T3 Code and every agent in them, including one
+that was talked into doing something you did not want. For a key for git hosts that is every
+repository the account can reach. Each login is still reported to the broker and shown in
+Activity, so it is seen afterwards, not stopped. Use it only for keys where that is acceptable,
+and lock the key when you stop working.
 
 **A key's other settings.** Four more have a command, and a place on the key's page in the app.
 Each changes the policy, so it asks for `sudo` or the administrator dialog:
@@ -2170,7 +2205,7 @@ not give the protection described above.
 
 | | What it covers |
 |---|---|
-| `test/e2e/enclave.sh` | 606 checks on the real chip with a software passkey and two throwaway `sshd`s: create, confirm (keeping the half with the broker, and only with the passkeys in the same tap), the chip refusing the broker's half alone, the Mac refusing to unlock with no list of passkeys and on a passkey it does not accept, a login as another user and a signature that is no login refused, a broker that swaps two servers' addresses, `trust host`, `secondkey ssh` unlocking one server and connecting, unlock, new halves at each unlock, `ssh` and `scp`, the pages, a server check without unlocking, adding and removing a server, expiry, an unlock for one server that the other then refuses, a key with another user on its second server refusing a login there as the first one's, the MCP tools, a login outside an unlock found and dismissed, adding a passkey with the Mac's code and giving it a copy, a grant opened by the approver, revoke, deny, `lock`, limits, both kinds of key from before the split unlocking and being split, rotation, taking a key off its servers and refusing a delete or rotation your own ssh could not reach, a locked key for git asking once for two logins at the same time and not again right after a denial. An iPhone, as a software phone: pairing, a passkey allowing it, approving and denying with its keys, approving one server and the other then refused, with Activity saying so, reading the keys and Activity, locking a key with a tap, and its app asking to be told, with the relay's own code in Node and a stand-in for Apple receiving the fixed words; then the same phone with the Mac's own address dead, reaching the Mac only through that relay, the chip unlocking on its approval there, and the way switched off and on at the console. No containers, no root. `TK_NOBOX=1` runs it with a passkey that cannot derive a secret (563 checks). `SK_WORK=/short/path` gives it another work directory, for a checkout whose path is too long for a Unix socket. `STOP_AT=servers` leaves it running to look at the pages |
+| `test/e2e/enclave.sh` | 613 checks on the real chip with a software passkey and two throwaway `sshd`s: create, confirm (keeping the half with the broker, and only with the passkeys in the same tap), the chip refusing the broker's half alone, the Mac refusing to unlock with no list of passkeys and on a passkey it does not accept, a login as another user and a signature that is no login refused, a broker that swaps two servers' addresses, `trust host`, `secondkey ssh` unlocking one server and connecting, unlock, new halves at each unlock, `ssh` and `scp`, the pages, a server check without unlocking, adding and removing a server, expiry, an unlock for one server that the other then refuses, a key with another user on its second server refusing a login there as the first one's, the MCP tools, a login outside an unlock found and dismissed, adding a passkey with the Mac's code and giving it a copy, a grant opened by the approver, revoke, deny, `lock`, limits, both kinds of key from before the split unlocking and being split, rotation, taking a key off its servers and refusing a delete or rotation your own ssh could not reach, a locked key for git asking once for two logins at the same time and not again right after a denial. An iPhone, as a software phone: pairing, a passkey allowing it, approving and denying with its keys, approving one server and the other then refused, with Activity saying so, reading the keys and Activity, locking a key with a tap, and its app asking to be told, with the relay's own code in Node and a stand-in for Apple receiving the fixed words; then the same phone with the Mac's own address dead, reaching the Mac only through that relay, the chip unlocking on its approval there, and the way switched off and on at the console. No containers, no root. `TK_NOBOX=1` runs it with a passkey that cannot derive a secret (570 checks). `SK_WORK=/short/path` gives it another work directory, for a checkout whose path is too long for a Unix socket. `STOP_AT=servers` leaves it running to look at the pages |
 | `go test ./...` | The agent's own check of an approval, case by case: no list, an unknown passkey, a signature for other text, another request's one-time key, a different reason, a longer time, a server not asked for, a stale unlock from the phone, users that differ by server and users written any other way than the one way. Replies from the broker with hostile names, addresses and ids, and what reaches `ssh_config`. Host keys remembered, changed and swapped, against SSH servers in the test. Everything the approval page shows being in the request hash. The host script with two similar key names. The signer's side: only a half ever reaches the broker or the page, new halves only under a live unlock and only to the passkey keys on record, keys from before the split converting, a password goes only to the approved request's one-time key, the page refusing a swapped recipient, no passkey secret asked at sign-in, a passkey added only with the console's code, a key is never a rule mode, rotation ends grants, one state per key on the first page, servers added on the pages, sign-ins kept across a restart. The local agent putting halves together. `box.js` run in Node against the Go code. Also every page in every state. For the iPhone: a software phone (`internal/phone/softphone`) against the signer and the local agent, case by case (no approval before a passkey allowed it, a pairing code that works once, a frame taken once, a signature tried once and only for the request and action it names, never a longer time, fewer servers only of those asked and a signature for all of them not counting for fewer or the reverse, Touch ID still only on every server asked, no certificate, a text that is not for the request shown is not signed, the copy and the answer for a key kept only with passkeys), everything a phone is sent of a request being in its hash, and the Swift package the app is built on (`swift/SecondKeyProtocol`) built with `swiftc` and run against the signer, skipped where there is no `swiftc`. For the app's notifications: a phone is woken only once a passkey allowed it and its app asked, the front end sends the relay a push address and a kind and nothing of the request, and the relay itself (`relay/`), with its own tests, run in Node against the front end's call with a stand-in for Apple, skipped where there is no `node`. For the way through the relay: the front end listens only while the signer says to (a phone paired or a pairing code out, and the policy allows it), a pass opens only its own key's mailbox and only for minutes, in Go and against the relay's own check, a software phone that reaches only the relay pairs and calls through the real signer, a frame sent twice or changed is refused and a kept answer is not taken, nobody without the signer's pass listens, and the WebSocket client (`internal/wsock`) against a server in the test |
 | `go test ./packaging/macos` | The installer and the release build, with a release key made for the test and stand-ins for `sudo` and `installer`: a package, manifest or key changed while the password is typed, an old release offered as the newest, the version the Pages workflow writes in, a file no commit has, a Go that is too old, and `PATH` and start-up files under `sudo`. **Not covered:** the real `sudo`, the real installer and a real release |
 | `test/app/run.sh` | The menu bar app, with no agent, chip or root: its JSON against the Go types (every field the local agent sends is read or named as ignored, with why; every field of its requests reaches the agent), through a Go program on a real ssh-agent socket; what it asks of a fake local agent and shows of the answers (refresh, Lock, Withdraw, Lock all, an agent that errs, is missing or hangs up, the notifications it would show); the Touch ID steps up to the chip (the window opening once by itself, a shorter time asking for a new prompt, a cancelled wait, the agent refusing a touch, Deny); what it would run as root, in a terminal, on another Mac over ssh or as you, refused before any dialog when a value is not plain; the servers of a request as ranges; and every view the `app-ui` skill knows drawn offscreen, light and dark, as not blank. **Not covered:** the chip and the fingerprint (`TouchID.make`, `TouchID.approve`, `LAAuthenticationView`), clicks, what a view looks like, sheets over the window, the administrator dialog and the terminal window themselves, and the real agent's socket |

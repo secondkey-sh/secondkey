@@ -199,6 +199,8 @@ final class Store: ObservableObject {
     }
 
     var unlockedKeys: [AgentKey] { keys.filter(\.isUnlocked) }
+    // Some key stays unlocked until it is locked, past what any unlock by its time would last.
+    var staysUnlocked: Bool { unlocks.contains { $0.key.staysUntilLocked(secondsLeft($0.unlock)) } }
     var pendingKeys: [AgentKey] { keys.filter(\.isPending) }
 
 #if PROBE

@@ -263,6 +263,13 @@ says    "the Mac can no longer ask for an unlock"          "only unlocked under 
 says    "key open-only asks for an administrator to change it" "admin key open-only fleet off" "$SK" key open-only fleet off
 works   "admin key open-only lets the Mac ask again"       "$SK" admin key open-only fleet off
 refused "and the policy names it no more"                  grep -q open_only "$W/policy.toml"
+works   "admin key until-locked lets an unlock for one app stay until it is locked" "$SK" admin key until-locked fleet on
+says    "key until-locked shows it"                        "stays until you lock it" "$SK" key until-locked fleet
+says    "key times says the key's own times wait until it is off" "until-locked fleet off" "$SK" key times fleet
+says    "an unlock for any program is still a day at most" "any program may use lasts at most 24h" "$SK" unlock fleet --scope any --for 48h
+says    "key until-locked asks for an administrator to change it" "admin key until-locked fleet off" "$SK" key until-locked fleet off
+works   "admin key until-locked makes each unlock end on time again" "$SK" admin key until-locked fleet off
+refused "and the policy names until_locked no more"        grep -q until_locked "$W/policy.toml"
 says    "admin key users gives the key another user, and says to install it" "secondkey key install fleet" "$SK" admin key users fleet "$ME,deploy"
 says    "key users shows both"                             "as deploy, $ME" "$SK" key users fleet
 refused "a user name that is none is refused"              "$SK" admin key users fleet "Deploy!"

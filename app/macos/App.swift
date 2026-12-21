@@ -46,6 +46,9 @@ struct MenuLabel: View {
         Group {
             if store.problem != nil && store.keys.isEmpty {
                 Image(systemName: "exclamationmark.lock")
+            } else if store.staysUnlocked {
+                // A key that stays unlocked until it is locked: marked, so it is not forgotten.
+                Image(systemName: "lock.open.trianglebadge.exclamationmark.fill")
             } else if !store.unlockedKeys.isEmpty {
                 Image(systemName: "lock.open.fill")
             } else if !store.pendingKeys.isEmpty {
@@ -173,12 +176,14 @@ struct MenuUnlockRow: View {
                 Text(unlock.who).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .help(unlock.who)
                 // A git key opens its git host, by name; "all its servers" would say nothing.
-                Text("\(formatLeft(store.secondsLeft(unlock))) left · \(key.isCloud ? key.cloudWords : key.isSign ? key.signWords(unlock.only) : key.isGit ? key.hostNames.joined(separator: ", ") : serversText(unlock.only))")
+                Text("\(leftWords(key, store.secondsLeft(unlock))) · \(key.isCloud ? key.cloudWords : key.isSign ? key.signWords(unlock.only) : key.isGit ? key.hostNames.joined(separator: ", ") : serversText(unlock.only))")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer()
             Button("Lock") { Task { await store.lock(key: key.name, id: unlock.grant, wasPending: false) } }
-                .help("Lock it for this program. Other unlocks of the key stay.")
+                .help(key.staysUntilLocked(store.secondsLeft(unlock))
+                      ? "It stays unlocked until you lock it, at most \(formatLeft(store.secondsLeft(unlock))) more. Lock it for this program; other unlocks of the key stay."
+                      : "Lock it for this program. Other unlocks of the key stay.")
         }
         .disabled(store.busy.contains(key.name))
     }
@@ -276,6 +281,20 @@ enum Words {
     static let lockKeyHelp = "Locks this key for every program, and withdraws its waiting requests"
 }
 
+// The time an unlock has left, in words: "1:59:30 left", or "until you lock it" for one that
+// stays until it is locked.
+func leftWords(_ k: AgentKey, _ left: Int) -> String {
+    k.staysUntilLocked(left) ? "until you lock it" : "\(formatLeft(left)) left"
+}
+
+// When an unlock ends by its time: "14:05", or with its day when that is not today.
+func locksAt(_ now: Date, _ left: Int) -> String {
+    let end = now.addingTimeInterval(Double(max(left, 0)))
+    return Calendar.current.isDate(end, inSameDayAs: now)
+        ? end.formatted(date: .omitted, time: .shortened)
+        : end.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+}
+
 // A key's state in words. left is the time its first unlock has; with detail, a single unlock
 // also names its servers and its program.
 func stateWords(_ k: AgentKey, left: Int, detail: Bool = true) -> String {
@@ -284,7 +303,7 @@ func stateWords(_ k: AgentKey, left: Int, detail: Bool = true) -> String {
         return "Unlocked for \(unlocks.count) programs" + (k.isPending ? " · another asks" : "")
     }
     if let u = unlocks.first {
-        let base = "Unlocked · \(formatLeft(left)) left"
+        let base = k.staysUntilLocked(left) ? "Unlocked until you lock it" : "Unlocked · \(formatLeft(left)) left"
         return detail ? "\(base) · \(k.isSign ? k.signWords(u.only) : serversText(u.only)) · \(u.who)" : base
     }
     if k.isPending { return Words.waiting }
@@ -827,9 +846,15 @@ struct UnlockCard: View {
             .help(unlock.who)
             Spacer(minLength: 12)
             VStack(alignment: .trailing, spacing: 1) {
-                Text(formatLeft(left)).font(.system(.title, design: .rounded).weight(.semibold)).monospacedDigit()
-                Text("left · locks at \(store.now.addingTimeInterval(Double(max(left, 0))).formatted(date: .omitted, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if key.staysUntilLocked(left) {
+                    Text("Until you lock it").font(.system(.title3, design: .rounded).weight(.semibold))
+                    Text("locks \(locksAt(store.now, left)) at the latest")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                } else {
+                    Text(formatLeft(left)).font(.system(.title, design: .rounded).weight(.semibold)).monospacedDigit()
+                    Text("left · locks at \(locksAt(store.now, left))")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
             }
             .fixedSize()
             Button { Task { await store.lock(key: key.name, id: unlock.grant, wasPending: false) } } label: {

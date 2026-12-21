@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -396,5 +397,22 @@ func TestAProgramNamedAfterItsVersionIsNamedByItsFolder(t *testing.T) {
 	}
 	if got := progName(proc{name: "kernel_task"}); got != "kernel_task" {
 		t.Errorf("a process with no file is named %q", got)
+	}
+}
+
+func TestAnUnlockForAnyProgramEndsWithinADayWhateverWasSigned(t *testing.T) {
+	week := wire.UntilLockedLongest
+	if got := unlockLeft(week, week, nil); got != wire.AnyProgramLongest {
+		t.Errorf("a week signed for any program lasts %s here, want %s", got, wire.AnyProgramLongest)
+	}
+	app := &anchor{pid: 1, scope: ScopeApp, label: "T3 Code"}
+	if got := unlockLeft(week, week, app); got != week {
+		t.Errorf("a week signed for one app lasts %s here, want a week", got)
+	}
+	if got := unlockLeft(time.Hour, week, app); got != time.Hour {
+		t.Errorf("the broker's shorter time is not kept: %s", got)
+	}
+	if got := unlockLeft(week, 2*time.Hour, app); got != 2*time.Hour {
+		t.Errorf("the signed time is not kept: %s", got)
 	}
 }

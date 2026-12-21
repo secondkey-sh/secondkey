@@ -263,6 +263,14 @@ func TestDurationButtons(t *testing.T) {
 	if got := labels(upto("2h0m0s")); got != "15 min 30 min [1 h] 2 h" {
 		t.Errorf("upto 2h: %s", got)
 	}
+	// A week asked by a key that stays until it is locked, and a day opened here for any
+	// program, whose usual week is longer than the day and so not offered.
+	if got := labels(shorter("168h0m0s")); got != "[7 days] 8 h 4 h 2 h" {
+		t.Errorf("shorter a week: %s", got)
+	}
+	if got := labels(upto("24h0m0s", "168h0m0s")); got != "2 h 4 h 8 h [24 h]" {
+		t.Errorf("upto a day, usually a week: %s", got)
+	}
 	if got := labels(upto("30m0s")); got != "15 min [30 min]" {
 		t.Errorf("upto 30m: %s", got)
 	}

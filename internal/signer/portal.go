@@ -60,7 +60,7 @@ func (c *Core) homeLocked(s *session) wire.UIHome {
 	}
 	for i := range c.pol.Keys {
 		pk := &c.pol.Keys[i]
-		k := wire.UIKey{KeyView: c.keyViewLocked(pk)}
+		k := wire.UIKey{KeyView: c.keyViewLocked(pk), OpenTTL: pk.OpenLongest().String()}
 		k.Code = wire.KeyCode(k.Fingerprint)
 		if ek := c.st.Keys[pk.Name]; ek != nil && ek.Agent == pk.Agent {
 			k.Sealed, k.Split = len(ek.Secret) == 0, ek.Split

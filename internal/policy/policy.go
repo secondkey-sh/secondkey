@@ -170,11 +170,40 @@ type Key struct {
 	// that asks decides, as before there was this field.
 	DefaultTTL Duration `toml:"default_ttl"`
 	OpenOnly   bool     `toml:"open_only"` // only under a grant the approver opens
-	Options    string   `toml:"options"`   // authorized_keys options besides from=; default restrict,pty
+	// UntilLocked: an unlock a program asks for may last until it is locked, up to
+	// wire.UntilLockedLongest, and lasts that long when nobody asks for a time. For the keys the
+	// owner counts as lower risk; see Longest.
+	UntilLocked bool   `toml:"until_locked"`
+	Options     string `toml:"options"` // authorized_keys options besides from=; default restrict,pty
 
 	HostNames []string `toml:"-"`
 	// HostUsers: the hosts that hosts names users for, and those users, sorted.
 	HostUsers map[string][]string `toml:"-"`
+}
+
+// Longest is the longest one unlock of the key may last: max_ttl, or for a key that stays
+// unlocked until it is locked, wire.UntilLockedLongest. An unlock for any program lasts at most
+// wire.AnyProgramLongest whatever this says (OpenLongest).
+func (k *Key) Longest() time.Duration {
+	if k.UntilLocked {
+		return wire.UntilLockedLongest
+	}
+	return k.MaxTTL.Duration
+}
+
+// Usual is how long an unlock lasts when nobody asks for a time: default_ttl, or for a key that
+// stays unlocked until it is locked, as long as it may. Zero: the program that asks decides.
+func (k *Key) Usual() time.Duration {
+	if k.UntilLocked {
+		return wire.UntilLockedLongest
+	}
+	return k.DefaultTTL.Duration
+}
+
+// OpenLongest is the longest unlock for any program, such as one opened on the approval pages:
+// never more than wire.AnyProgramLongest, even for a key that stays unlocked until it is locked.
+func (k *Key) OpenLongest() time.Duration {
+	return min(k.Longest(), wire.AnyProgramLongest)
 }
 
 // UsersOn is the users the key logs in as on one of its hosts.

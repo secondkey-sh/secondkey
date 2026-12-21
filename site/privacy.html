@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · SecondKey</title>
+<link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
+<meta name="description" content="What SecondKey collects (nothing), what stays on your Mac and your iPhone, what the one relay it runs is told, and who else handles data along the way.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/">SecondKey</a><nav class="top" aria-label="Site"><a href="/quickstart.html">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html">Architecture</a><a href="/agent.md">For AI agents</a></nav></div></header>
+<div class="layout">
+<nav class="toc" aria-label="On this page">
+  <p>On this page</p>
+  <ol>
+    <li><a href="#short">In short</a></li>
+    <li><a href="#mac">SecondKey on your Mac</a></li>
+    <li><a href="#iphone">The iPhone app</a></li>
+    <li><a href="#relay">The relay</a></li>
+    <li><a href="#others">Others who handle data</a></li>
+    <li><a href="#site">This site</a></li>
+    <li><a href="#more">Children, selling, changes</a></li>
+    <li><a href="#questions">Questions</a></li>
+  </ol>
+</nav>
+<main>
+<h1>Privacy</h1>
+<p class="lead">What SecondKey does with your data, in plain words. Last changed: 21 December 2026.</p>
+
+<p>SecondKey is made by the SecondKey project. Its code is public (source-available; see <a href="https://github.com/secondkey-sh/secondkey/blob/main/LICENSE.md">the licence</a>), except the iPhone app. It is a prototype and has not been reviewed by anyone outside the project. This page says what the software does. It is not a certification and it does not claim to meet any law's checklist.</p>
+
+<h2 id="short">In short</h2>
+<ul>
+  <li>The SecondKey project does not collect your data. It has no accounts, no analytics, no advertising and no tracking, in the Mac software, in the iPhone app or on this site.</li>
+  <li>Your keys, passkeys, servers, policy and audit log stay on your own Mac. The project runs no server that holds them.</li>
+  <li>The project runs one service, the relay. It is told very little, and keeps nothing. <a href="#relay">The relay</a> says exactly what.</li>
+  <li>Other companies handle some data in their own right, such as Apple and GitHub. They are named <a href="#others">below</a>, and they have their own policies.</li>
+</ul>
+
+<h2 id="mac">SecondKey on your Mac</h2>
+<p>You install and run SecondKey yourself. The broker, the keys, the passkeys' public halves, the policy file and the audit log are files on your Mac. Nothing sends them to the project.</p>
+<p>The Mac software calls out to the internet only in these cases:</p>
+<ul>
+  <li><strong>Updates.</strong> The installer, and the Mac app's update page, download the newest release from GitHub's releases for this project (the installer script itself comes from this site). The app does this when you open its update page or press Check, not in the background. They send no information about you beyond what any download shows GitHub: your network address. The release is checked against the project's release key before it is installed.</li>
+  <li><strong>The relay</strong>, once you have paired an iPhone, and only if you leave it on. See <a href="#relay">The relay</a>. You can turn it off.</li>
+  <li><strong>Notifications you set up yourself.</strong> If you choose ntfy, a browser's web push, or a Telegram bot, your Mac sends a short fixed text and a link to your approval site to the service you chose. The text never holds the agent's reason or command. Those services see the text and your network address, and have their own policies.</li>
+  <li><strong>AWS</strong>, only if you add an AWS access key to a key: your Mac asks AWS directly for credentials that end by themselves. The broker never sees the access key.</li>
+  <li><strong>Your own servers.</strong> Your Mac connects to the servers you added, over ssh, to log in and to check which keys they accept.</li>
+</ul>
+<p>Nothing else in the Mac software contacts the project or any analytics service.</p>
+
+<h2 id="iphone">The iPhone app</h2>
+<p>The app collects nothing. It has no analytics, no advertising and no tracking, and uses no third-party code: only Apple's own frameworks. Its privacy manifest declares no tracking and no collected data.</p>
+<p><strong>What it keeps on the phone:</strong></p>
+<ul>
+  <li>Its keys, made in the phone's own secure chip. Two of them need Face ID to use. They do not leave the phone.</li>
+  <li>The Macs it is paired with.</li>
+  <li>Its own settings, such as whether notifications are on.</li>
+</ul>
+<p>The keys are never in iCloud and never leave the phone. To remove them, unpair the Mac in the app, and remove the phone at the Mac with <code>secondkey admin phone remove</code>, which makes your Mac stop trusting it. Deleting the app removes its settings, but iOS can keep the keys' record, and it comes back if the app is installed again.</p>
+<p><strong>The camera</strong> is used only to read the pairing code from your Mac's screen. Nothing is recorded or saved.</p>
+<p><strong>Face ID</strong> is the phone's own check. The app asks the phone to unlock a key, and the phone says yes or no. The app never sees your face or any data about it.</p>
+<p><strong>What it sends:</strong></p>
+<ul>
+  <li>Sealed calls to your own Mac: approvals, denials, locks, and reads of the keys list and the Activity. Only your Mac can open them. They go to your Mac's address directly, on its network or over Tailscale, or, away from it, through <a href="#relay">the relay</a>, which cannot open them.</li>
+  <li>The push address Apple gives the app, to your own Mac, in one of those sealed calls. Your Mac passes it to the relay so that your phone can be told something waits.</li>
+  <li>A plain check of your Mac's <code>/healthz</code> address, to see whether it can be reached.</li>
+</ul>
+<p>The app sends nothing to the SecondKey project, apart from what goes through the relay as described below.</p>
+<p>The app's source code is not public. What it says to your Mac is open: the <code>swift/SecondKeyProtocol</code> package in the <a href="https://github.com/secondkey-sh/secondkey">code repository</a>, which a test there runs against the real signer. What the rest of the app does is as described here, and you cannot check it from the repository.</p>
+
+<h2 id="relay">The relay</h2>
+<p>The relay is the one service the project runs. It is a small program on Cloudflare's Workers, in this repository's <code>relay</code> folder. It has two jobs.</p>
+<p><strong>Job one: wake a phone.</strong> When something waits for you, your Mac tells the relay the phone's push address and one of a few kinds, such as "a request is waiting". The relay asks Apple to show a notification. It writes every word of the notification itself, and it is never told what the request is, which server it is for or what the agent said. A notification approves nothing.</p>
+<p><strong>Job two: carry sealed calls.</strong> When your phone cannot reach your Mac directly, the phone posts its sealed calls to your Mac's mailbox on the relay. Your Mac keeps a connection open to it and picks them up, and sends its sealed answers back the same way. The relay cannot read them or change them. Only your Mac, with a pass its own signer made, can listen at its mailbox.</p>
+<p><strong>What it passes on.</strong> To Apple's push service: the phone's push address and the fixed notification. To your Mac: the sealed frames, untouched. Nothing else.</p>
+<p><strong>What it keeps.</strong> No frame, address or text is stored, and the relay's logging is turned off. A sealed frame is held in memory only while it waits for the answer, up to 15 seconds (4 seconds for the first call on a new connection), and is then dropped. The relay counts calls so it can refuse floods: by the caller's network address, the phone's push address and the mailbox, in one-minute windows, using Cloudflare's rate limiter.</p>
+<p><strong>What it can still see while it works.</strong> That a phone and a Mac talk, when, from which network addresses, and how large the frames are. This is metadata. It is not the content. Because the relay runs on Cloudflare, Cloudflare handles network addresses too.</p>
+<p><strong>Whoever runs it can lie, but cannot unlock.</strong> A false or missing notification is possible. Approving needs your Face ID or passkey, and your Mac checks the signature itself.</p>
+<p><strong>To turn it off:</strong> in the iPhone app, Settings, or on the Mac <code>sudo secondkey admin phone reach off</code> stops the Mac's connection to the relay's mailbox. In the policy file, <code>[broker] relay = "off"</code> stops notifications through it, and <code>[broker] mailbox = "off"</code> stops the mailbox. You can also run a relay of your own.</p>
+
+<h2 id="others">Others who handle data</h2>
+<p>These handle data in their own right, under their own policies, and not in the project's hands:</p>
+<ul>
+  <li><strong>Apple</strong> delivers push notifications, runs the App Store and TestFlight, and handles your Apple account. It sees the phone's push address and the fixed notification.</li>
+  <li><strong>Cloudflare</strong> hosts the relay, and so handles the network addresses of the phones and Macs that call it.</li>
+  <li><strong>GitHub</strong> hosts the code, the release downloads and this site, and sees the network address of everyone who visits or downloads.</li>
+  <li><strong>Tailscale</strong>, if you use it to reach your Mac from your phone. SecondKey does not require it.</li>
+  <li>The notification service you chose, if you set one up: ntfy, a browser's push service, or Telegram.</li>
+  <li>AWS, if you add an AWS key.</li>
+</ul>
+
+<h2 id="site">This site</h2>
+<p>This site is static pages. They load no scripts, fonts, images or styles from anywhere else, and no analytics. They set no cookies and use no local storage. GitHub Pages serves them, and GitHub sees the address of each visitor, as noted above. The "copy" buttons only use your clipboard, and the instructions button fetches a file from this same site.</p>
+
+<h2 id="more">Children, selling, changes</h2>
+<ul>
+  <li><strong>Children.</strong> SecondKey is a tool for people who manage servers. It is not made for children. It collects nothing from anyone.</li>
+  <li><strong>Selling and sharing.</strong> The project collects no data, so it sells and shares none.</li>
+  <li><strong>Changes.</strong> If this page changes, the date at the top changes, and every version stays in the public git history of the repository.</li>
+</ul>
+
+<h2 id="questions">Questions</h2>
+<p>Ask on the project's <a href="https://github.com/secondkey-sh/secondkey/issues">GitHub issues</a>. Issues are public, so do not put secrets or private details in one.</p>
+</main>
+</div>
+<footer class="foot"><a href="/quickstart.html">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html">Architecture</a><a href="/privacy.html">Privacy</a><a href="/agent.md">For AI agents</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/secondkey-sh/secondkey">GitHub</a></footer>
+<script src="/site.js"></script>
+</body>
+</html>

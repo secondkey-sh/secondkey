@@ -6,3 +6,4 @@
 - [Quickstart for people](https://secondkey.secondstack.ai/quickstart.html)
 - [User guide](https://secondkey.secondstack.ai/guide.html): the Mac app, keys, one key or several, servers, importing from ssh config (secondkey import), where servers are written down (secondkey servers), unlocking (secondkey ssh, lock all), phones and the Mac's list of passkeys, notifications, install and update, what it protects against, commands
 - [Architecture](https://secondkey.secondstack.ai/architecture.html): the parts, what each holds, an unlock step by step
+- [Privacy](https://secondkey.secondstack.ai/privacy.html): what SecondKey collects (nothing), what the relay is told, and who else handles data

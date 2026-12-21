@@ -87,3 +87,6 @@ dl.where dd { margin: 0; }
 main var { font: 600 0.92em var(--mono); font-style: normal; color: var(--accent); }
 /* Text to type somewhere else than a shell (a box on a page, a config file): no prompt */
 .code.text .cmd::before { content: none; }
+.foot { display: flex; flex-wrap: wrap; gap: 6px 18px; max-width: 1120px; margin: 0 auto; padding: 24px 24px 40px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.foot a { color: var(--muted); text-decoration: none; }
+.foot a:hover { color: var(--fg); }

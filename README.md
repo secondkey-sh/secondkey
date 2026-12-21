@@ -93,6 +93,11 @@ Reading needs no Face ID, and works through the relay too. The app shows names o
 server's address, host key or fingerprint. The Keys tab has been seen working on a real iPhone, with the keys of both of the author's Macs
 (app build 14). The Activity tab and the lock have not yet been seen on a real iPhone.
 
+With no Mac to pair with, **Try a demo Mac** on the app's first screen pairs it with a pretend Mac
+inside the app (build 16), so you can see Requests, Keys, Activity and Lock work. It sends nothing
+anywhere and nothing real is unlocked; its keys take Face ID or the passcode, and keys for a real
+Mac take Face ID only. The owner tried it on his iPhone on 2026-12-21.
+
 For the rest the app opens the Mac's approval site in Safari's sheet: a passkey approval,
 confirming a new key, servers, key settings and passkeys. Those stay on the site on purpose. The
 site needs the Mac's network or Tailscale on the phone; the app's own calls work without. With

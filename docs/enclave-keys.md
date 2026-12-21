@@ -380,10 +380,18 @@ made. So the app can refuse an unlock and cannot cause one that was not asked fo
 
 **The phone's keys.** The app makes three keys in the phone's chip. Two need Face ID, with the
 faces enrolled when they were made and no passcode in its place: one signs approvals, and the
-box key opens the phone's copies of halves. Add a face later and both keys are gone, and the
+box key opens the phone's copies of halves. (The app's demo Mac, below, has keys of its own that
+take Face ID or the passcode. They never touch a real Mac.) Add a face later and both keys are gone, and the
 phone has to be paired again. The third, the device key, needs no face. It signs the phone's
 calls, so the signer knows which phone is calling; it reads, and it locks a key with a tap, and
 approves nothing.
+
+**The demo Mac.** The app can pair with a pretend Mac inside itself ("Try a demo Mac"), so that
+someone with no Mac, Apple's reviewer first, can see it work. Its pretend signer runs in the app
+and answers the app's real sealed calls, checking the phone's real signature, but it has no key, no
+policy and no audit log, and nothing it "unlocks" exists. It sends nothing over any network.
+Its keys are its own and take Face ID or the passcode. It is no part of what protects a real Mac:
+it shows the app and proves nothing about a Mac. It must change with `internal/signer/phones.go`.
 
 **Pairing.** A passkey comes first. A phone approves only after one of your passkeys allowed
 it, and only while that passkey stays, so a broker with no passkey gives no pairing code and
@@ -635,7 +643,7 @@ settings show and test the same.
 
 - **Anyone whose face opens the phone's Face ID can approve any key of a Mac that accepts the
   phone**, for as long as asked, on all the servers asked for. The phone is one more place where
-  one look is enough. The passcode alone does not approve.
+  one look is enough. The passcode alone does not approve. Only the app's demo Mac accepts it, and that unlocks nothing.
 - **A dishonest build of the app could approve all the servers asked when you chose fewer.**
   The text Face ID signs names the servers, and the app is trusted to sign the ones you chose.
   It cannot make the Mac unlock a server the Mac did not ask for: the Mac checks every server

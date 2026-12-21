@@ -54,10 +54,12 @@
 <p>The app collects nothing. It has no analytics, no advertising and no tracking, and uses no third-party code: only Apple's own frameworks. Its privacy manifest declares no tracking and no collected data.</p>
 <p><strong>What it keeps on the phone:</strong></p>
 <ul>
-  <li>Its keys, made in the phone's own secure chip. Two of them need Face ID to use. They do not leave the phone.</li>
+  <li>Its keys, made in the phone's own secure chip. For a real Mac, two of them need Face ID to use, and the phone's passcode never stands in for it. They do not leave the phone.</li>
+  <li>If you try the demo Mac, its own three keys, made the same way. They take Face ID or the phone's passcode, so a phone with no Face ID can try the demo, and they unlock nothing.</li>
   <li>The Macs it is paired with.</li>
   <li>Its own settings, such as whether notifications are on.</li>
 </ul>
+<p><strong>The demo Mac</strong> ("Try a demo Mac" in the app) runs on the phone alone. A pretend signer inside the app answers it. It sends nothing anywhere, has no network link and unlocks nothing. "Remove the demo Mac" in the app's settings takes it away.</p>
 <p>The keys are never in iCloud and never leave the phone. To remove them, unpair the Mac in the app, and remove the phone at the Mac with <code>secondkey admin phone remove</code>, which makes your Mac stop trusting it. Deleting the app removes its settings, but iOS can keep the keys' record, and it comes back if the app is installed again.</p>
 <p><strong>The camera</strong> is used only to read the pairing code from your Mac's screen. Nothing is recorded or saved.</p>
 <p><strong>Face ID</strong> is the phone's own check. The app asks the phone to unlock a key, and the phone says yes or no. The app never sees your face or any data about it.</p>

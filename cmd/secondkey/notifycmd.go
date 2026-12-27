@@ -121,7 +121,7 @@ func sentLine(s wire.NotifySent) (string, bool) {
 		case s.Shown:
 			return fmt.Sprintf("%s showed it after %.1f seconds", name, float64(s.AfterMS)/1000), true
 		case s.Accepted:
-			return name + ": the push service took it, but the phone did not say it showed it. If nothing appeared: on the phone's Passkeys page, tap Stop with passkey, then turn notifications on again", false
+			return name + ": the push service took it, but the phone did not say it showed it. If nothing appeared: on the approval site's Notifications page, tap Stop with Passkey, then turn notifications on again", false
 		}
 		return name + ": " + s.Error, false
 	case "app":
@@ -146,7 +146,7 @@ func printNotify(n *wire.NotifyStatus) {
 		fmt.Printf("  iPhone: the SecondKey app on %s, through Apple. Neither says whether the iPhone showed a notification\n", showName(name))
 	}
 	if len(n.Phones) == 0 && len(n.Apps) == 0 {
-		fmt.Println("  phone:  none has SecondKey's notifications on. Turn them on in the SecondKey app on an iPhone, or from the Passkeys page with SecondKey on the Home Screen")
+		fmt.Println("  phone:  none has SecondKey's notifications on. Turn them on in the SecondKey app on an iPhone, or from the Notifications page with SecondKey on the Home Screen")
 	}
 	for _, p := range n.Phones {
 		line := "  phone:  on " + p.Service + "'s push service"

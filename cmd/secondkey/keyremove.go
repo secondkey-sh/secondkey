@@ -212,6 +212,14 @@ func notOnServers(k *client.AgentKey) error {
 		return fmt.Errorf("key %s signs files as %s, and is on no server: there is nothing to install or to take off. To sign: secondkey sign file %s FILE",
 			k.Name, strings.Join(ns, ", "), k.Name)
 	}
+	if k.Cloud != nil && k.Cloud.Cloud == wire.CloudDigitalOcean {
+		return fmt.Errorf("key %s is for DigitalOcean team %s, not for servers: there is nothing to install or to take off. Its API token: secondkey digitalocean add %s, secondkey digitalocean remove %s",
+			k.Name, k.Cloud.Account, k.Name, k.Name)
+	}
+	if k.Cloud != nil && k.Cloud.Cloud == wire.CloudAzure {
+		return fmt.Errorf("key %s is for Azure tenant %s, not for servers: there is nothing to install or to take off. Its sign-in: secondkey azure signin %s, secondkey azure remove %s",
+			k.Name, k.Cloud.Account, k.Name, k.Name)
+	}
 	return fmt.Errorf("key %s is for AWS account %s, not for servers: there is nothing to install or to take off. Its access key: secondkey aws add %s, secondkey aws remove %s",
 		k.Name, k.Cloud.Account, k.Name, k.Name)
 }
@@ -308,7 +316,11 @@ func keyDelete(f *client.Front, name string, force, prepare bool) error {
 		return fmt.Errorf("key %s was not deleted: %w", name, err)
 	}
 	_, _ = f.Sync()
-	if k != nil && k.Cloud != nil && k.Cloud.Stored {
+	if k != nil && k.Cloud != nil && k.Cloud.Stored && k.Cloud.Cloud == wire.CloudDigitalOcean {
+		fmt.Printf("%s: the API token it kept is gone from this Mac, and still works at DigitalOcean. If it is used nowhere else, delete it in the control panel, under API.\n", name)
+	} else if k != nil && k.Cloud != nil && k.Cloud.Stored && k.Cloud.Cloud == wire.CloudAzure {
+		fmt.Printf("%s: the sign-in of %s it kept is gone from this Mac. Microsoft still takes it until it ends by itself.\n", name, k.Cloud.Identity)
+	} else if k != nil && k.Cloud != nil && k.Cloud.Stored {
 		fmt.Printf("%s: the access key %s it kept is gone from this Mac, and still works at AWS. If it is used nowhere else, delete it in the IAM console.\n", name, k.Cloud.KeyID)
 	}
 	fmt.Printf("%s: deleted here and on the broker. The policy still names it, so it shows as not made; to take it out: sudo secondkey admin key remove %s\n", name, name)

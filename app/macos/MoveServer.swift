@@ -35,6 +35,14 @@ enum MoveServer {
         }.map(\.name)
     }
 
+    // Opens the sheet with what it proposes: the first key that can take the server when the
+    // key would be left empty, else a new key named after the server.
+    @MainActor static func open(_ s: MoveServerState, key: AgentKey, server: String, keys: [AgentKey]) {
+        s.target = alone(key) ? targets(keys, from: key, server: server).first ?? "" : ""
+        s.newName = proposedName(server, taken: keys.map(\.name))
+        s.open = true
+    }
+
     // The server's name for the new key, or NAME-key, -2, ... if a key has it.
     static func proposedName(_ server: String, taken: [String]) -> String {
         var name = server
@@ -58,21 +66,18 @@ struct MoveServerButton: View {
 
     var body: some View {
         let alone = MoveServer.alone(key)
-        let button = Button {
-            s.target = alone ? MoveServer.targets(store.keys, from: key, server: server).first ?? "" : ""
-            s.newName = MoveServer.proposedName(server, taken: store.keys.map(\.name))
-            s.open = true
-        } label: {
+        let button = Button { MoveServer.open(s, key: key, server: server, keys: store.keys) } label: {
             if labelled {
-                Label(alone ? "Put it on another key…" : "Give it a key of its own…", systemImage: "arrow.right.circle")
+                Label(alone ? "Move to Another Key…" : "Move to Its Own Key…", systemImage: "arrow.right.circle")
             } else {
                 Image(systemName: "arrow.right.circle")
+                    .accessibilityLabel(alone ? "Move \(server) to another key" : "Move \(server) to its own key")
             }
         }
         Group {
             if labelled { button } else { button.buttonStyle(.borderless).foregroundStyle(.secondary) }
         }
-            .help(alone ? "Put \(server) on a key you have, and delete \(key.name)" : "Give \(server) a key of its own, instead of \(key.name)")
+            .help(alone ? "Move \(server) to another key and delete \(key.name)" : "Move \(server) from \(key.name) to its own key")
             .disabled(store.busy.contains(key.name))
             .sheet(isPresented: $s.open) { MoveServerSheet(key: key, server: server, s: s) }
     }
@@ -88,11 +93,11 @@ struct MoveServerSheet: View {
     private var to: String { s.target.isEmpty ? s.newName.trimmingCharacters(in: .whitespaces) : s.target }
     private var alone: Bool { MoveServer.alone(key) }
     private var problem: String? {
-        if alone && s.target.isEmpty { return "Pick the key to put it on." }
+        if alone && s.target.isEmpty { return "Choose a key." }
         guard s.target.isEmpty else { return nil }
-        if to.isEmpty { return "Name the new key." }
-        if !Check.name(to) { return "A key's name is letters, digits, dot, dash and underscore." }
-        if store.keys.contains(where: { $0.name == to }) { return "There is a key called \(to) already: pick it above, or another name." }
+        if to.isEmpty { return "Enter a name for the new key." }
+        if !Check.name(to) { return "A key name can contain letters, digits, dots, dashes and underscores." }
+        if store.keys.contains(where: { $0.name == to }) { return "A key named \(to) already exists. Choose it above, or enter another name." }
         return nil
     }
     private var users: String { key.usersOn(server).joined(separator: ", ") }
@@ -100,20 +105,20 @@ struct MoveServerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(alone ? "Put \(server) on another key" : "Give \(server) a key of its own").font(.title2.weight(.semibold))
+            Text(alone ? "Move \(server) to another key" : "Move \(server) to its own key").font(.title2.weight(.semibold))
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
-                    Text("Move it to").gridColumnAlignment(.trailing)
-                    Picker("", selection: $s.target) {
-                        if !alone { Text("A new key").tag("") }
+                    Text("Move to").gridColumnAlignment(.trailing)
+                    Picker("Move to", selection: $s.target) {
+                        if !alone { Text("New key").tag("") }
                         ForEach(MoveServer.targets(store.keys, from: key, server: server), id: \.self) { Text("Key \($0)").tag($0) }
                     }
                     .labelsHidden().fixedSize()
                 }
                 if s.target.isEmpty {
                     GridRow {
-                        Text("Called")
-                        TextField("name", text: $s.newName).textFieldStyle(.roundedBorder).frame(width: 220)
+                        Text("Name")
+                        TextField("name", text: $s.newName).textFieldStyle(.roundedBorder).frame(width: 220).accessibilityLabel("Name of the new key")
                             .font(.system(.body, design: .monospaced))
                     }
                 }
@@ -123,12 +128,12 @@ struct MoveServerSheet: View {
             }
             Text(steps).font(.callout).fixedSize(horizontal: false, vertical: true)
             Text(s.target.isEmpty
-                 ? "The new key logs in to \(server) as \(users), with \(key.name)'s unlock times and who may ask for it. "
-                   + "Every unlock of it is approved, as now."
-                 : "Key \(s.target) logs in to \(server) as \(users), as \(key.name) did. Every unlock is approved, and names its servers.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                 ? "The new key logs in to \(server) as \(users) and keeps \(key.name)'s unlock settings."
+                 : "\(s.target) will log in to \(server) as \(users).")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack {
+                AdminNote()
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Move") {
@@ -141,19 +146,20 @@ struct MoveServerSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 500, height: 350)
+        .frame(width: 500)
+        .fixedSize(horizontal: false, vertical: true)  // as tall as what it holds
     }
 
     private var steps: String {
         var out: [String] = []
         if onServer {
-            out.append((key.isUnlocked || key.isPending ? "\(key.name) is locked, so that only your own ssh is used. " : "")
-                + "\(key.name)'s line comes off \(server), with your own ssh. If that ssh cannot log in, nothing is changed.")
+            out.append((key.isUnlocked || key.isPending ? "\(key.name) is locked first. " : "")
+                + "\(key.name)'s public key is removed from \(server) using your own ssh. If ssh cannot log in, nothing changes.")
         }
-        out.append("\(server) moves to \(s.target.isEmpty ? "the new key" : "key \(s.target)") in the policy, which asks for an administrator.")
-        if alone { out.append("\(key.name) has no other server, so it leaves the policy with it, and this Mac deletes it, here and on the broker\(key.needsAdmin == true ? ", which asks for an administrator again" : "").") }
-        if s.target.isEmpty { out.append("This Mac makes the new key in its chip, and you confirm it with your passkey.") }
-        out.append((s.target.isEmpty ? "The new key's" : "Key \(s.target)'s") + " line goes on \(server), with your own ssh.")
+        out.append("\(server) moves to \(s.target.isEmpty ? "the new key" : s.target).")
+        if alone { out.append("\(key.name) has no other server, so it is deleted.") }
+        if s.target.isEmpty { out.append("A new key is created on this Mac and must be confirmed with a passkey.") }
+        out.append((s.target.isEmpty ? "The new key's" : "\(s.target)'s") + " public key is added to \(server) using your own ssh.")
         return out.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
     }
 }
@@ -169,12 +175,12 @@ extension Store {
             return
         }
         if key.added?.contains(server) == true {
-            note(name, "\(server) was added on the approval pages: take it out there, on the key's page, with your passkey.", .problem)
+            note(name, "\(server) was added on the approval site. Remove it there, on the key's page, with a passkey.", .problem)
             return
         }
         let alone = MoveServer.alone(key)
         if alone && !keys.contains(where: { $0.name == to }) {
-            note(name, "\(server) is the only server of \(name): Rotate gives it a new key. It moves only to a key you have.", .problem)
+            note(name, "\(server) is the only server of \(name). Move it to an existing key, or use Rotate for a new key.", .problem)
             return
         }
         if key.status == "ready" && !force {
@@ -185,39 +191,56 @@ extension Store {
             }
             if key.isUnlocked || key.isPending { await lock(key: name) }
             busy.insert(name)
-            outputs[name] = Output(text: "Taking \(name)'s line off \(server)…", ok: true, running: true, commands: [], kind: .remove)
+            outputs[name] = Output(text: "Removing \(name)'s public key from \(server)…", ok: true, running: true, commands: [], kind: .server)
             let r = await Program.run(args, socket: client.path)
             busy.remove(name)
             outputs[name] = Output(text: r.output.isEmpty ? (r.ok ? "Done." : "Failed.") : r.output, ok: r.ok, running: false,
-                                   commands: [args], kind: .remove,
-                                   forceLabel: r.ok ? nil : "Move it anyway", forceServer: r.ok ? nil : server,
+                                   commands: [args], kind: .server,
+                                   forceLabel: r.ok ? nil : "Move Anyway", forceServer: r.ok ? nil : server,
                                    forceMoveTo: r.ok ? nil : to)
             if !r.ok {
                 await refresh()
                 return
             }
         }
+        // A key in use that loses its only server is deleted as an administrator too: both
+        // behind the one dialog, the delete only after the move worked.
+        let both = alone && key.needsAdmin == true
+        var deleteFailed: String?
         do {
-            try runAsAdmin(["admin", "key", "move-server", name, server, to],
-                           prompt: "SecondKey wants to move the server \(server) from the key \(name) to the key \(to).")
+            let move = ["admin", "key", "move-server", name, server, to]
+            if both {
+                try runAsAdmin(steps: [move, ["agent-admin", "delete", name]],
+                               prompt: "SecondKey wants to move the server \(server) from the key \(name) to the key \(to), and delete the key \(name), which has no other server. It cannot be undone.")
+            } else {
+                try runAsAdmin(move, prompt: "SecondKey wants to move the server \(server) from the key \(name) to the key \(to).")
+            }
         } catch ProvisionError.cancelled {
-            note(name, "Cancelled. \(server) is still a server of \(name)" + (key.status == "ready" ? ", and its line may be off it: Put the key on its servers, on the key's page, puts it back." : "."), .problem)
+            note(name, "Cancelled. \(server) is still a server of \(name)" + (key.status == "ready" ? ", but its public key may be off the server. To add it again, click Install on Servers on the key's page." : "."), .problem)
             await refresh()
             return
         } catch {
-            note(name, error.localizedDescription, .problem)
             await refresh()
-            return
+            // Of the two steps the move may have worked and the delete not: then go on, and say so.
+            let moved = both && keys.first { $0.name == to }?.hostNames.contains(server) == true
+                && keys.first { $0.name == name }?.hostNames.contains(server) != true
+            guard moved else {
+                note(name, error.localizedDescription, .problem)
+                return
+            }
+            deleteFailed = error.localizedDescription
         }
         if alone {
             // The key left the policy with its only server: what this Mac keeps of it goes too.
-            if let failed = await orAsAdmin(AgentRequest(op: "key.delete", key: name), "delete") {
-                note(to, "\(name) is out of the policy, but this Mac still has it (\(failed)). In a terminal: secondkey key delete \(name)", .problem)
+            let failed: String?
+            if both { failed = deleteFailed } else { failed = await orAsAdmin(AgentRequest(op: "key.delete", key: name), "delete") }
+            if let failed {
+                note(to, "\(name) was removed, but this Mac still has it (\(failed)). To delete it, run in Terminal: secondkey key delete \(name)", .problem)
             } else {
-                note(to, "\(server) moved here from \(name), which had no other server and is deleted.", .done)
+                note(to, "\(server) moved here from \(name). \(name) had no other server and was deleted.", .done)
             }
         } else {
-            note(name, "\(server) is no longer a server of this key: it moved to \(to).", .done)
+            note(name, "\(server) moved to \(to).", .done)
         }
         await refresh()
         installWhenReady[to] = server

@@ -404,7 +404,7 @@ func (c *Core) unlockForLocked(approver string, ek *EnclaveKey, recipient []byte
 		}
 	}
 	if len(u.Wrapped) == 0 {
-		return nil, fmt.Errorf("none of your passkeys holds the password of key %q. On the first page, \"Let this passkey hold a copy\" gives one a copy at the key's next unlock", ek.Name)
+		return nil, fmt.Errorf("none of your passkeys holds the password of key %q. On the first page, \"Let This Passkey Hold a Copy\" gives one a copy at the key's next unlock", ek.Name)
 	}
 	return u, nil
 }

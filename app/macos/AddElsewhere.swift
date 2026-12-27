@@ -9,26 +9,30 @@ import AppKit
 import SwiftUI
 
 enum AddElsewhere: String, CaseIterable, Identifiable {
-    case aws, github, gitlab, sign, servers
+    case aws, azure, digitalocean, github, gitlab, sign, servers
 
     var id: String { rawValue }
 
     var menuTitle: String {
         switch self {
-        case .aws: return "AWS account…"
+        case .aws: return "AWS Account…"
+        case .azure: return "Azure Sign-In…"
+        case .digitalocean: return "DigitalOcean Token…"
         case .github: return "GitHub…"
         case .gitlab: return "GitLab…"
-        case .sign: return "Key that signs files…"
-        case .servers: return "Servers from its ssh config…"
+        case .sign: return "Signing Key…"
+        case .servers: return "Servers from ssh Config…"
         }
     }
 
     func title(_ mac: String) -> String {
         switch self {
         case .aws: return "Add an AWS account on \(mac)"
+        case .azure: return "Add an Azure sign-in on \(mac)"
+        case .digitalocean: return "Add a DigitalOcean token on \(mac)"
         case .github: return "Add a GitHub key on \(mac)"
         case .gitlab: return "Add a GitLab key on \(mac)"
-        case .sign: return "Add a key that signs files on \(mac)"
+        case .sign: return "Add a signing key on \(mac)"
         case .servers: return "Add servers on \(mac)"
         }
     }
@@ -38,6 +42,8 @@ enum AddElsewhere: String, CaseIterable, Identifiable {
     var args: [String] {
         switch self {
         case .aws: return ["aws", "add"]
+        case .azure: return ["azure", "add"]
+        case .digitalocean: return ["digitalocean", "add"]
         case .github: return ["git", "add", "github"]
         case .gitlab: return ["git", "add", "gitlab"]
         case .sign: return ["sign", "add"]
@@ -53,20 +59,24 @@ enum AddElsewhere: String, CaseIterable, Identifiable {
 
     func steps(_ mac: String) -> [String] {
         let command = self == .sign ? "sign add NAME --as WHAT" : args.joined(separator: " ")
-        var s = ["The window logs in to \(mac) with your ssh and runs `secondkey \(command)` there."]
+        var s = ["A terminal window logs in to \(mac) with your ssh and runs `secondkey \(command)` there."]
         switch self {
         case .sign:
-            s.append("The key signs files there and logs in nowhere. While it is unlocked, the program it is unlocked for can sign any file as that, and a signature cannot be taken back.")
-            s.append("At the end the window shows the line that whoever checks the signatures needs.")
+            s.append("The key signs files on \(mac) and cannot log in anywhere. While it is unlocked, the program that requested it can sign any file, and a signature cannot be taken back.")
+            s.append("When it finishes, the window shows the line needed to verify signatures.")
         case .aws:
-            s.append("Type the access key in that window. It goes inside ssh to the command on \(mac), and no broker sees it. The secret is not shown as you type.")
+            s.append("Type the access key in that window. It goes over ssh only to SecondKey on \(mac), and the secret is not shown on screen.")
+        case .digitalocean:
+            s.append("Type the API token in that window. It goes over ssh only to SecondKey on \(mac), and is not shown on screen.")
+        case .azure:
+            s.append("Microsoft's sign-in page opens in a browser on \(mac), and the sign-in is finished there: at its screen, or through Screen Sharing. The window also shows the link.")
         case .github, .gitlab:
-            s.append("At the end the window shows the key's public half, to paste into the site.")
+            s.append("When it finishes, the window shows the public key to paste into the git host.")
         case .servers:
-            s.append("It reads the ssh config of your account on \(mac), and puts each new key on its servers with your ssh from \(mac).")
+            s.append("It reads your ssh config on \(mac) and installs each new key on its servers with your ssh from there.")
         }
-        s.append("sudo asks for your password on \(mac), once, to add the key to the policy.")
-        s.append("\(mac)'s chip makes the key, and your phone confirms it.")
+        s.append("sudo asks once for the administrator password on \(mac).")
+        s.append("The key is created on \(mac) and must be confirmed on the phone.")
         return s
     }
 }
@@ -75,7 +85,7 @@ extension Program {
     // `ssh -t TARGET secondkey ARGS` in a new terminal window. ssh joins the words into one
     // command for the shell on that Mac, so each must be plain: openInTerminal checks them.
     static func openOnOtherMac(_ target: String, _ args: [String]) throws {
-        guard SSHTarget.valid(target) else { throw ProvisionError.badInput("\(target) is not user@address or address") }
+        guard SSHTarget.valid(target) else { throw ProvisionError.badInput("\(target) is not a valid user@address or address.") }
         try openInTerminal([args], pause: true, holdOnFailure: true, via: target)
     }
 }
@@ -140,13 +150,15 @@ struct AddElsewhereSheet: View {
             if kind == .sign {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
                     GridRow {
-                        Text("Key").foregroundStyle(.secondary)
+                        Text("Key name").foregroundStyle(.secondary)
                         TextField("release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 200).autocorrectionDisabled()
+                            .accessibilityLabel("Key name")
                     }
                     GridRow {
                         Text("Signs as").foregroundStyle(.secondary)
                         TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 260)
                             .font(.body.monospaced()).autocorrectionDisabled()
+                            .accessibilityLabel("Signs as")
                     }
                 }
             }
@@ -155,8 +167,9 @@ struct AddElsewhereSheet: View {
                 TextField("you@\(mac.name).local", text: $s.target)
                     .textFieldStyle(.roundedBorder).font(.body.monospaced())
                     .onSubmit(open)
-                Text("Your own ssh, as in Terminal: a name from your ~/.ssh/config works too. \(mac.name) needs Remote Login on (System Settings, General, Sharing).")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Log in to \(mac.name) as")
+                Text("Use user@address or a name from your ~/.ssh/config. Remote Login must be on for \(mac.name) (System Settings > General > Sharing).")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             HStack {
@@ -178,14 +191,14 @@ struct AddElsewhereSheet: View {
     private func open() {
         let t = s.target.trimmingCharacters(in: .whitespaces)
         guard SSHTarget.valid(t) else {
-            s.problem = "Write it as user@address, or as a name from your ssh config, with no spaces."
+            s.problem = "Enter user@address or a name from your ssh config, with no spaces."
             return
         }
         var args = kind.args
         if kind == .sign {
             guard let a = AddElsewhere.signArgs(name: s.name.trimmingCharacters(in: .whitespaces),
                                                 namespace: s.namespace.trimmingCharacters(in: .whitespaces)) else {
-                s.problem = "Give the key a name, and what it signs as: letters, digits, dot, dash and underscore."
+                s.problem = "Enter a key name and what it signs as, using letters, digits, dots, dashes and underscores."
                 return
             }
             args = a

@@ -66,6 +66,15 @@ guard RelayWay(relay: "https://relay.example.com", mailbox: box32)?.endpoint.abs
       RelayWay(relay: "https://relay.example.com", mailbox: box32 + "0") == nil,
       RelayWay(relay: "https://relay.example.com", mailbox: "") == nil else { fail("a way through the relay is read wrongly") }
 
+// A request or a key of a shape this version does not know is left out and counted: it does
+// not take the rest of the answer with it.
+do {
+    let list = try JSONDecoder().decode(PhoneList.self, from: Data(#"{"requests":[{"request":7,"ready":true}],"have":"x","findings":2}"#.utf8))
+    guard list.requests.isEmpty, list.unread == 1, list.have == "x", list.findings == 2 else { fail("a request of an unknown shape is not left out and counted") }
+    let keys = try JSONDecoder().decode(PhoneKeys.self, from: Data(#"{"keys":[{"agent":"mac","name":"web","status":"ready"},{"agent":"mac","name":"new","status":"paused"},{"agent":"mac","name":7}],"have":"y"}"#.utf8))
+    guard keys.keys.map(\.name) == ["web"], keys.unread == 2, keys.have == "y" else { fail("keys of an unknown shape or state are not left out and counted") }
+} catch { fail("an answer with one unknown shape in it was not read: \(error)") }
+
 let device = SoftSigner(), approval = SoftSigner(), box = SoftBox()
 let phone = PhoneClient(name: pairing.name, signerKey: pairing.signerKey, device: device) { frame in
     out("frame " + frame.base64EncodedString())
@@ -76,9 +85,13 @@ let phone = PhoneClient(name: pairing.name, signerKey: pairing.signerKey, device
 }
 
 /// The one request that waits.
+// The shorter times the Mac's last list named.
+var steps: [Int64]?
+
 func waiting() async throws -> PhoneWaiting {
     let list = try await phone.list()
     guard list.requests.count == 1 else { fail("the phone is told of \(list.requests.count) requests, want 1") }
+    steps = list.times
     return list.requests[0]
 }
 
@@ -113,7 +126,12 @@ do {
     wait("allow")
     var w = try await waiting()
     let hex = w.request.hash.map { String(format: "%02x", $0) }.joined()
-    out("say allowed \(try await phone.status().allowed) request \(w.request.id) \(hex) ready \(w.ready) times \(w.request.times.map(String.init).joined(separator: ","))")
+    out("say allowed \(try await phone.status().allowed) request \(w.request.id) \(hex) ready \(w.ready) times \(w.request.times(among: steps).map(String.init).joined(separator: ","))")
+    // A Mac from before names no times: nothing above eight hours is offered as a shorter one.
+    guard w.request.times(among: nil).dropFirst().allSatisfy({ $0 <= 8 * 3600 }),
+          PhoneRequest.steps.allSatisfy({ w.request.seconds <= $0 || w.request.mayApprove(for: $0) }) else {
+        fail("the times offered for a Mac from before: \(w.request.times(among: nil))")
+    }
     try await decide(w.request)
     out("say approved \(w.request.id)")
 
@@ -153,6 +171,14 @@ do {
           opens("aws", ["aws-123456789012"]) == .aws(["123456789012"]),
           opens("aws", ["aws-123456789012", "web1"]) == .servers,
           opens("aws", ["aws-12345678901"]) == .servers,
+          opens("azure", ["azure-0a1b2c3d-1111-2222-3333-444455556666"]) == .azure(["0a1b2c3d-1111-2222-3333-444455556666"]),
+          opens("azure", ["azure-0A1B2C3D-1111-2222-3333-444455556666"]) == .servers,
+          opens("azure", ["azure-0a1b2c3d-1111-2222-3333-444455556666", "aws-123456789012"]) == .servers,
+          opens("aws", ["azure-0a1b2c3d-1111-2222-3333-444455556666"]) == .servers,
+          opens("digitalocean", ["digitalocean-0a1b2c3d-1111-2222-3333-444455556666"]) == .digitalocean(["0a1b2c3d-1111-2222-3333-444455556666"]),
+          opens("digitalocean", ["digitalocean-0A1B2C3D-1111-2222-3333-444455556666"]) == .servers,
+          opens("digitalocean", ["digitalocean-0a1b2c3d-1111-2222-3333-444455556666", "web1"]) == .servers,
+          opens("azure", ["digitalocean-0a1b2c3d-1111-2222-3333-444455556666"]) == .servers,
           opens("sign", ["sign-release", "sign-git"]) == .sign(["release", "git"]),
           opens("sign", ["sign-"]) == .servers,
           opens("root,sign", ["sign-release"]) == .servers,
@@ -186,8 +212,8 @@ do {
         try await decide(w.request, seconds: w.request.seconds * 2)
         out("say ASKED-FOR-A-LONGER-TIME")
     } catch PhoneError.notATimeOffered {
-        try await decide(w.request, seconds: w.request.times.last)
-        out("say approved \(w.request.id) for \(w.request.times.last!)")
+        try await decide(w.request, seconds: w.request.times(among: steps).last)
+        out("say approved \(w.request.id) for \(w.request.times(among: steps).last!)")
     }
 
     // Fewer servers. The signed text lists them in the order Go sorts them, by their bytes.

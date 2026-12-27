@@ -25,7 +25,7 @@
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       location.href = '/signin?next=' + encodeURIComponent(location.pathname + location.search) + location.hash;
-      throw new Error('Your sign-in has ended.');
+      throw new Error('The sign-in has ended.');
     }
     if (!res.ok) throw new Error(data.error || res.statusText);
     return data;
@@ -33,7 +33,7 @@
 
   function explain(err) {
     if (err && err.name === 'NotAllowedError') return 'The passkey prompt was cancelled or timed out.';
-    if (err && err.name === 'SecurityError') return 'Passkeys do not work on this address. Open the page at the broker\'s configured name.';
+    if (err && err.name === 'SecurityError') return 'Passkeys do not work on this address. Open the approval site at its configured address.';
     return (err && err.message) || 'Something went wrong.';
   }
 
@@ -113,7 +113,7 @@
     button.disabled = true;
     // The button itself shows that something is under way; the style sheet turns it.
     button.classList.add('busy');
-    say(statusEl, 'Waiting for your passkey…', false);
+    say(statusEl, 'Waiting for the passkey…', false);
     try {
       await work();
     } catch (err) {
@@ -223,21 +223,21 @@
   const done = {
     approve: 'Approved.',
     deny: 'Denied.',
-    revoke: 'Ended. The agent machine forgets within seconds.',
+    revoke: 'Ended. It takes effect within seconds.',
     confirm_key: 'Key confirmed. It can now be unlocked.',
     add_hosts: 'Servers added.',
     remove_host: 'Server removed.',
     rename_passkey: 'Passkey renamed.',
     remove_passkey: 'Passkey removed.',
     dismiss_finding: 'Dismissed. It stays in the audit log.',
-    seal_key: 'Done. The broker now holds its half of the password only as copies it cannot open.',
-    hold_key: 'Noted. This passkey gets its copy at the key\'s next unlock.',
+    seal_key: 'Done. The approval service now holds its half of the password only as copies it cannot open.',
+    hold_key: 'Recorded. This passkey gets its copy at the key\'s next unlock.',
     add_push: 'Notifications are on for this phone.',
     remove_push: 'That device no longer gets notifications.',
     remove_key: 'Key removed.',
     allow_touch_id: 'Allowed. The Mac checks this signature too, and then asks with Touch ID.',
     remove_touch_id: 'Touch ID no longer approves for that Mac.',
-    allow_phone: 'Allowed. The Mac accepts the phone once you say so there, at the Mac.',
+    allow_phone: 'Allowed. The phone also has to be accepted at the Mac.',
     remove_phone: 'Face ID on that phone no longer approves.',
   };
 
@@ -288,7 +288,7 @@
         const res = await post('/ui/push/test', { id: button.dataset.pushTest });
         const r = (res.sent || [])[0] || {};
         if (r.shown) say(status, 'The device showed the test. Notifications work.', false);
-        else if (r.accepted) say(status, 'The push service took the test, but the device did not say it showed it. If nothing appeared on this phone: tap Stop with passkey, then turn notifications on again.', true);
+        else if (r.accepted) say(status, 'The push service accepted the test, but the device did not confirm showing it. If nothing appeared on this phone, tap Stop with Passkey, then turn notifications on again.', true);
         else say(status, r.error || 'The test could not be sent.', true);
       } catch (err) {
         say(status, err.message, true);
@@ -318,7 +318,7 @@
       if (action === 'open' && card.dataset.key) {
         req.key = card.dataset.key;
         req.note = note ? note.value.trim() : '';
-        flash = 'Unlocked. The agent machine picks it up within seconds.';
+        flash = 'Unlocked. The Mac picks it up within seconds.';
       } else if (action === 'open') {
         req.agent = card.dataset.agent;
         req.user = card.dataset.user;
@@ -339,9 +339,9 @@
         // second signs for this device with the passkey.
         if (!button.dataset.sub) {
           button.dataset.sub = await subscribePush(card.dataset.pushKey);
-          button.textContent = 'Confirm with passkey';
+          button.textContent = 'Confirm with Passkey';
           button.disabled = false;
-          say(status, 'Notifications are allowed. Confirm with your passkey to send them to this phone.', false);
+          say(status, 'Notifications are allowed. Confirm with a passkey to send them to this phone.', false);
           return;
         }
         req.text = button.dataset.sub;
@@ -351,13 +351,13 @@
         // Who keeps the other half is signed with the confirmation.
         const keep = card.querySelector('input[name="keep"]:checked');
         if (keep) req.keep = keep.value;
-        if (req.keep === 'passkeys') flash = 'Key confirmed. Its other half is now kept only with your passkeys.';
+        if (req.keep === 'passkeys') flash = 'Key confirmed. The other half of its password is now kept only with your passkeys.';
       } else if (action === 'allow_touch_id' || action === 'remove_touch_id' || action === 'allow_phone' || action === 'remove_phone') {
         // The code the person compared: the signer refuses if the key has changed since.
         req.code = button.dataset.code;
       } else if (action === 'add_passkey') {
         req.code = card.querySelector('input[name="code"]').value.trim();
-        if (!req.code) throw new Error('Type the code the Mac gave you.');
+        if (!req.code) throw new Error('Type the code from the Mac.');
       }
       const ch = await post('/ui/act/begin', req);
       const signed = await sign(ch);
@@ -367,7 +367,7 @@
         throw new Error('This passkey cannot hold a password: it did not derive a secret. Add a new passkey on the Passkeys page.');
       }
       if (ch.salt && !signed.boxSecret && action === 'confirm_key') {
-        throw new Error('This passkey cannot hold a password: it did not derive a secret. Nothing was changed. Choose the broker, or add a new passkey on the Passkeys page.');
+        throw new Error('This passkey cannot hold a password: it did not derive a secret. Nothing was changed. Choose the approval service, or add a new passkey on the Passkeys page.');
       }
       if (ch.unlock) Object.assign(fin, await release(ch, signed));
       const out = await post('/ui/act/finish', fin);
@@ -402,11 +402,11 @@
       const status = document.getElementById('host-status');
       try {
         await post('/ui/hosts/check');
-        say(status, 'Asked the agent machine. Results appear here as they come in.', false);
+        say(status, 'Checking. Results appear here as they come in.', false);
       } catch (err) {
         say(status, explain(err), true);
         check.disabled = false;
-        check.textContent = 'Check now';
+        check.textContent = 'Check Now';
       }
     });
   }

@@ -284,6 +284,6 @@ func awsAdd(f *client.Front, name, region, role string) error {
 	fmt.Println("  - Better still, make a new access key in the IAM console, add that one here, and delete the old one:\n" +
 		"    whatever copied the old one from a file keeps working until it is deleted.")
 	fmt.Println("What this does not do: the credentials aws gets can be copied by the program that gets them, and a copy\n" +
-		"works until it ends by itself (with the unlock, and never sooner than 15 minutes), also after you lock the key.")
+		"works until it ends by itself (with the unlock, and never sooner than 15 minutes), even after you lock the key.")
 	return nil
 }

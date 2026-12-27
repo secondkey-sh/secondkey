@@ -23,6 +23,7 @@ Task { @MainActor in
     }
     await contractTests()
     await storeTests()
+    await stabilityTests()
     await logicTests()
     await updateTests()
     await viewTests()

@@ -29,6 +29,26 @@ func peerCred(c *net.UnixConn) (uid uint32, pid int, err error) {
 	return uid, pid, cerr
 }
 
+// peerTokenOf returns the audit token of the process on the other end of a Unix socket, as the
+// kernel recorded it when it connected, or zeros if it cannot be read.
+func peerTokenOf(c *net.UnixConn) (tok peerToken) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return peerToken{}
+	}
+	ok := false
+	_ = raw.Control(func(fd uintptr) {
+		size := uint32(unsafe.Sizeof(tok))
+		_, _, e := unix.Syscall6(unix.SYS_GETSOCKOPT, fd, unix.SOL_LOCAL, unix.LOCAL_PEERTOKEN,
+			uintptr(unsafe.Pointer(&tok[0])), uintptr(unsafe.Pointer(&size)), 0)
+		ok = e == 0 && size == uint32(unsafe.Sizeof(tok))
+	})
+	if !ok {
+		return peerToken{}
+	}
+	return tok
+}
+
 // osReadProc reads one process from the kernel. Both calls work for another account's
 // processes, so the agent can read them from its own hidden account.
 func osReadProc(pid int) (proc, error) {

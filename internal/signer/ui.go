@@ -371,8 +371,8 @@ func (c *Core) actBeginLocked(s *session, in *wire.UIRequest) (int, any) {
 			if err != nil || d < time.Second {
 				return 400, errBody("bad duration")
 			}
-			// An unlock opened here is for any program on the Mac: at most a day, even for a key
-			// that stays unlocked until it is locked when one program asks.
+			// An unlock opened here is for any program on the Mac: at most a day, unless the
+			// key stays unlocked until it is locked.
 			if d > pk.OpenLongest() {
 				return 403, errBody("an unlock opened here may last at most %s for this key", pk.OpenLongest())
 			}

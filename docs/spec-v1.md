@@ -438,6 +438,7 @@ method, the path, a hash of the body, a timestamp and a nonce; the signer reject
 | `DELETE /v1/requests/{id}` | Cancel a pending request or release a grant |
 | `GET /v1/grants` | This agent's live grants, including ones the approver opened |
 | `GET /v1/scopes` | The rules that apply to this agent |
+| `GET /v1/activity?key=NAME` | This agent's own history, newest first, one story per request, as many as fit; `key` is optional. A read: it changes nothing and is not logged |
 
 The API never returns the approval link, the policy file, or anything about other agents.
 

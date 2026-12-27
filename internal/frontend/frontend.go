@@ -587,7 +587,7 @@ func pushAll(cfg *settings, c wire.FrontendConfig, m notify.Message, what, only 
 			tellSigner(cfg, "push.gone", map[string]string{"id": t.ID})
 			cfg.forget()
 			one.res.Gone = true
-			one.res.Error = "The phone no longer takes notifications from SecondKey: turn them on again on its Passkeys page."
+			one.res.Error = "The phone no longer takes notifications from SecondKey: turn them on again on its Notifications page."
 		case err != nil:
 			log.Printf("push notification for %s to device %s failed: %v", what, t.ID, err)
 			one.res.Error = err.Error()

@@ -120,7 +120,7 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	}
 	out := render("home", map[string]any{"V": home, "State": "x", "Focus": "r1"})
 	for _, want := range []string{
-		`id="r-r1"`, "Unlock request", `<p class="k">Key</p><p class="v">fleet</p>`, `<p class="k">Mac</p><p class="v">mac</p>`, "Untick servers to allow fewer", `name="only" value="keya"`, "Approve with passkey", // a key request
+		`id="r-r1"`, "Unlock request", `<p class="k">Key</p><p class="v">fleet</p>`, `<p class="k">Mac</p><p class="v">mac</p>`, "Untick servers to allow fewer", `name="only" value="keya"`, "Approve with Passkey", // a key request
 		"Only some servers", "1 of its 2 servers",
 		// Users that differ by server: beside each server, for one server in the sentence, and
 		// on the key's card. The signed text itself is never printed raw.
@@ -131,14 +131,14 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		// A locked key is one short row that opens; the agent is named once, at the top.
 		`<details class="keyfold" data-fold><summary>`, `<p class="agents">`,
 		// Every button that signs carries the passkey icon; only Approve spells it out.
-		"Unlock<span class=\"vh\"> with passkey</span>", "Lock now<span class=\"vh\"> with passkey</span>", "Cancel<span class=\"vh\"> with passkey</span>", "Confirm<span class=\"vh\"> with passkey</span>", "Not created yet", `<use href="#i-passkey"/></svg>Approve with passkey`,
-		"is online", "was last heard from", "has not been heard from", "data-countdown", "What does locking do?",
+		"Unlock<span class=\"vh\"> with passkey</span>", "Lock Now<span class=\"vh\"> with passkey</span>", "Cancel<span class=\"vh\"> with passkey</span>", "Confirm<span class=\"vh\"> with passkey</span>", "Not created yet", `<use href="#i-passkey"/></svg>Approve with Passkey`,
+		"is online", "was last heard from", "has not been heard from", "data-countdown", "<b>Locking.</b>",
 		"3 logins so far", wire.KeyCode("SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA"),
-		"End now<span class=\"vh\"> with passkey</span>", "Give access ahead of a request",
-		"still holds this key's whole password", "Keep the password only with my passkeys", `data-act="seal_key" data-id="split"`,
+		"End Now<span class=\"vh\"> with passkey</span>", "Access in advance",
+		"still holds this key's whole password", "Keep Only with My Passkeys", `data-act="seal_key" data-id="split"`,
 		`data-act="hold_key" data-id="hold"`, "gets its copy at the key's next unlock", "Neither half opens the key alone",
 		// A login no unlock accounts for, of both kinds, with what to do about it.
-		"Needs your attention", "while it was locked", "outside what was unlocked", "from 203.0.113.7", "secondkey key rotate fleet", `data-act="dismiss_finding"`,
+		"<h2 class=\"section\">Alerts</h2>", "while it was locked", "outside what was unlocked", "from 203.0.113.7", "secondkey key rotate fleet", `data-act="dismiss_finding"`,
 		// What only explains is said once, at the foot of the page.
 		`<details class="how">`, "How it works",
 	} {
@@ -155,14 +155,14 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		t.Error("home: a new key comes before a request that is waiting")
 	}
 	alone := render("home", map[string]any{"V": wire.UIHome{Approver: "admin", Keys: []wire.UIKey{key("new", "unconfirmed")}}, "State": "x"})
-	if !strings.Contains(alone, "Waiting for you") || strings.Contains(alone, `<h2 class="section">Keys</h2>`) || !strings.Contains(alone, "Confirm<span class=\"vh\"> with passkey</span>") {
-		t.Error("home: with only a new key to confirm, it is not under Waiting for you")
+	if !strings.Contains(alone, "Waiting for approval") || strings.Contains(alone, `<h2 class="section">Keys</h2>`) || !strings.Contains(alone, "Confirm<span class=\"vh\"> with passkey</span>") {
+		t.Error("home: with only a new key to confirm, it is not under Waiting for approval")
 	}
 	// A new key that can go to the passkeys asks who keeps its other half, the passkeys chosen.
 	pick := key("new", "unconfirmed")
 	pick.CanSeal, pick.Split, pick.LonePasskey = true, true, true
 	chooser := render("home", map[string]any{"V": wire.UIHome{Approver: "admin", Keys: []wire.UIKey{pick}}, "State": "x"})
-	for _, want := range []string{"Who keeps the other half", `value="passkeys" checked`, `value="broker">`, "Recommended", "make all such keys again", "Less secure.", "add a second on the Passkeys page"} {
+	for _, want := range []string{"Other half of its password", `value="passkeys" checked`, `value="broker">`, "Recommended", "all such keys have to be made again", "Less secure.", "add a second on the Passkeys page"} {
 		if !strings.Contains(chooser, want) {
 			t.Errorf("home: the new key's chooser lacks %q", want)
 		}
@@ -178,7 +178,7 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		t.Error("home: the users are shown as the signed text spells them, not in words")
 	}
 	out = render("hosts", map[string]any{"V": servers, "State": "x", "Summary": hostSummary(servers.Hosts)})
-	for _, want := range []string{"5 servers", "1 have the key", "1 do not", "1 unreachable", "2 not checked", "Check now", `data-act="remove_host"`, `data-act="add_hosts"`, "fleet: not installed for root", "no key",
+	for _, want := range []string{"5 servers", "1 have the key", "1 do not", "1 unreachable", "2 not checked", "Check Now", `data-act="remove_host"`, `data-act="add_hosts"`, "fleet: not installed for root", "no key",
 		// Every key on a server with its user, checked or not; the remove link names its server.
 		"✓ fleet as root", "crown as deploy: not checked", "fleet as root: unreachable", `data-act="remove_host" data-id="keyb"`,
 		`<details class="more fold" data-fold><summary>Add servers</summary>`} {
@@ -193,9 +193,7 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	for _, want := range []string{"iPhone", "0f21-b65c-6a3e-0d1e-2f3a", "signed in with this one", `data-act="add_passkey"`, `data-act="remove_passkey"`, `data-act="rename_passkey"`,
 		"holds a copy for fleet, crown", "It allowed Face ID on the phone <b>ipad</b>, Touch ID on the Mac <b>laptop</b>. That stops approving when this passkey is removed", `name="code"`, "sudo secondkey admin approver code admin",
 		"This Mac accepts it", "Not yet accepted by the Mac", "sudo secondkey trust add",
-		"The Mac accepts a passkey that is not on this page", "9d3e-0a11-77c2-0d1e-2f3a", "sudo secondkey trust remove CODE",
-		"Notifications on this phone", `data-push-key="BPushKey"`, `data-act="add_push"`, "Add to Home Screen",
-		"A device on Apple's push service", "with iPhone", `data-act="remove_push" data-id="p1"`,
+		"Passkey accepted by the Mac, not on this page", "9d3e-0a11-77c2-0d1e-2f3a", "sudo secondkey trust remove CODE",
 		// Touch ID: the code to compare, a passkey to allow, and what it lets through, in words.
 		"Touch ID on the Mac", "aa11-bb22-cc33-0d1e-2f3a", `data-act="allow_touch_id" data-code="aa11-bb22-cc33-0d1e-2f3a"`, "shows this same code, all five groups", "shows only the first three groups",
 		"A key kept only with passkeys needs a passkey once more", "sudo secondkey trust add</code> on that Mac", `data-act="remove_touch_id" data-code="dd44-ee55-ff66-0d1e-2f3a"`, "allowed by admin",
@@ -203,10 +201,26 @@ func TestPagesRenderInEveryState(t *testing.T) {
 		"Face ID on the iPhone", "ivans-iphone", `data-act="allow_phone" data-code="1a2b-3c4d-5e6f-0d1e-2f3a"`, `data-act="remove_phone" data-code="1a2b-3c4d-5e6f-0d1e-2f3a"`,
 		"Anyone whose face opens that phone", "you just paired it at the Mac", `data-act="remove_phone" data-code="7a8b-9c0d-1e2f-0d1e-2f3a"`,
 		"The app is not open source", "the Mac still checks every approval", "sudo secondkey trust remove 7a8b-9c0d-1e2f-0d1e-2f3a",
-		`data-push-test="p1"`, "It last showed a notification", "It has not said it showed the last 3 notifications", "turn notifications on again"} {
+		"the Mac still checks every approval"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("passkeys: %q is missing", want)
 		}
+	}
+	// Notifications have a page of their own, drawn from the same answer of the signer.
+	if strings.Contains(out, "data-push-key") {
+		t.Error("passkeys: the notifications are still on this page")
+	}
+	note := render("notifications", map[string]any{"V": passkeys})
+	for _, want := range []string{"<h1>Notifications</h1>", `data-push-key="BPushKey"`, `data-act="add_push"`, "Add to Home Screen",
+		"A device on Apple's push service", "with iPhone", `data-act="remove_push" data-id="p1"`,
+		`data-push-test="p1"`, "Last notification shown", "Last 3 notifications not confirmed as shown", "turn notifications on again",
+		`<a href="/notifications" aria-current="page">`} {
+		if !strings.Contains(note, want) {
+			t.Errorf("notifications: %q is missing", want)
+		}
+	}
+	if strings.Contains(note, `data-act="remove_passkey"`) {
+		t.Error("notifications: the passkeys are on this page too")
 	}
 	if !strings.Contains(out, `<details class="more fold" data-fold><summary>Add a passkey</summary>`) {
 		t.Error("passkeys: adding a passkey is not folded behind its name")
@@ -229,7 +243,7 @@ func TestPagesRenderInEveryState(t *testing.T) {
 	}
 	out = render("activity", map[string]any{"V": activity, "Filter": map[string]string{"Agent": "", "Host": "", "Status": "", "Key": ""}, "Statuses": []string{"live"}})
 	for _, want := range []string{"2 logins", "a server it could not name", "All keys",
-		"The Mac did not unlock", "signed by a passkey the Mac does not accept",
+		"Not unlocked because", "signed by a passkey the Mac does not accept",
 		// A line says who, where, how long and who approved without being opened; times are in words.
 		"claude (process 4121) in T3 Code on mac · keya · 10 min · approved by admin", "claude (process 4121) in T3 Code and the programs it starts",
 		"<dd>20 min</dd>", "mac · keya",
@@ -265,11 +279,19 @@ func TestDurationButtons(t *testing.T) {
 	}
 	// A week asked by a key that stays until it is locked, and a day opened here for any
 	// program, whose usual week is longer than the day and so not offered.
-	if got := labels(shorter("168h0m0s")); got != "[7 days] 8 h 4 h 2 h" {
+	if got := labels(shorter("168h0m0s")); got != "[7 days] 24 h 12 h 8 h" {
 		t.Errorf("shorter a week: %s", got)
 	}
 	if got := labels(upto("24h0m0s", "168h0m0s")); got != "2 h 4 h 8 h [24 h]" {
 		t.Errorf("upto a day, usually a week: %s", got)
+	}
+	// The pages' own unlock of a key that stays unlocked until it is locked: a week is there
+	// to pick, and a day is picked.
+	if got := labels(upto("168h0m0s", openUsual(true, "168h0m0s"))); got != "4 h 8 h [24 h] 7 days" {
+		t.Errorf("a key that stays until locked, opened on the pages: %s", got)
+	}
+	if got := openUsual(false, "1h0m0s"); got != "1h0m0s" {
+		t.Errorf("another key's usual time: %s", got)
 	}
 	if got := labels(upto("30m0s")); got != "15 min [30 min]" {
 		t.Errorf("upto 30m: %s", got)
@@ -365,6 +387,154 @@ func TestAGitKeySaysPushAndPullAndThatItCoversEveryRepository(t *testing.T) {
 	}
 }
 
+// A key that stays unlocked until it is locked offers that on the pages too, where an unlock is
+// for any program: a week is there to pick and a day is picked. Unlocked, it reads as staying
+// only when the unlock is a long one, and says who can use it meanwhile.
+func TestAKeyThatStaysUntilLockedOffersAWeekOnThePagesAndSaysWhoCanUseIt(t *testing.T) {
+	u := newUI("", &settings{})
+	now := time.Now()
+	key := func(name string) wire.UIKey {
+		return wire.UIKey{KeyView: wire.KeyView{Name: name, Agent: "mac", Status: "ready", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA",
+			Hosts: []wire.HostAddr{{Name: "github.com", Address: "github.com", Port: 22}}, Users: []string{"git"},
+			MaxTTL: "168h0m0s", DefaultTTL: "168h0m0s", UntilLocked: true, Created: now}, OpenTTL: "168h0m0s", Online: true}
+	}
+	page := func(k wire.UIKey) string {
+		var b bytes.Buffer
+		if err := u.pages["home"].Execute(&b, map[string]any{"V": wire.UIHome{Approver: "admin", Keys: []wire.UIKey{k}}, "State": "x", "Title": "home", "SignedIn": true, "Page": "home", "Approver": "admin"}); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	locked := page(key("github"))
+	for _, want := range []string{
+		`aria-checked="true" data-value="24h0m0s"`, `aria-checked="false" data-value="168h0m0s">7 days<`,
+		"Unlocked from here, it is for any program on mac, for the time you pick. Pick 7 days to have it stay until you lock it.",
+	} {
+		if !strings.Contains(locked, want) {
+			t.Errorf("locked: %q is missing", want)
+		}
+	}
+	week := key("github")
+	week.Unlocked, week.Grant, week.Since, week.Ends, week.By, week.ByYou, week.Programs = true, "g1", now, now.Add(7*24*time.Hour), "admin", true, []string{"any program"}
+	if out := page(week); !strings.Contains(out, "Until then, any program on mac can use it, without asking you again.") {
+		t.Error("unlocked for a week for any program: the page does not say that any program can use it until it is locked")
+	}
+	app := week
+	app.ByYou, app.Programs = false, []string{"programs started by T3 Code"}
+	if out := page(app); !strings.Contains(out, "Until then, anything that runs in the app or terminal it is for can use it") {
+		t.Error("unlocked for a week for one app: the page does not say so")
+	}
+	hour := week
+	hour.Ends = now.Add(time.Hour)
+	if out := page(hour); strings.Contains(out, "It stays unlocked until you lock it") {
+		t.Error("unlocked for an hour: the page says it stays unlocked until it is locked")
+	}
+}
+
+// A key for a DigitalOcean team says that the program gets no token, and that the answers it
+// does get can hold secrets of their own.
+func TestADigitalOceanKeySaysTheProgramGetsNoTokenButTheAnswers(t *testing.T) {
+	u := newUI("", &settings{})
+	now := time.Now()
+	const team = "11111111-2222-3333-4444-555555555555"
+	acct := []wire.HostAddr{{Name: "digitalocean-" + team, Address: wire.DigitalOceanAddress, Port: wire.DigitalOceanPort}}
+	key := func(name string) wire.UIKey {
+		return wire.UIKey{KeyView: wire.KeyView{Name: name, Agent: "mac", Status: "ready", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA", Hosts: acct, Users: []string{"digitalocean"}, MaxTTL: "1h0m0s", Created: now}}
+	}
+	open := key("do-work")
+	open.Unlocked, open.Grant, open.Ends, open.Since, open.By, open.Online, open.Logins = true, "g1", now.Add(time.Hour), now, "admin", true, 2
+	home := wire.UIHome{Approver: "admin", Keys: []wire.UIKey{open, key("do-locked")}, Pending: []wire.RequestView{
+		{ID: "r1", Status: "pending", Agent: "mac", Hosts: []string{"digitalocean-" + team}, User: "digitalocean", Mode: "key", Key: "do-work", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA", Duration: "1h0m0s", Created: now, Scope: "session", Program: "claude (process 4121) in T3 Code"},
+	}}
+	var b bytes.Buffer
+	if err := u.pages["home"].Execute(&b, map[string]any{"V": home, "State": "x", "Title": "home", "SignedIn": true, "Page": "home", "Approver": "admin", "Pending": 1}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	dump(t, "home-digitalocean", b.Bytes())
+	for _, want := range []string{
+		"<b>DigitalOcean API</b> for team <b>" + team + "</b>", "The program gets no token: mac makes each call, and stops when the time is up or you lock the key.",
+		"some hold secrets of their own", "Opens DigitalOcean team " + team + " ·", "left</b> · DigitalOcean team " + team, "in use, reported 2 times",
+		"locking the key ends its use at once", "Its DigitalOcean team and the key's code",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("home: %q is missing", want)
+		}
+	}
+	if strings.Contains(out, "as <b>digitalocean</b>") || strings.Contains(out, "1 server") || strings.Contains(out, "AWS") || strings.Contains(out, "Azure") {
+		t.Error("home: a DigitalOcean key is described as a login to a server, or as another cloud")
+	}
+	var s bytes.Buffer
+	rows := []wire.UIHost{
+		{Name: "digitalocean-" + team, Address: wire.DigitalOceanAddress, Port: wire.DigitalOceanPort, Keys: []string{"do-work"}, As: []wire.UIHostAs{{Key: "do-work", User: "digitalocean"}}},
+		{Name: "web1", Address: "10.0.0.1", Port: 22, Keys: []string{"fleet"}, As: []wire.UIHostAs{{Key: "fleet", User: "digitalocean"}}},
+	}
+	servers := wire.UIHosts{Approver: "admin", Keys: []wire.KeyView{{Name: "do-work"}, {Name: "fleet"}}, Hosts: rows}
+	if err := u.pages["hosts"].Execute(&s, map[string]any{"V": servers, "Summary": hostSummary(rows), "Title": "hosts", "SignedIn": true, "Page": "hosts", "Approver": "admin", "Pending": 1}); err != nil {
+		t.Fatal(err)
+	}
+	page := s.String()
+	if !strings.Contains(page, "a DigitalOcean team, not a server") || !strings.Contains(page, "do-work: DigitalOcean team") {
+		t.Error("servers: a DigitalOcean team does not say what it is")
+	}
+	if !strings.Contains(page, "fleet as digitalocean: not checked") || !strings.Contains(page, ">1 server") {
+		t.Error("servers: a server with a user called digitalocean is not shown as a server, or the team is counted as one")
+	}
+}
+
+// A key for an Azure tenant says tokens for the tenant, and that a copy works for about an hour
+// whatever the unlock's time: Microsoft sets that, and the page does not promise less.
+func TestAnAzureKeySaysTokensForTheTenantAndHowLongACopyWorks(t *testing.T) {
+	u := newUI("", &settings{})
+	now := time.Now()
+	const tenant = "11111111-2222-3333-4444-555555555555"
+	acct := []wire.HostAddr{{Name: "azure-" + tenant, Address: wire.AzureAddress, Port: wire.AzurePort}}
+	key := func(name string) wire.UIKey {
+		return wire.UIKey{KeyView: wire.KeyView{Name: name, Agent: "mac", Status: "ready", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA", Hosts: acct, Users: []string{"azure"}, MaxTTL: "1h0m0s", Created: now}}
+	}
+	open := key("azure-work")
+	open.Unlocked, open.Grant, open.Ends, open.Since, open.By, open.Online, open.Logins = true, "g1", now.Add(time.Hour), now, "admin", true, 2
+	home := wire.UIHome{Approver: "admin", Keys: []wire.UIKey{open, key("azure-locked")}, Pending: []wire.RequestView{
+		{ID: "r1", Status: "pending", Agent: "mac", Hosts: []string{"azure-" + tenant}, User: "azure", Mode: "key", Key: "azure-work", Fingerprint: "SHA256:TQ8JJ+9c9TXyhFNTWJlwXWJ8hVLRY+SUO9SmGncbIcA", Duration: "1h0m0s", Created: now, Scope: "session", Program: "claude (process 4121) in T3 Code"},
+	}}
+	var b bytes.Buffer
+	if err := u.pages["home"].Execute(&b, map[string]any{"V": home, "State": "x", "Title": "home", "SignedIn": true, "Page": "home", "Approver": "admin", "Pending": 1}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	dump(t, "home-azure", b.Bytes())
+	for _, want := range []string{
+		"<b>Azure tokens</b> for tenant <b>" + tenant + "</b>", "A copy works for about an hour after it was made, even if the time is up or you lock the key before then.",
+		"Opens Azure tenant " + tenant + " ·", "left</b> · Azure tenant " + tenant, "credentials given 2 times",
+		"Locking the key does not end a token a program has taken already.", "Its Azure tenant and the key's code",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("home: %q is missing", want)
+		}
+	}
+	if strings.Contains(out, "as <b>azure</b>") || strings.Contains(out, "<b>Any command</b>") || strings.Contains(out, "1 server") || strings.Contains(out, "AWS") {
+		t.Error("home: an Azure key is described as a login to a server, or as AWS")
+	}
+	var s bytes.Buffer
+	rows := []wire.UIHost{
+		{Name: "azure-" + tenant, Address: wire.AzureAddress, Port: wire.AzurePort, Keys: []string{"azure-work"}, As: []wire.UIHostAs{{Key: "azure-work", User: "azure"}}},
+		{Name: "web1", Address: "10.0.0.1", Port: 22, Keys: []string{"fleet"}, As: []wire.UIHostAs{{Key: "fleet", User: "azure"}}},
+	}
+	servers := wire.UIHosts{Approver: "admin", Keys: []wire.KeyView{{Name: "azure-work"}, {Name: "fleet"}}, Hosts: rows}
+	if err := u.pages["hosts"].Execute(&s, map[string]any{"V": servers, "Summary": hostSummary(rows), "Title": "hosts", "SignedIn": true, "Page": "hosts", "Approver": "admin", "Pending": 1}); err != nil {
+		t.Fatal(err)
+	}
+	dump(t, "hosts-azure", s.Bytes())
+	page := s.String()
+	if !strings.Contains(page, "an Azure tenant, not a server") || !strings.Contains(page, "azure-work: Azure tenant") {
+		t.Error("servers: an Azure tenant does not say what it is")
+	}
+	// A server whose user happens to be called azure is still a server.
+	if !strings.Contains(page, "fleet as azure: not checked") || !strings.Contains(page, ">1 server") {
+		t.Error("servers: a server with a user called azure is not shown as a server, or the tenant is counted as one")
+	}
+}
+
 // A key for an AWS account is described as that: what the program gets, and that a copy of it
 // outlasts a lock. The words come from what the passkey signs: the user aws, and servers that
 // are named as AWS accounts.
@@ -387,7 +557,7 @@ func TestAnAWSKeySaysCredentialsForTheAccountAndThatACopyOutlastsALock(t *testin
 	out := b.String()
 	dump(t, "home-aws", b.Bytes())
 	for _, want := range []string{
-		"<b>AWS credentials</b> for account <b>111122223333</b>", "A copy works until the time is up, and for at least 15 minutes, also if you lock the key before then.",
+		"<b>AWS credentials</b> for account <b>111122223333</b>", "A copy works until the time is up, and for at least 15 minutes, even if you lock the key before then.",
 		"Opens AWS account 111122223333 ·", "left</b> · AWS account 111122223333", "credentials given 2 times",
 		"Locking the key does not end a copy a program has taken already.",
 	} {
@@ -443,7 +613,7 @@ func TestAKeyThatSignsFilesSaysAnyFileAsItsNamespaceAndThatASignatureCannotBeTak
 	out := b.String()
 	dump(t, "home-sign", b.Bytes())
 	for _, want := range []string{
-		"<b>Sign files</b> as <b>secondkey-release</b>: any file", "You are not shown the files.", "A signature cannot be taken back, also if you lock the key afterwards.",
+		"<b>Sign files</b> as <b>secondkey-release</b>: any file", "You are not shown the files.", "A signature cannot be taken back, even if you lock the key afterwards.",
 		`value="sign-notes" checked> as notes<`, "Untick what it should not sign as.",
 		"Signs files as secondkey-release ·", "left</b> · signs files as secondkey-release", "4 files signed so far",
 		"It does not take back one that was made.", "It is on no server and logs in nowhere.",
@@ -591,7 +761,7 @@ func TestNothingOnTheApprovalCardIsOutsideTheRequestHash(t *testing.T) {
 	shown := map[string]bool{}
 	for _, mode := range []string{"key", "session", "command", "auto"} {
 		for _, scope := range []string{"", "session", "app", "any"} {
-			for _, user := range []string{"MARKUSERZZ", "root@MARKHOSTSZZ", "aws", "sign", "git"} {
+			for _, user := range []string{"MARKUSERZZ", "root@MARKHOSTSZZ", "aws", "azure", "digitalocean", "sign", "git"} {
 				v := wire.RequestView{Mode: mode, Scope: scope, Duration: "10m0s", Created: time.Now(), Repeat: true, Repeated: true, NotifyAfter: 987654}
 				rv := reflect.ValueOf(&v).Elem()
 				for i := range typ.NumField() {

@@ -36,7 +36,7 @@ func cmdAgentAdmin(args []string) error {
 func agentAdmin(args []string, euid int, sock string, out io.Writer) error {
 	if len(args) != 2 || adminSteps[args[0]] == "" {
 		return errors.New("usage: sudo secondkey agent-admin delete|rotate|forget-access-key NAME\n" +
-			"This is only the last step of secondkey key delete, key rotate and aws remove, which check your servers first: run those, as yourself")
+			"This is only the last step of secondkey key delete, key rotate, aws remove, azure remove and digitalocean remove, which check your servers first: run those, as yourself")
 	}
 	step, name := args[0], args[1]
 	if !wire.ValidName(name) {
@@ -55,14 +55,14 @@ func agentAdmin(args []string, euid int, sock string, out io.Writer) error {
 	case "rotate":
 		fmt.Fprintf(out, "key %s: replaced by a new one in this Mac's chip; code to compare when you confirm it: %s\n", name, wire.KeyCode(rep.Fingerprint))
 	default:
-		fmt.Fprintf(out, "key %s: its access key is forgotten on this Mac\n", name)
+		fmt.Fprintf(out, "key %s: what it kept is forgotten on this Mac\n", name)
 	}
 	return nil
 }
 
 func personsCommand(step, name string) string {
 	if step == "forget-access-key" {
-		return "secondkey aws remove " + name
+		return "secondkey aws remove " + name + " (for Azure: secondkey azure remove " + name + "; for DigitalOcean: secondkey digitalocean remove " + name + ")"
 	}
 	return "secondkey key " + step + " " + name
 }
@@ -100,7 +100,7 @@ func lastStep(f *client.Front, step, name string) (*client.AgentReply, error) {
 	if _, err := os.Stat(installedProgram); err != nil {
 		return nil, fmt.Errorf("%s is not there, and only the installed program is run as root: %w", installedProgram, err)
 	}
-	what := map[string]string{"delete": "Deleting key " + name, "rotate": "Replacing key " + name, "forget-access-key": "Forgetting the access key of " + name}[step]
+	what := map[string]string{"delete": "Deleting key " + name, "rotate": "Replacing key " + name, "forget-access-key": "Forgetting what key " + name + " keeps"}[step]
 	fmt.Println(what + " takes an administrator (sudo asks for your password):")
 	cmd := exec.Command("sudo", installedProgram, "agent-admin", step, name)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

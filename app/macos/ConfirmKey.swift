@@ -24,22 +24,22 @@ struct ConfirmGuide: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if showsTitle { Text(ConfirmGuide.title(name)).font(.headline) }
-                Text("A new key can do nothing until you confirm it.").fixedSize(horizontal: false, vertical: true)
+                Text("A new key works only after it is confirmed.").fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 18) {
                     VStack(alignment: .leading, spacing: 7) {
-                        step(1, "Click **Open in Safari**. The approval site opens at this key.")
-                        step(2, "Sign in with your passkey if it asks.")
+                        step(1, "Click **Open in Safari** to open this key on the approval site.")
+                        step(2, "Sign in with a passkey if asked.")
                         step(3, "Check that the site shows this code:")
                         Text(keyCode(key?.fingerprint) ?? "…")
                             .font(.system(.title2, design: .monospaced).weight(.medium)).textSelection(.enabled)
                             .padding(.leading, 22)
-                        step(4, "Choose who keeps the other half of its password, and click **Confirm**. Your passkey signs it.")
+                        step(4, "Choose where the key's password is kept, then click **Confirm**.")
                         HStack(spacing: 10) {
                             Button { store.openConfirm(name) } label: { Label("Open in Safari", systemImage: "safari") }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(Store.confirmURL(site: store.site, key: name) == nil)
                             if store.watchingConfirm(name) { ProgressView().controlSize(.small) }
-                            Text("This window sees when it is done.").font(.callout).foregroundStyle(.secondary)
+                            Text("This window updates when the key is confirmed.").font(.callout).foregroundStyle(.secondary)
                         }
                         .padding(.top, 4)
                     }
@@ -48,12 +48,12 @@ struct ConfirmGuide: View {
                         VStack(alignment: .leading, spacing: 6) {
                             QRCode(text: site + "/", side: 84)
                             Text(ConfirmGuide.phoneWords(site: site))
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(width: 150, alignment: .leading)
                     }
                 }
-                DisclosureGroup("Is your passkey only on your iPhone?", isExpanded: $fold.open) {
+                DisclosureGroup("If the passkey is only on an iPhone", isExpanded: $fold.open) {
                     Text(ConfirmGuide.otherDevice)
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -70,17 +70,17 @@ struct ConfirmGuide: View {
         }
     }
 
-    static func title(_ name: String) -> String { "Confirm \(name) with your passkey" }
+    static func title(_ name: String) -> String { "Confirm \(name) with a passkey" }
     static let done = "Confirmed. It can now be unlocked."
     // Safari's own words for this choice were not seen on this Mac, so they are described, not quoted.
-    static let otherDevice = "When Safari asks for your passkey, choose to use a passkey from another device, an iPhone. "
-        + "Safari shows a code: scan it with the iPhone's camera, and approve with Face ID there. "
-        + "The iPhone needs Bluetooth and the internet, not Tailscale."
+    static let otherDevice = "When Safari asks for a passkey, choose a passkey from another device. "
+        + "Scan the code Safari shows with the iPhone's camera, then approve with Face ID. "
+        + "The iPhone needs Bluetooth and an internet connection, but not Tailscale."
 
     // The site on localhost is for this Mac alone: the phone cannot open it, Tailscale or not.
     static func phoneWords(site: String) -> String {
-        if isLocal(site) { return "Or confirm on your iPhone: scan this with its camera." }
-        return "Or confirm on your iPhone: scan this with its camera. The iPhone needs Tailscale for this."
+        if isLocal(site) { return "Or scan this with an iPhone's camera to confirm there." }
+        return "Or scan this with an iPhone's camera to confirm there. The iPhone needs Tailscale for this."
     }
 
     static func isLocal(_ site: String) -> Bool {
@@ -107,15 +107,15 @@ struct MenuConfirmRow: View {
     let open: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Image(systemName: "key").foregroundStyle(.secondary).frame(width: 18)
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "key").foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Button(action: open) { Text(key.name).fontWeight(.medium) }.buttonStyle(.plain)
-                Text("New key: waits to be confirmed").font(.caption).foregroundStyle(.secondary)
+                Text("Not confirmed yet").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button("Confirm…", action: open)
-                .help("Opens the key's page, which leads you through confirming it in Safari")
+                .help("Open the key's page to confirm it in Safari")
         }
     }
 }

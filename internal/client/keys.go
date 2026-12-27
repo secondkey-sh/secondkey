@@ -344,8 +344,14 @@ func (c *Client) SetName(name string) error {
 }
 
 func (c *Client) BrokerKeys() (*wire.KeyList, error) {
+	return c.brokerKeysWithin(0)
+}
+
+// brokerKeysWithin is BrokerKeys for a caller that answers somebody who will not wait: after
+// wait it is as if the broker were out of reach.
+func (c *Client) brokerKeysWithin(wait time.Duration) (*wire.KeyList, error) {
 	var list wire.KeyList
-	if _, err := c.call("GET", "/v1/keys", nil, &list); err != nil {
+	if _, err := c.callWithin(wait, "GET", "/v1/keys", nil, &list); err != nil {
 		return nil, err
 	}
 	if err := checkKeyList(&list); err != nil {

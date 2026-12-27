@@ -77,8 +77,15 @@ func (a *KeyAgent) refuseDestroy(op, name string, ac *agentConn) *AgentReply {
 		return &AgentReply{NeedsAdmin: true, Error: fmt.Sprintf("key %s has no backup, so only an administrator of this Mac may %s. A person runs this in Terminal, and gives their password: secondkey %s", name, what, command)}
 	}
 	if op == "cloud.remove" {
-		if a.c.cloudMeta(name) == nil {
+		cm := a.c.cloudMeta(name)
+		if cm == nil {
 			return nil // it keeps none, and the answer says so
+		}
+		if cm.Cloud == wire.CloudDigitalOcean {
+			return &AgentReply{NeedsAdmin: true, Error: fmt.Sprintf("the API token that key %s keeps cannot be read back or made again, so only an administrator of this Mac may have it forgotten. A person runs this in Terminal, and gives their password: secondkey digitalocean remove %s", name, name)}
+		}
+		if cm.Cloud == wire.CloudAzure {
+			return &AgentReply{NeedsAdmin: true, Error: fmt.Sprintf("only an administrator of this Mac may have the sign-in that key %s keeps forgotten. A person runs this in Terminal, and gives their password: secondkey azure remove %s", name, name)}
 		}
 		return &AgentReply{NeedsAdmin: true, Error: fmt.Sprintf("the access key that key %s keeps cannot be read back or made again, so only an administrator of this Mac may have it forgotten. A person runs this in Terminal, and gives their password: secondkey aws remove %s", name, name)}
 	}
@@ -104,12 +111,12 @@ func (a *KeyAgent) refuseDestroy(op, name string, ac *agentConn) *AgentReply {
 
 // connFor is what a caller gets to talk to: the agent, for the accounts it is for; for root,
 // when it is not one of them, only the operations above; nothing for anyone else.
-func (a *KeyAgent) connFor(uid uint32, pid int) agent.ExtendedAgent {
+func (a *KeyAgent) connFor(uid uint32, pid int, token peerToken) agent.ExtendedAgent {
 	root := uid == 0
 	if !a.allowed[uid] && !(root && a.isService()) {
 		return nil
 	}
-	ac := &agentConn{a: a, peer: pid, root: root}
+	ac := &agentConn{a: a, peer: pid, root: root, token: token}
 	// Read now, while the caller waits on the connection, so that its id cannot have passed to
 	// another process yet.
 	if p, err := readProc(pid); err == nil {

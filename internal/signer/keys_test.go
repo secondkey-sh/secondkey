@@ -571,7 +571,7 @@ func TestAReloadForgetsWhatWasFoundForAUserTheKeyNoLongerHas(t *testing.T) {
 	}
 }
 
-func TestAKeyThatStaysUntilLockedUnlocksForAWeekForOneAppAndADayForAnyProgram(t *testing.T) {
+func TestAKeyThatStaysUntilLockedUnlocksForAWeekForOneAppAndForAnyProgramOnlyWhenAsked(t *testing.T) {
 	f := setup(t)
 	f.readyKey("fleet")
 	f.core.mu.Lock()
@@ -597,18 +597,21 @@ func TestAKeyThatStaysUntilLockedUnlocksForAWeekForOneAppAndADayForAnyProgram(t 
 	if status, v := ask("any", "", ""); status != 202 || v.Duration != wire.AnyProgramLongest.String() {
 		t.Errorf("for any program, with no time asked: %d %q, want a day", status, v.Duration)
 	}
-	if status, _ := ask("any", "", "48h"); status != 403 {
-		t.Errorf("for any program, asked for two days: %d, want 403", status)
+	if status, v := ask("any", "", "168h"); status != 202 || v.Duration != wire.UntilLockedLongest.String() {
+		t.Errorf("for any program, asked for a week: %d %q, want a week", status, v.Duration)
+	}
+	if status, _ := ask("any", "", "200h"); status != 403 {
+		t.Errorf("for any program, asked for longer than a week: %d, want 403", status)
 	}
 	if status, _ := ask("app", "T3 Code", "200h"); status != 403 {
 		t.Errorf("for one app, asked for longer than a week: %d, want 403", status)
 	}
 	// Opened on the pages, an unlock is for any program.
-	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "48h"}); status != 403 {
-		t.Errorf("opened on the pages for two days: %d, want 403", status)
+	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "200h"}); status != 403 {
+		t.Errorf("opened on the pages for longer than a week: %d, want 403", status)
 	}
-	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "24h"}); status != 200 {
-		t.Errorf("opened on the pages for a day: %d, want 200", status)
+	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "168h"}); status != 200 {
+		t.Errorf("opened on the pages for a week: %d, want 200", status)
 	}
 	var list wire.KeyList
 	f.call("GET", "/v1/keys", nil, &list)
@@ -619,7 +622,7 @@ func TestAKeyThatStaysUntilLockedUnlocksForAWeekForOneAppAndADayForAnyProgram(t 
 	}
 }
 
-func TestAnUnlockForAnyProgramIsRefusedLongerThanADayWhateverThePolicySays(t *testing.T) {
+func TestAnUnlockForAnyProgramIsRefusedLongerThanADayForAKeyThatDoesNotStayUnlocked(t *testing.T) {
 	f := setup(t)
 	f.readyKey("fleet")
 	f.core.mu.Lock()
@@ -633,5 +636,11 @@ func TestAnUnlockForAnyProgramIsRefusedLongerThanADayWhateverThePolicySays(t *te
 		if status != want {
 			t.Errorf("a key whose max_ttl is three days, for any program, asked for %s: %d, want %d", dur, status, want)
 		}
+		if status == 202 {
+			f.call("DELETE", "/v1/requests/"+v.ID, nil, nil)
+		}
+	}
+	if status := f.act(wire.UIRequest{Action: "open", Key: "fleet", Duration: "48h"}); status != 403 {
+		t.Errorf("opened on the pages for two days: %d, want 403", status)
 	}
 }

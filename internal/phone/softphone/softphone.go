@@ -377,7 +377,7 @@ func (p *Phone) ChallengeFor(r *wire.PhoneRequest, seconds int64, hosts []string
 		}
 	case seconds != 0:
 		dur = time.Duration(seconds) * time.Second
-		if !slices.Contains(wire.ShorterTimes(facts.Duration), dur) {
+		if !wire.MayApproveFor(facts.Duration, dur) {
 			return nil, fmt.Errorf("%s is not a time this request can be approved for", dur)
 		}
 	}

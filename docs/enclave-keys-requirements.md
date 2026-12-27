@@ -246,6 +246,48 @@ marked only by what an approval already signs: the one user `aws`, and servers n
 - **E-C7.** The pages, the app and the docs must say that handed-out credentials can be copied
   and that a copy outlasts a lock.
 
+A key may keep a person's sign-in to Microsoft for an Azure tenant in the same way. It is marked
+by the one user `azure`, and servers named `azure-<tenant id>`. E-C1 to E-C7 hold for it, with
+the sign-in in place of the access key, tokens in place of credentials and the tenant in place
+of the account, and with these beside them:
+
+- **E-C8.** The sign-in must be made in the person's browser at Microsoft, and traded for by
+  the local agent alone: what the command or the app carries must be of no use without a secret
+  the local agent keeps. A sign-in not yet stored must be kept only in the local agent's memory,
+  and forgotten after half an hour.
+- **E-C9.** A token must be handed out only when Microsoft's answer names the tenant and the
+  person that this machine wrote down at the sign-in. A sign-in in another tenant than the key
+  is declared for must not be stored.
+- **E-C10.** Microsoft sets how long a token works, about an hour, and E-C3's "no later than
+  the unlock" does not hold for it. The pages, the app and the docs must say so.
+- **E-C11.** What `az` asks on this machine for its tokens must listen only on the loopback
+  address, only while the command runs, and must answer only a request that carries a secret
+  made for that run.
+
+A key may keep an API token for a DigitalOcean team. It is marked by the one user
+`digitalocean`, and servers named `digitalocean-<team id>`. DigitalOcean gives nothing that
+ends by itself in trade for a token, so nothing is handed out at all. E-C1, E-C4 and E-C5 hold
+for it, with the token in place of the access key, and these stand in place of the rest:
+
+- **E-C12.** No program must be handed the token, or anything made from it. The local agent
+  must make each call to DigitalOcean itself, only for a path of DigitalOcean's API that the
+  program names, and hand back only the answer.
+- **E-C13.** The local agent must make a call only under an approval whose signed text is for
+  a cloud key and names the team that DigitalOcean itself said the token is for. Such an
+  approval must sign no SSH login, and an approval for servers or another cloud must make no
+  call. A token for another team than the key is declared for must not be stored.
+- **E-C14.** The local agent must forget the token when the key locks, and no call must be
+  made after that.
+- **E-C15.** What a command calls on this machine in place of DigitalOcean must listen only on
+  the loopback address, only while the command runs, and must pass on only a call that carries
+  a secret made for that run.
+- **E-C16.** The broker must be told that the key is in use at the first call under an unlock,
+  and then no more often than once a minute, for the audit log.
+- **E-C17.** The pages, the app and the docs must say that the program gets no token but gets
+  the answers, that an answer may hold a secret of its own which outlasts a lock, that one
+  unlock covers everything the token may do in the team, and that calls are not recorded one
+  by one.
+
 ### 5.8 A key that signs files
 
 A key may sign files instead of logging in to servers. Such a key is marked only by what an

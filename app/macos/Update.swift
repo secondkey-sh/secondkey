@@ -75,9 +75,9 @@ installer -pkg "$d/SecondKey.pkg" -target / || stop "the installer stopped"
     static func rootInstall(_ l: Release.Latest, _ pkg: URL, signers: String) throws -> String {
         let words = [Data(signers.utf8).base64EncodedString(), l.manifest.base64EncodedString(), l.sig.base64EncodedString(), l.version, pkg.path]
         for w in words where w.range(of: "^[A-Za-z0-9+/=._-]+$", options: .regularExpression) == nil {
-            throw ProvisionError.badInput("The app will not install a package with \"\(w.prefix(80))\" in its command.")
+            throw ProvisionError.badInput("The release contains unexpected characters (\"\(w.prefix(80))\"). Nothing was installed.")
         }
-        guard Release.isVersion(l.version), !asRoot.contains("'") else { throw ProvisionError.badInput("The release manifest is not one the app can use.") }
+        guard Release.isVersion(l.version), !asRoot.contains("'") else { throw ProvisionError.badInput("The release information is not valid. Nothing was installed.") }
         let shell = (["/bin/sh", "-c", asRoot, "sh"] + words).map { "'\($0)'" }.joined(separator: " ")
         let literal = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: "\\n")
@@ -92,8 +92,8 @@ installer -pkg "$d/SecondKey.pkg" -target / || stop "the installer stopped"
         var words: String {
             switch self {
             case .signed: return "Signed with the SecondKey release key."
-            case .unsigned: return "Not checked: it has no signature beside it that this app can check, so nothing says who made it."
-            case .bad: return "Its signature is not the SecondKey release key's, or the package is not the one that was signed. Do not install it."
+            case .unsigned: return "Not verified. This package has no signature, so its origin is unknown."
+            case .bad: return "The signature does not match the SecondKey release key. Do not install this package."
             }
         }
     }
@@ -132,13 +132,13 @@ struct UpdateOffer: View {
                 Text("Installed: \(v)").font(.caption).foregroundStyle(.secondary)
             }
             SiteUpdate()
-            Text("Or a package on this Mac:").font(.caption).foregroundStyle(.secondary)
+            Text("Or install a package from this Mac:").font(.caption).foregroundStyle(.secondary)
             HStack {
                 if let pkg = state.found {
                     Text("\(pkg.lastPathComponent), \(Update.modified(pkg).formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 } else {
-                    Text("No SecondKey package in the build folder or Downloads.").font(.caption).foregroundStyle(.secondary)
+                    Text("No SecondKey package found in Downloads or the build folder.").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Choose…") { if let u = Update.choose() { state.found = u } }
@@ -153,19 +153,20 @@ struct UpdateOffer: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { state.found = package ?? Update.candidates().first }
+        // Not on the main thread: the first look into Downloads has macOS ask whether the app
+        // may, and the window must not stand still behind that question.
+        .task { if state.found == nil { state.found = await state.first(package) } }
         .task(id: state.found) { await state.look() }
         .confirmationDialog("Install \(state.found.map(Update.version) ?? "this package")?", isPresented: $state.confirm,
                             titleVisibility: .visible) {
             Button("Open in Installer") { Task { await state.open() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Apple's Installer shows what it puts where and asks for an administrator. Installing restarts the SecondKey "
-                + "services, which locks every unlocked key, and opens the new app in place of this one. "
+            Text("Installer requires an administrator password. Installing restarts SecondKey, locks all unlocked keys and reopens this app. "
                 + (state.check == .signed
-                    ? "The release key signed the package as it is now. The signature does not say how old it is, and Installer reads the "
-                        + "file again later, when a program running as you could have changed it."
-                    : "The package is not checked: install only one you built or got from someone you trust."))
+                    ? "The package is signed with the release key. The signature does not show how old the package is, "
+                        + "and a program on this Mac could change the file before Installer reads it."
+                    : "This package is not verified. Install it only if its source is trusted."))
         }
     }
 }
@@ -175,6 +176,12 @@ final class OfferState: ObservableObject {
     @Published var found: URL?
     @Published var check: Update.Signature?
     @Published var confirm = false
+
+    // The package to offer: the one given, else the newest found, looked for off the main thread.
+    func first(_ package: URL?, among candidates: @escaping () -> [URL] = Update.candidates) async -> URL? {
+        if let package { return package }
+        return await offPool { candidates().first }
+    }
 
     func look() async {
         check = nil
@@ -236,18 +243,18 @@ enum Release {
     // signature: it names the version, the file and the package's SHA-256, so an older signed
     // package cannot be offered under a newer name.
     static func latest() async throws -> Latest {
-        guard let signers else { throw ProvisionError.failed("This build of the app carries no release key, so it checks no release.") }
+        guard let signers else { throw ProvisionError.failed("This build of the app cannot verify releases.") }
         let manifest = try await fetch("latest/download/latest.json")
         let sig = try await fetch("latest/download/latest.json.sig")
         guard try await verify(manifest, sig, signers) else {
-            throw ProvisionError.failed("The latest release's latest.json is not signed with the SecondKey release key.")
+            throw ProvisionError.failed("The latest release is not signed with the SecondKey release key.")
         }
         var l = try JSONDecoder().decode(Latest.self, from: manifest)
         l.manifest = manifest
         l.sig = sig
         guard isVersion(l.version), l.pkg == "SecondKey-\(l.version).pkg",
               let sha = l.sha256, sha.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
-            throw ProvisionError.failed("The release manifest is not one the app can use.")
+            throw ProvisionError.failed("The release information is not valid. Nothing was installed.")
         }
         return l
     }
@@ -256,10 +263,10 @@ enum Release {
 #if TESTS
         throw ProvisionError.failed("The tests ask no release site.")
 #endif
-        guard let u = URL(string: releases + "/" + path) else { throw ProvisionError.failed("Bad releases address.") }
+        guard let u = URL(string: releases + "/" + path) else { throw ProvisionError.failed("The releases address is not valid.") }
         let (data, resp) = try await URLSession.shared.data(from: u)
         if let h = resp as? HTTPURLResponse, h.statusCode != 200 {
-            throw ProvisionError.failed("The latest release has no \(u.lastPathComponent).")
+            throw ProvisionError.failed("The latest release is missing \(u.lastPathComponent).")
         }
         return data
     }
@@ -294,17 +301,17 @@ enum Release {
     // Downloads the package the signed manifest names, and returns it only if its SHA-256 is the
     // one the manifest gives.
     static func download(_ l: Latest) async throws -> URL {
-        guard let sha = l.sha256 else { throw ProvisionError.failed("The release manifest gives no SHA-256.") }
+        guard let sha = l.sha256 else { throw ProvisionError.failed("The release information has no checksum.") }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("secondkey-release-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let pkg = dir.appendingPathComponent(l.pkg)
-        guard let u = URL(string: releases + "/download/v\(l.version)/" + l.pkg) else { throw ProvisionError.failed("Bad releases address.") }
+        guard let u = URL(string: releases + "/download/v\(l.version)/" + l.pkg) else { throw ProvisionError.failed("The releases address is not valid.") }
         let (tmp, resp) = try await URLSession.shared.download(from: u)
         if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw ProvisionError.failed("Could not download \(l.pkg).") }
         try FileManager.default.moveItem(at: tmp, to: pkg)
         guard digest(try Data(contentsOf: pkg, options: .alwaysMapped)) == sha else {
             try? FileManager.default.removeItem(at: dir)
-            throw ProvisionError.failed("The downloaded package is not the one the signed release names. It was not installed.")
+            throw ProvisionError.failed("The downloaded package does not match the signed release. Nothing was installed.")
         }
         return pkg
     }
@@ -320,20 +327,20 @@ struct SiteUpdate: View {
             HStack {
                 if state.checking {
                     ProgressView().controlSize(.small)
-                    Text("Asking GitHub for the newest release…").font(.caption).foregroundStyle(.secondary)
+                    Text("Checking for updates…").font(.callout).foregroundStyle(.secondary)
                 } else if let l = state.latest {
                     if Release.newer(l.version, than: Update.installedVersion) {
                         Text("SecondKey \(l.version) is available.").font(.callout)
                     } else {
-                        Text("Up to date: the newest release is \(l.version).").font(.caption).foregroundStyle(.secondary)
+                        Text("Up to date. The newest release is \(l.version).").font(.callout).foregroundStyle(.secondary)
                     }
                 } else if let e = state.error {
-                    Text(e).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(e).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button("Check") { Task { await state.check() } }.disabled(state.checking || state.working)
                 if let l = state.latest, Release.newer(l.version, than: Update.installedVersion) {
-                    Button(state.working ? "Installing…" : "Download and install…") { state.confirm = true }
+                    Button(state.working ? "Installing…" : "Download and Install…") { state.confirm = true }
                         .buttonStyle(.borderedProminent).disabled(state.working || Release.signers == nil)
                 }
             }
@@ -342,18 +349,18 @@ struct SiteUpdate: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if Release.signers == nil {
-                Text("This build carries no release key, so it cannot check a download; use a package on this Mac.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("This build cannot verify downloads. Install a package from this Mac instead.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .task { await state.check() }
         .confirmationDialog("Install SecondKey \(state.latest?.version ?? "")?", isPresented: $state.confirm, titleVisibility: .visible) {
-            Button("Download, check and install") { Task { await state.install(store.asRoot) } }
+            Button("Download and Install") { Task { await state.install(store.asRoot) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The app downloads it from \(Release.host), checks it is the package the release key signed for this version, and asks for "
-                + "an administrator. Root then checks it once more and installs it. That takes some seconds and restarts the services, "
-                + "which locks every unlocked key. This app closes and the new one opens.")
+            Text("The release is downloaded from \(Release.host) and its signature is verified twice: by this app, then again as administrator "
+                + "before it is installed. Requires an administrator password. Installing restarts SecondKey, locks all unlocked keys "
+                + "and reopens this app.")
         }
     }
 }
@@ -376,7 +383,7 @@ final class SiteUpdateState: ObservableObject {
             error = nil
         } catch {
             latest = nil
-            self.error = "GitHub did not answer: \(error.localizedDescription)"
+            self.error = "Could not check for updates. \(error.localizedDescription)"
         }
     }
 

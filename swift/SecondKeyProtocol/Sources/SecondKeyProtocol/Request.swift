@@ -88,14 +88,32 @@ public struct PhoneRequest: Codable, Equatable, Identifiable {
         return Data(h.finalize())
     }
 
-    /// The times this request can be approved for: the time asked first, then up to three of
-    /// the standard shorter ones, longest first. Never a longer one. (`wire.ShorterTimes`)
-    public var times: [Int64] {
+    /// The standard shorter times, in seconds, as a Mac of now takes them (`wire.ShorterSteps`).
+    public static let steps: [Int64] = [15, 30, 60, 120, 240, 480, 720, 1440].map { Int64($0) * 60 }
+    /// The ones a Mac from before the list said any takes: eight hours at most.
+    public static let stepsBefore: [Int64] = [15, 30, 60, 120, 240, 480].map { Int64($0) * 60 }
+
+    /// The times to offer for this request: the time asked first, then up to three of the
+    /// shorter ones the Mac takes, longest first. Never a longer one. (`wire.ShorterTimes`)
+    ///
+    /// `among`: the times the Mac's list named (`PhoneList.times`). None, from a Mac from
+    /// before: the ones every Mac takes, so that nothing is offered that it would refuse.
+    public func times(among steps: [Int64]?) -> [Int64] {
         var out = [seconds]
-        for step in [15, 30, 60, 120, 240, 480].map({ Int64($0) * 60 }).reversed() where step < seconds && out.count < 4 {
+        let known = (steps ?? []).filter { Self.steps.contains($0) }
+        for step in (known.isEmpty ? Self.stepsBefore : known).sorted().reversed() where step < seconds && out.count < 4 {
             out.append(step)
         }
         return out
+    }
+
+    /// The times every Mac takes for this request: `times(among: nil)`.
+    public var times: [Int64] { times(among: nil) }
+
+    /// Whether an approval of this request may be for `time`: the time asked, or a standard
+    /// step below it (`wire.MayApproveFor`). Whether this Mac takes that step is its to say.
+    public func mayApprove(for time: Int64) -> Bool {
+        time > 0 && (time == seconds || (time < seconds && Self.steps.contains(time)))
     }
 
     /// The servers an approval is for, out of those asked (`wire.FewerServers`): `nil` for all
@@ -142,9 +160,19 @@ public struct PhoneWaiting: Decodable, Equatable, Identifiable {
     public var id: String { request.id }
 }
 
+/// One of a list that is decoded by itself: one that has a shape this version does not know
+/// is left out and counted, and does not take the rest of the answer with it.
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
 /// The answer to "list". `have` names the list, to wait for a change of it.
 public struct PhoneList: Decodable, Equatable {
     public var requests: [PhoneWaiting]
+    /// How many requests of the answer this version could not read, and so does not show: from
+    /// a newer SecondKey on the Mac. The app says so, and that the approval site shows them.
+    public var unread: Int
     public var have: String
     /// How many new keys wait to be confirmed on the approval site. A number, nothing of a key:
     /// the app confirms none, it only leads there.
@@ -159,21 +187,27 @@ public struct PhoneList: Decodable, Equatable {
     /// `have`: an app that waits on the list hears that the keys changed too, and then calls
     /// `keys()` with no wait. Empty from a Mac from before, and for a phone no passkey allowed.
     public var keysHave: String
+    /// The standard shorter times this Mac takes, in seconds, for `PhoneRequest.times(among:)`.
+    /// Empty from a Mac from before, which takes eight hours at most as a shorter time.
+    public var times: [Int64]
 
     enum CodingKeys: String, CodingKey {
-        case requests, have, findings
+        case requests, have, findings, times
         case keysWaiting = "keys_waiting"
         case siteRequests = "site_requests"
         case keysHave = "keys_have"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        requests = try c.decodeIfPresent([PhoneWaiting].self, forKey: .requests) ?? []
+        let all = try c.decodeIfPresent([Lossy<PhoneWaiting>].self, forKey: .requests) ?? []
+        requests = all.compactMap(\.value)
+        unread = all.count - requests.count
         have = try c.decodeIfPresent(String.self, forKey: .have) ?? ""
         keysWaiting = try c.decodeIfPresent(Int.self, forKey: .keysWaiting) ?? 0
         siteRequests = try c.decodeIfPresent(Int.self, forKey: .siteRequests) ?? 0
         findings = try c.decodeIfPresent(Int.self, forKey: .findings) ?? 0
         keysHave = try c.decodeIfPresent(String.self, forKey: .keysHave) ?? ""
+        times = try c.decodeIfPresent([Int64].self, forKey: .times) ?? []
     }
 }
 

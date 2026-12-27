@@ -43,18 +43,35 @@ enum TerminalApp: String, CaseIterable, Identifiable {
     // script asks for is then for that window's connection, not for the shell left behind; macOS asks
     // once whether SecondKey may control iTerm2 (again after each rebuild, as the app is signed
     // ad hoc). If that is refused, opening the file is the way left.
-    private func runInITerm(_ script: URL) -> Bool {
-        guard Check.whole(script.path, "^[A-Za-z0-9/._-]+$") else { return false }
-        let source = """
-            tell application id "\(rawValue)"
+    //
+    // The words for iTerm2, or none for a path that is not plain: nothing else goes in them.
+    static func iTermSource(_ bundle: String, _ script: String) -> String? {
+        guard Check.whole(script, "^[A-Za-z0-9/._-]+$"), Check.whole(bundle, "^[A-Za-z0-9.-]+$") else { return nil }
+        return """
+            tell application id "\(bundle)"
                 activate
                 set w to (create window with default profile)
-                tell current session of w to write text "exec '\(script.path)'"
+                tell current session of w to write text "exec '\(script)'"
             end tell
             """
-        var err: NSDictionary?
-        _ = NSAppleScript(source: source)?.executeAndReturnError(&err)
-        return err == nil
+    }
+
+    // Has iTerm2 run the script, and when that did not work, says so on the main thread. The
+    // words go to /usr/bin/osascript, a program of its own: macOS's question, or an iTerm2
+    // that does not answer, then holds that program and not this app's window and menu, which
+    // an AppleScript run in the app itself did. macOS asks for this app all the same, since
+    // it started the program.
+    static func runScript(_ source: String, with program: String = "/usr/bin/osascript", failed: @escaping @MainActor () -> Void) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: program)
+        p.arguments = ["-e", source]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { done in
+            if done.terminationStatus != 0 { Task { @MainActor in failed() } }
+        }
+        do { try p.run() } catch { Task { @MainActor in failed() } }
     }
 
     // Runs an executable script in a new window. Terminal and iTerm2 run a .command file they
@@ -64,9 +81,18 @@ enum TerminalApp: String, CaseIterable, Identifiable {
         guard let app = url else { throw ProvisionError.failed("\(title) is not installed.") }
         let extra: [String]
         switch self {
-        case .iterm where runInITerm(script):
+        case .iterm:
+            // Refused, or a path that is not plain: opening the file is the way left.
+            let open: @MainActor () -> Void = {
+                NSWorkspace.shared.open([script], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            }
+            if let source = Self.iTermSource(rawValue, script.path) {
+                Self.runScript(source, failed: open)
+            } else {
+                Task { @MainActor in open() }
+            }
             return
-        case .terminal, .iterm:
+        case .terminal:
             NSWorkspace.shared.open([script], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
             return
         case .ghostty, .alacritty: extra = ["-e", script.path]
@@ -110,10 +136,10 @@ extension Program {
     // The script openInTerminal runs.
     static func terminalScript(_ commands: [[String]], pause: Bool = true, holdOnFailure: Bool = false, sudo: Bool = false, via: String? = nil, then: [[String]] = []) throws -> String {
         guard ((commands + then).joined() + (via.map { [$0] } ?? [])).allSatisfy({ Check.whole($0, "^[A-Za-z0-9._=:,@ -]+$") }) else {
-            throw ProvisionError.badInput("a name has characters the app will not put in a script")
+            throw ProvisionError.badInput("A name contains characters that SecondKey cannot use in a command.")
         }
         let ssh = via.map { ["/usr/bin/ssh", "-t", "--", $0] } ?? []
-        let line = { (words: [String], root: Bool) in (root ? "sudo " : "") + (ssh + [installed] + words).map { "'\($0)'" }.joined(separator: " ") }
+        let line = { (words: [String], root: Bool) in (root ? "/usr/bin/sudo " : "") + (ssh + [installed] + words).map { "'\($0)'" }.joined(separator: " ") }
         var body = commands.map { line($0, sudo) }.joined(separator: "\n")
         for c in then { body += " && " + line(c, false) }
         // On the last command, before the pause's lines: else a failure would say Done.
@@ -139,10 +165,10 @@ extension Program {
     // that is not absolute, or holds a line break or another control character, is refused.
     static func signFilesScript(key: String, namespace: String, files: [String]) throws -> String {
         guard Check.name(key) else { throw ProvisionError.badInput("\(key) is not a key name.") }
-        guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not something a key can sign as.") }
+        guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not a valid name to sign as.") }
         guard !files.isEmpty else { throw ProvisionError.badInput("Choose at least one file to sign.") }
         for f in files where !f.hasPrefix("/") || f.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) {
-            throw ProvisionError.badInput("The app will not put the path \(String(reflecting: f)) in a script.")
+            throw ProvisionError.badInput("The path \(String(reflecting: f)) contains characters that SecondKey cannot use.")
         }
         // What the approver is shown is the agent's claim: the files' names where they are
         // plain, else how many there are.
@@ -172,9 +198,9 @@ extension Program {
     }
 
     static func connectArgs(key: String, server: String, user: String?, limit: Int?, usual: Int? = nil) -> [String] {
-        // The key's usual time, else the app's. `secondkey ssh --for` is not cut to the key's
-        // limit, so the app cuts it here.
-        let seconds = min(max(usual ?? Prefs.connectSeconds, 60), limit ?? .max)
+        // The key's default unlock, else the app's, as for Unlock… (startSeconds). `secondkey ssh
+        // --for` is not cut to the key's limit, so the app cuts it here.
+        let seconds = min(startSeconds(usual: usual, preferred: Prefs.connectSeconds), limit ?? .max)
         // A user goes in as user@server, which ssh prefers to the User line of SecondKey's entry.
         // --scope process: the unlock is for this one command, which becomes ssh, so it ends with
         // the connection even while the window stays open to show why ssh failed.
@@ -204,6 +230,10 @@ struct ConnectButton: View {
         // Nor is an AWS account, nor what a key signs files as.
         if !key.isGit && !key.noServers { button }
     }
+
+    // A key only the approval site unlocks: Connect would open a window whose request is
+    // refused. Unlocked there, it is for every program, and Connect works.
+    private var siteFirst: Bool { key.openOnly == true && !key.isUnlocked }
 
     private var button: some View {
         let list = servers ?? key.connectable
@@ -237,9 +267,10 @@ struct ConnectButton: View {
                 .fixedSize()
             }
         }
-        .help("Opens ssh in \(TerminalApp.chosen.title). The window asks your phone for an unlock only it can use, "
-            + "which ends when you disconnect.")
-        .disabled(list.isEmpty)
+        .help(siteFirst ? "Unlock this key on the approval site first. It can be unlocked only there."
+              : "Opens ssh in \(TerminalApp.chosen.title) and requests an unlock that only this window can use. "
+                + "It locks on disconnect.")
+        .disabled(list.isEmpty || siteFirst)
         .modifier(Prominent(on: prominent))
     }
 
@@ -295,9 +326,9 @@ struct ServerConnectButton: View {
                 .fixedSize()
             }
         }
-        .help(ways.isEmpty ? "No confirmed key opens this server yet."
-              : "Opens ssh in \(TerminalApp.chosen.title). The window asks your phone for an unlock only it can use, "
-                + "which ends when you disconnect.")
+        .help(ways.isEmpty ? "No confirmed key can connect to this server yet."
+              : "Opens ssh in \(TerminalApp.chosen.title) and requests an unlock that only this window can use. "
+                + "It locks on disconnect.")
         .disabled(ways.isEmpty)
     }
 

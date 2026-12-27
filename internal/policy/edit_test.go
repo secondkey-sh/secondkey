@@ -545,16 +545,18 @@ func TestAKeysUsersRefuseWhatWouldBeWrong(t *testing.T) {
 		base, key string
 		users     []string
 	}{
-		"a key that signs files":          {signs, "release", []string{"root"}},
-		"a server key given sign alone":   {fleetBase, "fleet", []string{"sign"}},
-		"an unknown key":                  {fleetBase, "web", []string{"root"}},
-		"no users":                        {fleetBase, "fleet", nil},
-		"a user with a space":             {fleetBase, "fleet", []string{"ro ot"}},
-		"a user with a quote":             {fleetBase, "fleet", []string{`root"`}},
-		"a key for git hosts":             {git, "gh", []string{"root"}},
-		"a key for an AWS account":        {aws, "prod", []string{"root"}},
-		"a server key made a git key":     {fleetBase, "fleet", []string{"git"}},
-		"a server key given aws for user": {fleetBase, "fleet", []string{"aws"}},
+		"a key that signs files":            {signs, "release", []string{"root"}},
+		"a server key given sign alone":     {fleetBase, "fleet", []string{"sign"}},
+		"an unknown key":                    {fleetBase, "web", []string{"root"}},
+		"no users":                          {fleetBase, "fleet", nil},
+		"a user with a space":               {fleetBase, "fleet", []string{"ro ot"}},
+		"a user with a quote":               {fleetBase, "fleet", []string{`root"`}},
+		"a key for git hosts":               {git, "gh", []string{"root"}},
+		"a key for an AWS account":          {aws, "prod", []string{"root"}},
+		"a server key made a git key":       {fleetBase, "fleet", []string{"git"}},
+		"a server key given aws for user":   {fleetBase, "fleet", []string{"aws"}},
+		"a key for an Azure tenant":         {editBase + "\n[[host]]\nname = \"azure-11111111-2222-3333-4444-555555555555\"\naddress = \"login.microsoftonline.com\"\nport = 443\n\n[[key]]\nname = \"work\"\nagent = \"mac\"\nhosts = \"azure-11111111-2222-3333-4444-555555555555\"\nusers = [\"azure\"]\nmax_ttl = \"1h\"\n", "work", []string{"root"}},
+		"a server key given azure for user": {fleetBase, "fleet", []string{"azure"}},
 	}
 	for what, c := range cases {
 		path := writePolicy(t, c.base)
@@ -812,7 +814,7 @@ func TestAKeyIsMadeToStayUnlockedUntilLockedAndBackAndASigningKeyIsRefused(t *te
 	if !k.UntilLocked || p.Key("db").UntilLocked {
 		t.Fatalf("until_locked as loaded: fleet %v, db %v", k.UntilLocked, p.Key("db").UntilLocked)
 	}
-	if k.Longest() != wire.UntilLockedLongest || k.Usual() != wire.UntilLockedLongest || k.OpenLongest() != wire.AnyProgramLongest {
+	if k.Longest() != wire.UntilLockedLongest || k.Usual() != wire.UntilLockedLongest || k.OpenLongest() != wire.UntilLockedLongest {
 		t.Errorf("longest %s, usual %s, opened on the pages %s", k.Longest(), k.Usual(), k.OpenLongest())
 	}
 	if k.MaxTTL.Duration != 2*time.Hour {

@@ -137,5 +137,5 @@ Commands below need:  export SECONDKEY_HOME=$SECONDKEY_HOME
 3. Use plain ssh while it is unlocked:
      ssh -F $SECONDKEY_HOME/ssh_config keya uptime
      $SK status
-4. Take it away: Lock now on the first page, or  $SK lock fleet
+4. Take it away: Lock Now on the first page, or  $SK lock fleet
 TXT

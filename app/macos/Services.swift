@@ -12,26 +12,28 @@ struct ServiceInfo: Identifiable, Equatable {
 
     var id: String { name }
 
+    // What the page calls it. The docs, the logs and the administrator's command keep the real
+    // names (signer, front end, local agent): a person at this page needs what each is for.
     var title: String {
         switch name {
-        case "signer": return "Signer"
-        case "web": return "Front end"
-        default: return "Local agent"
+        case "signer": return "Approval service"
+        case "web": return "Approval site"
+        default: return "Key service"
         }
     }
 
     var role: String {
         switch name {
-        case "signer": return "Checks each approval; keeps the broker's halves and the audit log"
-        case "web": return "The approval pages and the agents' API; holds nothing secret"
-        default: return "Holds this Mac's keys; unlocks one only on an approval it checks itself"
+        case "signer": return "Checks every approval and keeps the audit log"
+        case "web": return "Serves the pages where requests are approved. Stores no secrets"
+        default: return "Keeps this Mac's keys and unlocks them only after an approval"
         }
     }
 
     // What stopping it does, for the administrator dialog and the page.
     var stopEffect: String {
-        name == "agent" ? "Every unlocked key locks, and no key can be used until it starts again."
-            : "No unlock can be asked for or approved until it starts again."
+        name == "agent" ? "All unlocked keys lock. No key can be used until it starts again."
+            : "Unlocks cannot be requested or approved until it starts again."
     }
 }
 
@@ -89,7 +91,7 @@ extension Store {
         guard ["start", "stop", "restart"].contains(act), (Services.names + ["all"]).contains(which) else { return }
         let what = which == "all" ? "the SecondKey services" : "the " + (services.first { $0.name == which }?.title.lowercased() ?? which)
         var prompt = "SecondKey wants to \(act) \(what) on this Mac."
-        if act != "start", which == "agent" || which == "all" { prompt += " Every unlocked key locks." }
+        if act != "start", which == "agent" || which == "all" { prompt += " All unlocked keys will lock." }
         do {
             try runAsAdmin(["service", act, which], prompt: prompt, program: Services.script)
             serviceNote = nil
@@ -104,10 +106,19 @@ extension Store {
     }
 }
 
-// The services as three cards side by side, under one line that says whether all is well.
-// Restart is the button; Stop is behind the menu, since stopping the local agent locks every key.
+// Whether the three cards show while all is well. An object, not @State (see LoginItemState).
+final class ServicesShown: ObservableObject {
+    // A check that draws the page opens them, to look at the cards.
+    static var openAtFirst = false
+    @Published var open = ServicesShown.openAtFirst
+}
+
+// One line that says whether all is well, and under it the services as three cards side by
+// side: shown when one is stopped, or when asked for. Restart is the button; Stop is behind the
+// menu, since stopping the local agent locks every key.
 struct ServicesPanel: View {
     @EnvironmentObject var store: Store
+    @StateObject private var shown = ServicesShown()
 
     private var installed: [ServiceInfo] { store.services.filter(\.installed) }
     private var stopped: [ServiceInfo] { installed.filter { !$0.running } }
@@ -116,35 +127,42 @@ struct ServicesPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             if installed.isEmpty {
                 Panel(title: "Services on this Mac") {
-                    Text("None is installed here: the broker and the agent run elsewhere, or SecondKey is not set up on this Mac.")
+                    Text("No SecondKey services are installed on this Mac. They run on another machine, or SecondKey is not set up here.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 HStack(spacing: 10) {
                     Image(systemName: stopped.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.title2).foregroundStyle(stopped.isEmpty ? .green : .orange)
+                        .font(.title2).foregroundStyle(stopped.isEmpty ? .green : .orange).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(stopped.isEmpty ? "Everything is running" : stopped.map(\.title).joined(separator: ", ") + (stopped.count == 1 ? " is stopped" : " are stopped"))
+                        Text(stopped.isEmpty ? "All services are running" : stopped.map(\.title).joined(separator: ", ") + (stopped.count == 1 ? " is stopped" : " are stopped"))
                             .font(.headline)
-                        Text(stopped.isEmpty ? "The three services of SecondKey on this Mac, each under its own hidden account."
-                             : stopped.map(\.stopEffect).first ?? "")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let effect = stopped.first?.stopEffect {
+                            Text(effect).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer(minLength: 8)
+                    if stopped.isEmpty {
+                        Button(shown.open ? "Hide Services" : "Show Services") { shown.open.toggle() }
+                    }
                     if Services.scriptControls {
-                        Button { store.serviceAction("restart", "all") } label: { Label("Restart all", systemImage: "arrow.clockwise") }
-                            .help("Asks for an administrator. Every unlocked key locks.")
+                        Button { store.serviceAction("restart", "all") } label: { Label("Restart All", systemImage: "arrow.clockwise") }
+                            .help("All unlocked keys lock. " + AdminNote.words)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background((stopped.isEmpty ? Color.green : .orange).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder((stopped.isEmpty ? Color.green : .orange).opacity(0.35)))
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(store.services) { s in ServiceCard(service: s) }
+                .card(tint: stopped.isEmpty ? .green : .orange)
+                if !stopped.isEmpty || shown.open {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(store.services) { s in ServiceCard(service: s) }
+                    }
+                }
+                if Services.scriptControls {
+                    AdminNote(text: "Starting, stopping and restarting require an administrator password.").padding(.leading, Look.inset)
                 }
                 if !Services.scriptControls {
-                    UpdateOffer(reason: "Starting and stopping the services from here needs a newer SecondKey than the one installed.")
+                    UpdateOffer(reason: "Update SecondKey to start and stop services from here.")
                 }
                 if let n = store.serviceNote {
                     Label(n, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
@@ -175,11 +193,12 @@ struct ServiceCard: View {
                 Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundStyle(Color.accentColor)
                     .frame(width: 38, height: 38)
                     .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(service.title).font(.headline).lineLimit(1)
                     HStack(spacing: 5) {
-                        Circle().fill(tint).frame(width: 8, height: 8)
-                        Text(!service.installed ? "not on this Mac" : service.running ? "running" : "stopped")
+                        Circle().fill(tint).frame(width: 8, height: 8).accessibilityHidden(true)
+                        Text(!service.installed ? "Not on this Mac" : service.running ? "Running" : "Stopped")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -192,11 +211,12 @@ struct ServiceCard: View {
                     if service.running {
                         Button { store.serviceAction("restart", service.name) } label: { Text("Restart").frame(maxWidth: .infinity) }
                         Menu {
-                            Button("Stop \(service.title.lowercased())", role: .destructive) { store.serviceAction("stop", service.name) }
-                            if let pid = service.pid { Text("process \(pid)") }
+                            Button("Stop", role: .destructive) { store.serviceAction("stop", service.name) }
+                            if let pid = service.pid { Text("Process \(pid)") }
                         } label: { Image(systemName: "ellipsis") }
                             .menuIndicator(.hidden).fixedSize()
                             .help(service.stopEffect)
+                            .accessibilityLabel("Actions for \(service.title)")
                     } else {
                         Button { store.serviceAction("start", service.name) } label: { Text("Start").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent)
@@ -206,7 +226,6 @@ struct ServiceCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator.opacity(0.6)))
+        .card()
     }
 }

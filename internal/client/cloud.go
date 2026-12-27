@@ -34,15 +34,21 @@ import (
 //
 // Which account the credentials are for is decided here, never by the broker: the approval's
 // signed text must name the account that AWS said the access key belongs to.
+//
+// A key for an Azure tenant keeps a person's sign-in to Microsoft the same way (azure.go), and
+// the approval must name the tenant Microsoft said the sign-in belongs to. What a program gets
+// is a token for one resource, which Microsoft ends after about an hour.
 
 // CloudMeta is this Mac's own record of what it keeps under a cloud key.
 type CloudMeta struct {
 	Cloud   string `json:"cloud"`
 	Account string `json:"account"`
-	// Identity: who the access key is, as AWS said when it was added (an ARN).
+	// Identity: who the access key is, as AWS said when it was added (an ARN). For Azure, what
+	// the person signs in as, and Subject their id in the tenant, both as Microsoft said.
 	Identity string    `json:"identity"`
-	KeyID    string    `json:"key_id"`
-	Region   string    `json:"region"`
+	KeyID    string    `json:"key_id,omitempty"`
+	Subject  string    `json:"subject,omitempty"`
+	Region   string    `json:"region,omitempty"`
 	Role     string    `json:"role,omitempty"`
 	Added    time.Time `json:"added"`
 }
@@ -56,20 +62,44 @@ type AgentCloud struct {
 	Stored   bool   `json:"stored"`
 	Identity string `json:"identity,omitempty"`
 	KeyID    string `json:"key_id,omitempty"`
+	Subject  string `json:"subject,omitempty"`
 	Region   string `json:"region,omitempty"`
 	Role     string `json:"role,omitempty"`
+}
+
+// cloudKept is what a key for a cloud keeps, in a person's words.
+func cloudKept(cloud string) string {
+	switch cloud {
+	case wire.CloudAzure:
+		return "sign-in"
+	case wire.CloudDigitalOcean:
+		return "API token"
+	}
+	return "access key"
+}
+
+// cloudCommand is the command that keeps it there.
+func cloudCommand(cloud string) string {
+	switch cloud {
+	case wire.CloudAzure:
+		return "azure"
+	case wire.CloudDigitalOcean:
+		return "digitalocean"
+	}
+	return "aws"
 }
 
 // cloudAccount is the one account a cloud key is declared for. A key for several is not
 // handled yet: one access key is one account's.
 func cloudAccount(m *KeyMeta) (string, error) {
-	if m.Cloud() != wire.CloudAWS {
-		return "", fmt.Errorf("key %s is not declared for an AWS account. As root: secondkey admin key add %s --aws ACCOUNT-NUMBER", m.Name, m.Name)
+	cloud := m.Cloud()
+	if cloud == "" {
+		return "", fmt.Errorf("key %s is not declared for an AWS account, an Azure tenant or a DigitalOcean team. As root: secondkey admin key add %s --aws ACCOUNT-NUMBER, --azure TENANT-ID or --digitalocean TEAM-ID", m.Name, m.Name)
 	}
 	if len(m.Hosts) != 1 {
-		return "", fmt.Errorf("key %s is declared for %d AWS accounts; a key keeps the access key of one", m.Name, len(m.Hosts))
+		return "", fmt.Errorf("key %s is declared for %d accounts; a key keeps the %s of one", m.Name, len(m.Hosts), cloudKept(cloud))
 	}
-	return wire.AWSAccount(m.Hosts[0].Name), nil
+	return wire.CloudAccount(m.Hosts[0].Name), nil
 }
 
 // cloudMeta reads this Mac's record of a cloud key; nil if it keeps nothing under the key, or
@@ -80,9 +110,24 @@ func (c *Client) cloudMeta(name string) *CloudMeta {
 		return nil
 	}
 	var m CloudMeta
-	if json.Unmarshal(b, &m) != nil || m.Cloud != wire.CloudAWS || !wire.ValidAWSAccount(m.Account) ||
-		!awsRegionRE.MatchString(m.Region) || !awsKeyIDRE.MatchString(m.KeyID) || !plainText(m.Identity, 200) ||
-		(m.Role != "" && !awsRoleRE.MatchString(m.Role)) {
+	if json.Unmarshal(b, &m) != nil || !plainText(m.Identity, 200) {
+		return nil
+	}
+	switch m.Cloud {
+	case wire.CloudAWS:
+		if !wire.ValidAWSAccount(m.Account) || !awsRegionRE.MatchString(m.Region) || !awsKeyIDRE.MatchString(m.KeyID) ||
+			(m.Role != "" && !awsRoleRE.MatchString(m.Role)) {
+			return nil
+		}
+	case wire.CloudAzure:
+		if !wire.ValidAzureTenant(m.Account) || !wire.ValidAzureTenant(m.Subject) {
+			return nil
+		}
+	case wire.CloudDigitalOcean:
+		if !wire.ValidDigitalOceanTeam(m.Account) || !doTokenIDR.MatchString(m.KeyID) {
+			return nil
+		}
+	default:
 		return nil
 	}
 	if _, err := os.Stat(c.keyPath(name, "sealed")); err != nil {
@@ -98,10 +143,10 @@ func (c *Client) agentCloud(m *KeyMeta) *AgentCloud {
 	}
 	out := &AgentCloud{Cloud: m.Cloud()}
 	if len(m.Hosts) == 1 {
-		out.Account = wire.AWSAccount(m.Hosts[0].Name)
+		out.Account = wire.CloudAccount(m.Hosts[0].Name)
 	}
-	if cm := c.cloudMeta(m.Name); cm != nil && cm.Account == out.Account {
-		out.Stored, out.Identity, out.KeyID, out.Region, out.Role = true, cm.Identity, cm.KeyID, cm.Region, cm.Role
+	if cm := c.cloudMeta(m.Name); cm != nil && cm.Cloud == out.Cloud && cm.Account == out.Account {
+		out.Stored, out.Identity, out.KeyID, out.Subject, out.Region, out.Role = true, cm.Identity, cm.KeyID, cm.Subject, cm.Region, cm.Role
 	}
 	return out
 }
@@ -135,6 +180,12 @@ func (a *KeyAgent) cloudAdd(in *AgentRequest) AgentReply {
 	boxPub, err := os.ReadFile(a.c.keyPath(in.Key, "boxpub"))
 	if err != nil || len(boxPub) != sealbox.P256KeySize {
 		return fail("key %s was made by an older SecondKey and can keep nothing under it. Make it again: secondkey key rotate %s", in.Key, in.Key)
+	}
+	switch m.Cloud() {
+	case wire.CloudAzure:
+		return a.azureAdd(in, m, account, boxPub)
+	case wire.CloudDigitalOcean:
+		return a.doAdd(in, m, account, boxPub)
 	}
 	key, region, err := awsKeyOf(in)
 	if err != nil {
@@ -183,15 +234,23 @@ func (a *KeyAgent) cloudAdd(in *AgentRequest) AgentReply {
 		return fail("%v", err)
 	}
 	// Credentials made from the access key that was here before are not handed out again.
+	a.forgetHandedOut(in.Key)
+	a.logf("key %s now keeps the access key %s of %s (AWS account %s)", in.Key, key.ID, who.Arn, account)
+	return AgentReply{Status: "stored", Cloud: a.c.agentCloud(m)}
+}
+
+// forgetHandedOut drops what a cloud gave for the unlocks of a key, so that none of it is
+// handed out again once what the key keeps has changed.
+func (a *KeyAgent) forgetHandedOut(key string) {
 	a.mu.Lock()
 	for _, h := range a.held {
-		if h.name == in.Key {
-			h.session = nil
+		if h.name == key {
+			h.session, h.tokens = nil, nil
+			clear(h.apiToken)
+			h.apiToken = nil
 		}
 	}
 	a.mu.Unlock()
-	a.logf("key %s now keeps the access key %s of %s (AWS account %s)", in.Key, key.ID, who.Arn, account)
-	return AgentReply{Status: "stored", Cloud: a.c.agentCloud(m)}
 }
 
 // awsKeyOf is the access key and the region of a request, each checked for its shape before
@@ -240,34 +299,39 @@ func (a *KeyAgent) cloudRemove(key string) AgentReply {
 	if !wire.ValidName(key) {
 		return AgentReply{Error: badKeyName(key).Error()}
 	}
-	if a.c.cloudMeta(key) == nil {
-		return AgentReply{Error: fmt.Sprintf("key %s keeps no access key on this Mac", key)}
-	}
-	a.mu.Lock()
-	for _, h := range a.held {
-		if h.name == key {
-			h.session = nil
+	cm := a.c.cloudMeta(key)
+	if cm == nil {
+		kept := "access key"
+		if m := a.localKey(key); m != nil {
+			kept = cloudKept(m.Cloud())
 		}
+		return AgentReply{Error: fmt.Sprintf("key %s keeps no %s on this Mac", key, kept)}
 	}
-	a.mu.Unlock()
+	a.forgetHandedOut(key)
+	// Not while a newer sign-in from Microsoft is being written over this one (cloudToken).
+	minting.Lock()
+	defer minting.Unlock()
 	for _, ext := range []string{"sealed", "cloud"} {
 		if err := os.Remove(a.c.keyPath(key, ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return AgentReply{Error: err.Error()}
 		}
 	}
-	a.logf("key %s keeps no access key any more", key)
+	a.logf("key %s keeps no %s any more", key, cloudKept(cm.Cloud))
 	return AgentReply{Status: "removed"}
 }
 
 // cloudAllows says why an unlock does not allow credentials for account, or "". It goes by the
 // approval's signed text alone: its users must be a cloud key's, and it must name this account.
-func cloudAllows(h *heldKey, account string) string {
-	server := wire.AWSServer(account)
+func cloudAllows(h *heldKey, cloud, account string) string {
+	server := wire.CloudServer(cloud, account)
 	switch {
-	case h.cloud != wire.CloudAWS:
-		return "the approval is for logging in to servers, not for AWS"
+	case h.cloud != cloud:
+		if cloud == wire.CloudDigitalOcean {
+			return "the approval is not for a " + wire.CloudWord(cloud)
+		}
+		return "the approval is not for an " + wire.CloudWord(cloud)
 	case !slices.Contains(h.servers, server), h.only != nil && !h.only[server]:
-		return "the approval does not name AWS account " + account
+		return "the approval does not name " + wire.CloudWord(cloud) + " " + account
 	}
 	return ""
 }
@@ -291,23 +355,14 @@ var openSealed = func(boxBlob, secret, boxPub []byte, info string, box []byte) (
 	return sealbox.OpenP256Shared(shared, boxPub, info, box)
 }
 
-// cloudCreds gives the program that asks credentials for an unlocked cloud key: the ones made
-// for this unlock already, or new ones from AWS. mayAsk: a locked key is asked for first, as a
-// key for git hosts is (askonuse.go).
-func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply {
-	fail := func(format string, args ...any) AgentReply { return AgentReply{Error: fmt.Sprintf(format, args...)} }
-	if !wire.ValidName(key) {
-		return fail("%v", badKeyName(key))
+// cloudUnlock finds, of the unlocks the program that asks may use, the one that allows the
+// account a key keeps something for and lasts longest. mayAsk: a locked key is asked for first,
+// as a key for git hosts is (askonuse.go). The caller holds minting. When it answers an unlock,
+// a.mu is held; otherwise the reply says why there is none.
+func (a *KeyAgent) cloudUnlock(key string, cm *CloudMeta, from []proc, mayAsk bool) (*heldKey, *AgentReply) {
+	fail := func(format string, args ...any) (*heldKey, *AgentReply) {
+		return nil, &AgentReply{Error: fmt.Sprintf(format, args...)}
 	}
-	cm := a.c.cloudMeta(key)
-	if cm == nil {
-		return fail("key %s keeps no access key on this Mac. Add one: secondkey aws add %s", key, key)
-	}
-	from := ac.chain()
-	minting.Lock()
-	defer minting.Unlock()
-
-	// Of the unlocks this program may use, the one that allows this account and lasts longest.
 	pick := func() (h *heldKey, live int, why string) {
 		for _, k := range a.held {
 			if k.name != key || contNow() >= k.until {
@@ -317,7 +372,7 @@ func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply
 			if !k.who.covers(from) {
 				continue
 			}
-			if w := cloudAllows(k, cm.Account); w != "" {
+			if w := cloudAllows(k, cm.Cloud, cm.Account); w != "" {
 				why = w
 				continue
 			}
@@ -329,40 +384,61 @@ func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply
 	}
 	a.mu.Lock()
 	h, live, why := pick()
-	if h == nil {
+	if h != nil {
+		return h, nil
+	}
+	a.mu.Unlock()
+	switch {
+	case why != "":
+		a.logf("refused credentials from key %s: %s", key, why)
+		return fail("key %s is unlocked, but %s", key, why)
+	case live > 0:
+		a.logf("refused credentials from key %s: the program that asks is outside the ones it is unlocked for", key)
+		return fail("key %s is unlocked only for another program. For this one: secondkey unlock %s", key, key)
+	case !mayAsk:
+		return fail("key %s is locked. Unlock it first: secondkey unlock %s", key, key)
+	}
+	m := a.localKey(key)
+	if m == nil {
+		return fail("there is no key %s on this Mac", key)
+	}
+	// Locked for this program: ask, and wait for the approval, as git does.
+	minting.Unlock()
+	err := a.askOnUse(m, from)
+	minting.Lock()
+	if err != nil {
+		return fail("%s", strings.TrimPrefix(err.Error(), "secondkey: "))
+	}
+	a.mu.Lock()
+	if h, _, _ = pick(); h == nil {
 		a.mu.Unlock()
-		switch {
-		case why != "":
-			a.logf("refused credentials from key %s: %s", key, why)
-			return fail("key %s is unlocked, but %s", key, why)
-		case live > 0:
-			a.logf("refused credentials from key %s: the program that asks is outside the ones it is unlocked for", key)
-			return fail("key %s is unlocked only for another program. For this one: secondkey unlock %s", key, key)
-		case !mayAsk:
-			return fail("key %s is locked. Unlock it first: secondkey unlock %s", key, key)
-		}
-		m := a.localKey(key)
-		if m == nil {
-			return fail("there is no key %s on this Mac", key)
-		}
-		// Locked for this program: ask, and wait for the approval, as git does.
-		minting.Unlock()
-		err := a.askOnUse(m, from)
-		minting.Lock()
-		if err != nil {
-			return fail("%s", strings.TrimPrefix(err.Error(), "secondkey: "))
-		}
-		a.mu.Lock()
-		if h, _, _ = pick(); h == nil {
-			a.mu.Unlock()
-			return fail("key %s is locked. Unlock it first: secondkey unlock %s", key, key)
-		}
+		return fail("key %s is locked. Unlock it first: secondkey unlock %s", key, key)
+	}
+	return h, nil
+}
+
+// cloudCreds gives the program that asks credentials for an unlocked cloud key: the ones made
+// for this unlock already, or new ones from AWS.
+func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply {
+	fail := func(format string, args ...any) AgentReply { return AgentReply{Error: fmt.Sprintf(format, args...)} }
+	if !wire.ValidName(key) {
+		return fail("%v", badKeyName(key))
+	}
+	cm := a.c.cloudMeta(key)
+	if cm == nil || cm.Cloud != wire.CloudAWS {
+		return fail("key %s keeps no access key on this Mac. Add one: secondkey aws add %s", key, key)
+	}
+	minting.Lock()
+	defer minting.Unlock()
+	h, no := a.cloudUnlock(key, cm, ac.chain(), mayAsk)
+	if no != nil {
+		return *no
 	}
 	// Credentials made for this unlock before, if they still have a while to go.
 	if h.session != nil && contNow()+time.Minute < h.sessionEnds {
 		out, grant := *h.session, h.grant
 		a.mu.Unlock()
-		a.toldCloud(key, grant, cm.Account)
+		a.toldCloud(key, grant, cm.Cloud, cm.Account)
 		return AgentReply{Credentials: &out}
 	}
 	box, err := os.ReadFile(a.c.keyPath(key, "sealed"))
@@ -402,7 +478,7 @@ func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply
 	h.session, h.sessionEnds = creds, contNow()+time.Until(ends)
 	a.mu.Unlock()
 	a.logf("made AWS credentials from key %s (grant %s) for account %s, ending %s", key, grant, cm.Account, creds.Expiration)
-	a.toldCloud(key, grant, cm.Account)
+	a.toldCloud(key, grant, cm.Cloud, cm.Account)
 	out := *creds
 	return AgentReply{Credentials: &out}
 }
@@ -410,8 +486,8 @@ func (a *KeyAgent) cloudCreds(key string, ac *agentConn, mayAsk bool) AgentReply
 // toldCloud tells the broker that a program was handed credentials, for its audit log, as it is
 // told of each login: every time, also when they are the ones made earlier in the unlock, since
 // each program that gets them can copy them.
-func (a *KeyAgent) toldCloud(key, grant, account string) {
+func (a *KeyAgent) toldCloud(key, grant, cloud, account string) {
 	go func() {
-		_, _ = a.c.call("POST", "/v1/keys/"+key+"/signed", wire.KeySigned{Grant: grant, Host: wire.AWSServer(account), User: wire.AWSUser}, nil)
+		_, _ = a.c.call("POST", "/v1/keys/"+key+"/signed", wire.KeySigned{Grant: grant, Host: wire.CloudServer(cloud, account), User: wire.CloudUser(cloud)}, nil)
 	}()
 }

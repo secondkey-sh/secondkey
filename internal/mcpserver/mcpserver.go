@@ -32,11 +32,15 @@ How to work:
 5. Give an honest, specific reason. It is shown to the human as your claim.
 6. When work under an approved grant (session or command) is finished, call give_back_access so the access does not linger. Automatic read access needs no such step: it expires by itself within minutes.
 
-Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. A key that stays unlocked until it is locked (scopes says so) is the exception: ask for it with no duration, and it is for every session of the app you run in, for as long as the approver allows; leave it unlocked when you are done, since the person locks it. You cannot unlock a key yourself, and you cannot delete or replace one or forget an AWS access key (secondkey key delete, key rotate, aws remove): those take an administrator's password, so give the human the command to run.
+Enclave keys: some hosts are reached with a key that lives in this machine's chip and is locked until a human unlocks it. scopes lists such keys. To use one, call request_access with key set to its name, and with hosts if you need only some of its hosts (ask for only those). When it is unlocked, ssh_run works on its hosts; so does plain ssh with the ssh_config path you are given. Call give_back_access with the id when you are done, which locks the key again. An unlock is for this session only: you and the commands you run can use the key, other programs on the machine cannot, and it locks when the session ends. A key that stays unlocked until it is locked (scopes says so) is the exception: ask for it with no duration, and it is for every session of the app you run in, for as long as the approver allows; leave it unlocked when you are done, since the person locks it. You cannot unlock a key yourself, and you cannot delete or replace one or forget an AWS access key, an Azure sign-in or a DigitalOcean API token (secondkey key delete, key rotate, aws remove, azure remove, digitalocean remove): those take an administrator's password, so give the human the command to run.
 
 Git hosts: a key whose user is git (scopes shows it) is for GitHub, GitLab or another git host. Unlock it with request_access before git push, pull, fetch or clone over ssh, then use git as usual; ssh_run is not for git hosts. If you run git without that, git itself asks the human and waits up to two minutes, with no reason of yours shown. It covers every repository the account can reach, so say in the reason which repository and what you will push.
 
 AWS: a key whose user is aws (scopes shows it) is for an AWS account, not for servers. Unlock it with request_access, then run the aws command with --profile set to the key's name; ssh_run is not for it. The credentials aws gets end with the unlock. If you run aws without unlocking first, it asks the human by itself and waits up to two minutes, with no reason of yours shown. It covers everything the access key may do in that account, so say in the reason what you will do there.
+
+Azure: a key whose user is azure (scopes shows it, with a host named azure-TENANT-ID) is for an Azure tenant, not for servers. It keeps a person's sign-in to Microsoft. Unlock it with request_access, then run az through SecondKey: secondkey az ARGUMENTS... in place of az ARGUMENTS..., or secondkey azure run -- COMMAND... for another tool that uses az or Azure's libraries (terraform, for one). Plain az does not use the key; ssh_run is not for it. With several keys for Azure, name one: secondkey azure run KEY -- az ARGUMENTS... If you run secondkey az without unlocking first, it asks the human by itself and waits up to two minutes, with no reason of yours shown. Each token ends by itself about an hour after it was made. An unlock covers everything that person may do in the tenant with az, in every subscription, so say in the reason what you will do there, and do not sign in again or sign out (secondkey azure signin, az login, az logout): that is the person's.
+
+DigitalOcean: a key whose user is digitalocean (scopes shows it, with a host named digitalocean-TEAM-ID) is for a DigitalOcean team, not for servers. It keeps an API token, which no program is given. Unlock it with request_access, then run doctl through SecondKey: secondkey doctl ARGUMENTS... in place of doctl ARGUMENTS..., or secondkey digitalocean run -- COMMAND... for another tool that calls DigitalOcean's API (terraform, for one). Plain doctl does not use the key; ssh_run is not for it. With several keys for DigitalOcean, name one: secondkey digitalocean run KEY -- doctl ARGUMENTS... If you run secondkey doctl without unlocking first, it asks the human by itself and waits up to two minutes, with no reason of yours shown. The local agent makes each call and a lock ends that at once, but what DigitalOcean answered is yours to keep safe: a kubeconfig, a registry login or a database password you fetched works after the lock, so fetch such a thing only when the task needs it and write it nowhere it stays. An unlock covers everything the token may do in the team, so say in the reason what you will do there.
 
 Signing files: a key whose user is sign (scopes shows it, with hosts named sign-NAMESPACE) logs in nowhere: it signs files, as ssh-keygen -Y sign does. Unlock it with request_access, then run: secondkey sign file KEY FILE... which writes FILE.sig beside each file; ssh_run is not for it. While it is unlocked you could sign any file as that namespace, and a signature cannot be taken back: sign only the files you named in the reason, and call give_back_access as soon as they are signed.
 
@@ -261,7 +265,7 @@ func (s *server) key(name string) *client.AgentKey {
 }
 
 // stays says whether an unlock is one the person locks, not the agent: of a key that stays
-// unlocked until it is locked, and longer than an unlock for any program could be.
+// unlocked until it is locked, and longer than a day, which no unlock that ends by its time is.
 func stays(k client.AgentKey, left int64) bool {
 	return k.UntilLocked && time.Duration(left)*time.Second > wire.AnyProgramLongest
 }
@@ -304,6 +308,14 @@ func (s *server) unlocked(key string, rep *client.AgentReply, wait time.Duration
 		}
 	}
 	for _, k := range s.keys() {
+		if k.Grant == rep.ID && k.Cloud != nil && k.Cloud.Cloud == wire.CloudAzure {
+			return text("Granted (%s): key %q is unlocked for the next %s, for Azure tenant %s.\nRun az through SecondKey: secondkey azure run %s -- az ARGUMENTS... (or secondkey az ARGUMENTS... when this is the only key for Azure), and secondkey azure run %s -- COMMAND... for another tool. Plain az does not use this key. Each token ends by itself about an hour after it was made. If SecondKey says Microsoft no longer takes the sign-in, tell the user to run: secondkey azure signin %s\n%s",
+				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, back)
+		}
+		if k.Grant == rep.ID && k.Cloud != nil && k.Cloud.Cloud == wire.CloudDigitalOcean {
+			return text("Granted (%s): key %q is unlocked for the next %s, for DigitalOcean team %s.\nRun doctl through SecondKey: secondkey digitalocean run %s -- doctl ARGUMENTS... (or secondkey doctl ARGUMENTS... when this is the only key for DigitalOcean), and secondkey digitalocean run %s -- COMMAND... for another tool. Plain doctl does not use this key. The command gets no token: each call is made for it, and that ends with this unlock. What an answer holds (a kubeconfig, a registry login, a database password) works after it. If SecondKey says DigitalOcean no longer knows the token, tell the user to run: secondkey digitalocean add %s\n%s",
+				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, back)
+		}
 		if k.Grant == rep.ID && k.Cloud != nil {
 			return text("Granted (%s): key %q is unlocked for the next %s, for AWS account %s.\nUse the aws command with --profile %s (or AWS_PROFILE=%s for other tools); it gets credentials from SecondKey that end with this unlock. If that profile is missing from ~/.aws/config, tell the user to run: secondkey aws profile %s\n%s",
 				rep.ID, k.Name, time.Duration(rep.Left)*time.Second, k.Cloud.Account, k.Name, k.Name, k.Name, back)
@@ -469,6 +481,12 @@ func (s *server) keyFor(host, grant string) *client.AgentKey {
 // The user is checked here so that the caller gets a plain answer. It is not what stops a login
 // as someone else: the local agent decides that for itself.
 func keyRun(k *client.AgentKey, in runIn, sshConfig string) (args []string, l *client.Local, refusal string) {
+	if k.Cloud != nil && k.Cloud.Cloud == wire.CloudAzure {
+		return nil, nil, fmt.Sprintf("%s is an Azure tenant, not a server: nothing runs there over ssh. Unlock key %q with request_access and run: secondkey azure run %s -- az ARGUMENTS...", in.Host, k.Name, k.Name)
+	}
+	if k.Cloud != nil && k.Cloud.Cloud == wire.CloudDigitalOcean {
+		return nil, nil, fmt.Sprintf("%s is a DigitalOcean team, not a server: nothing runs there over ssh. Unlock key %q with request_access and run: secondkey digitalocean run %s -- doctl ARGUMENTS...", in.Host, k.Name, k.Name)
+	}
 	if k.Cloud != nil {
 		return nil, nil, fmt.Sprintf("%s is an AWS account, not a server: nothing runs there over ssh. Unlock key %q with request_access and use the aws command with --profile %s.", in.Host, k.Name, k.Name)
 	}

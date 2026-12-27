@@ -218,6 +218,17 @@ that key's line on the server, is their decision.
 - Give the key back when you are done, unless it stays unlocked until the person locks it
   (`scopes` and `secondkey key until-locked KEY` say so): leave that one, and never run
   `secondkey lock` on it, which would end the person's unlock in every app.
+- A key for a cloud account is used with that cloud's command, not with `ssh_run`. For an AWS
+  account: `aws --profile KEY ...`. For an Azure tenant: `secondkey az ...` in place of `az ...`,
+  or `secondkey azure run -- COMMAND` for another tool; plain `az` does not use the key. For a
+  DigitalOcean team: `secondkey doctl ...` in place of `doctl ...`, or `secondkey digitalocean
+  run -- COMMAND` for another tool; plain `doctl` does not use the key. An unlock covers
+  everything the access key, the person signed in, or the API token may do there, so say in the
+  reason what you will do. Signing in or out (`secondkey azure signin`, `az login`, `az logout`)
+  is the person's.
+- With a key for DigitalOcean you are given no token, but what DigitalOcean answers is yours to
+  keep safe: a kubeconfig, a registry login or a database password works after the key is
+  locked. Fetch one only when the task needs it, and write it nowhere it stays.
 - A denial is an answer. Never ask the person to work around SecondKey, to approve something
   without reading it, or to add another way in to the server.
 
@@ -257,9 +268,11 @@ settings. If their own SSH cannot log in to a server, it stops: SecondKey may be
 in, and deleting the key would lock them out. Do not use `--force` to get past that unless the
 person says so. `secondkey key uninstall KEY SERVER` takes a line off without deleting the key.
 
-Deleting or replacing a confirmed key, or forgetting the AWS access key under one, takes an
-administrator's password, because none of them can be got back. `secondkey key delete`, `key rotate`
-and `aws remove` refuse without a terminal and change nothing: give the person the command to run.
+Deleting or replacing a confirmed key, or forgetting the AWS access key, the Azure sign-in or
+the DigitalOcean API token under one, takes an administrator's password. `secondkey key delete`,
+`key rotate`, `aws remove`, `azure remove` and `digitalocean remove` refuse without a terminal
+and change nothing: give the person the command to run. Adding a token (`secondkey digitalocean
+add`) is the person's too: never ask for the token or type it for them.
 
 # Uninstall
 

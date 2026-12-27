@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -163,18 +164,74 @@ type TouchIDFor struct {
 // shorterSteps are the shorter times an approver may pick instead of the one asked for. The
 // shortest is 15 minutes: AWS makes no credentials for less, and what the pages say of them
 // stays true.
-var shorterSteps = []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour}
+//
+// Half a day and a day are among them for a request that asks for days, as one for a key that
+// stays unlocked until it is locked does: without them the choice there was seven days or
+// eight hours, with nothing between.
+var shorterSteps = []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour,
+	12 * time.Hour, 24 * time.Hour}
 
-// ShorterTimes is the times an approval may be for, given the time asked: that time first, then
-// up to three of the standard steps below it, longest first. Never a longer one.
+// ShorterSteps is the standard shorter times this version takes, in seconds: what a phone is
+// told beside its list, so that an app never offers a time the Mac would refuse.
+func ShorterSteps() []int64 {
+	out := make([]int64, len(shorterSteps))
+	for i, d := range shorterSteps {
+		out[i] = int64(d / time.Second)
+	}
+	return out
+}
+
+// MayApproveFor says whether an approval of a request for asked may be for d: the time asked,
+// or any standard step below it. That is more than ShorterTimes offers, and on purpose: an
+// approver's app from before a step was added offers the steps it knows, and they still count.
+func MayApproveFor(asked, d time.Duration) bool {
+	return d > 0 && (d == asked || (d < asked && slices.Contains(shorterSteps, d)))
+}
+
+// ShorterTimes is the times an approval is offered for, given the time asked: that time first,
+// then up to three of the standard steps below it, longest first. Never a longer one.
 func ShorterTimes(asked time.Duration) []time.Duration {
-	out := []time.Duration{asked}
-	for i := len(shorterSteps) - 1; i >= 0 && len(out) < 4; i-- {
-		if shorterSteps[i] < asked {
-			out = append(out, shorterSteps[i])
+	return ShorterTimesAmong(asked, ShorterSteps())
+}
+
+// stepsBefore is how many of shorterSteps a broker from before it said its steps takes: up to
+// eight hours.
+const stepsBefore = 6
+
+// TakenSteps is the steps another broker takes, from what it said (ApprovalList.Times): those
+// of this version's that it named. One that said none is from before it said any, and takes
+// the steps up to eight hours.
+func TakenSteps(said []int64) []time.Duration {
+	if len(said) == 0 {
+		return slices.Clone(shorterSteps[:stepsBefore])
+	}
+	var out []time.Duration
+	for _, d := range shorterSteps {
+		if slices.Contains(said, int64(d/time.Second)) {
+			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// ShorterTimesAmong is ShorterTimes where another broker checks the time: only steps it takes
+// (seconds, as it said them) are offered, so that a Mac never offers a time the broker of the
+// Mac that asked would refuse.
+func ShorterTimesAmong(asked time.Duration, steps []int64) []time.Duration {
+	taken := TakenSteps(steps)
+	out := []time.Duration{asked}
+	for i := len(taken) - 1; i >= 0 && len(out) < 4; i-- {
+		if taken[i] < asked {
+			out = append(out, taken[i])
+		}
+	}
+	return out
+}
+
+// MayApproveForAmong is MayApproveFor where another broker checks the time: the time asked, or
+// a step below it that the broker takes.
+func MayApproveForAmong(asked, d time.Duration, steps []int64) bool {
+	return d > 0 && (d == asked || (d < asked && slices.Contains(TakenSteps(steps), d)))
 }
 
 // Approving for another Mac. A Mac's Touch ID keys, once a passkey allowed them, may approve an
@@ -203,7 +260,11 @@ type ApprovalList struct {
 	// Names: what each other Mac's person called it, by its agent name, where they did. The
 	// broker's word, for showing beside the name this Mac knows it by.
 	Names map[string]string `json:"names,omitempty"`
-	Have  string            `json:"have"`
+	// Times: the shorter times this broker takes on an approval, in seconds (ShorterSteps), so
+	// that the approving Mac offers none it would refuse. A broker from before says none, and
+	// takes at most eight hours (TakenSteps).
+	Times []int64 `json:"times,omitempty"`
+	Have  string  `json:"have"`
 }
 
 // MacKey is a key of another Mac, as the broker tells a Mac whose Touch ID a passkey allowed:

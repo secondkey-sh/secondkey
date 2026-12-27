@@ -647,6 +647,69 @@ func TestTheApprovingMacOffersAShorterTimeOnlyOverTheBrokersTextForItAndPassesOn
 	}
 }
 
+func TestTheApprovingMacOffersOnlyTheShorterTimesTheOtherMacsBrokerSaysItTakes(t *testing.T) {
+	a, b, _ := testAgent(t)
+	k := newTouchKey(t)
+	if err := saveTouchID(a.c.Home, k.state(nil)); err != nil {
+		t.Fatal(err)
+	}
+	asTheApp(t, true)
+	asker, _ := sealbox.NewKey()
+	req := wire.RequestView{
+		ID: "0123456789ab", Status: "pending", Agent: "mini", Hosts: []string{"web1"}, User: "root", Mode: "key",
+		Duration: "168h0m0s", Reason: "deploy", Created: time.Now().Truncate(time.Second), Key: "fleet", Fingerprint: "SHA256:abc",
+	}
+	shown := wire.ApprovalView{Request: req, Recipient: asker.PublicKey().Bytes(), Ready: true}
+	l := a.allLinks()[0]
+	a.setOthers(l, []wire.ApprovalView{shown})
+	facts, _ := otherFacts(&shown)
+	call := "POST /v1/approvals/" + req.ID + "/touchid/challenge"
+	prompt := func(d string, signed time.Duration) AgentReply {
+		b.answers[call] = wire.TouchIDChallenge{Intent: wire.ApproveIntent("approve", req.ID, wire.RequestHash(facts), signed, nil), Nonce: randomBytes(32)}
+		return a.control(&AgentRequest{Op: "touchid.prompt", ID: req.ID, Duration: d}, fromThisProcess(t, a))
+	}
+
+	// A broker from before it said its steps would refuse half a day and a day: they are not
+	// offered, and not asked for.
+	rep := prompt("", 168*time.Hour)
+	if rep.Prompt == nil || !slices.Equal(rep.Prompt.Times, []string{"168h0m0s", "8h0m0s", "4h0m0s", "2h0m0s"}) {
+		t.Fatalf("the times for a Mac whose broker says none: %+v", rep)
+	}
+	b.waitFor(t, call)
+	asked := func() (n int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, c := range b.calls {
+			if c == call {
+				n++
+			}
+		}
+		return n
+	}
+	before := asked()
+	if rep := prompt("24h0m0s", 24*time.Hour); rep.Prompt != nil || !strings.Contains(rep.Error, "shorter times offered") {
+		t.Errorf("a prompt for a day, which that broker would refuse: %+v", rep)
+	}
+	if asked() != before {
+		t.Error("the broker was asked for it")
+	}
+
+	// One that says them is offered what its own pages offer.
+	a.setSteps(l, wire.ShorterSteps())
+	rep = prompt("", 168*time.Hour)
+	if rep.Prompt == nil || !slices.Equal(rep.Prompt.Times, []string{"168h0m0s", "24h0m0s", "12h0m0s", "8h0m0s"}) {
+		t.Fatalf("the times for a Mac whose broker says its steps: %+v", rep)
+	}
+	if rep := prompt("24h0m0s", 24*time.Hour); rep.Prompt == nil || rep.Prompt.Duration != "24h0m0s" {
+		t.Errorf("a prompt for a day: %+v", rep)
+	}
+	// A list too long to be one counts as none.
+	a.setSteps(l, make([]int64, 33))
+	if rep := prompt("", 168*time.Hour); rep.Prompt == nil || len(rep.Prompt.Times) != 4 || rep.Prompt.Times[1] != "8h0m0s" {
+		t.Errorf("after a list of 33 steps: %+v", rep)
+	}
+}
+
 func TestAnotherMacsNameIsShownBesideTheNameItWasPairedAsOnlyWhenItIsFitToShow(t *testing.T) {
 	a, _, _ := testAgent(t)
 	a.c.Cfg.Broker = strings.TrimRight(a.c.Cfg.Broker, "/")

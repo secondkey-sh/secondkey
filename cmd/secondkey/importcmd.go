@@ -429,8 +429,8 @@ func waitConfirmed(f *client.Front, plan *wire.ImportPlan, later string) error {
 			return nil
 		}
 		if first {
-			fmt.Println("\nConfirm each new key on your phone: open the approval pages, check its code, and tap")
-			fmt.Println("Confirm with passkey.")
+			fmt.Println("\nConfirm each new key on your phone: open the approval site, check its code, and tap")
+			fmt.Println("Confirm with Passkey.")
 			for _, k := range waiting {
 				fmt.Printf("  %-24s %s\n", k.Name, wire.KeyCode(k.Fingerprint))
 			}
@@ -541,6 +541,10 @@ func cmdServers(args []string) error {
 		return err
 	}
 	if *asJSON {
+		// An empty list, not null, for a Mac with no servers yet: the app reads a list.
+		if servers == nil {
+			servers = []client.ServerRecord{}
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{"servers": servers, "others": others, "ssh_config": filepath.Join(home, "ssh_config")})
@@ -554,6 +558,19 @@ func cmdServers(args []string) error {
 		return p
 	}
 	for _, s := range servers {
+		if s.Account != "" {
+			// No server: nothing logs in to it, so no ssh config has it or should.
+			word, command := "AWS account", "aws"
+			if wire.AzureTenant(s.Name) != "" {
+				word, command = "Azure tenant", "az"
+			} else if wire.DigitalOceanTeam(s.Name) != "" {
+				word, command = "DigitalOcean team", "doctl"
+			}
+			say("%s  %s %s  key %s, for the %s command\n", s.Name, word, s.Account, strings.Join(s.Keys, ", "), command)
+			fmt.Println("    in the broker's policy")
+			fmt.Println("    in no ssh config: nothing logs in there")
+			continue
+		}
 		say("%s  %s%s  key %s as %s\n", s.Name, s.Address, portText(s.Port), strings.Join(s.Keys, ", "), strings.Join(s.Users, ", "))
 		fmt.Println("    in the broker's policy")
 		if s.Generated > 0 {

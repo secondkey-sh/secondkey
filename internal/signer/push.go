@@ -93,7 +93,7 @@ func (c *Core) PushTargets() []wire.PushTarget {
 	return c.pushTargetsLocked()
 }
 
-// pushViewLocked fills in the Passkeys page's part about notifications.
+// pushViewLocked fills in what the Notifications page shows, which is read with the passkeys.
 func (c *Core) pushViewLocked(s *session, out *wire.UIPasskeys) {
 	key, err := c.pushKeyLocked()
 	if err != nil {

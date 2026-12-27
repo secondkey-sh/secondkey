@@ -126,7 +126,7 @@ command to run. The Passkeys page shows, beside each passkey, whether the Mac ac
 line is what the Mac reported; it is there to tell you, and changes nothing.
 
 Removing a passkey on the Passkeys page does not take it off the Mac's list. The page then
-shows its code under "The Mac accepts a passkey that is not on this page"; finish with `sudo
+shows its code under "Passkey accepted by the Mac, not on this page"; finish with `sudo
 secondkey trust remove CODE`.
 
 ## Approving on the Mac with Touch ID
@@ -134,12 +134,12 @@ secondkey trust remove CODE`.
 When you work at the Mac, you can approve an unlock there instead of on your phone: a window
 shows the request and one touch approves it, as 1Password does. It is off until you turn it on.
 
-**Turning it on.** In the menu bar app, Settings, turn on **Approve unlocks on this Mac with
-Touch ID**. The app makes two new keys in the Secure Enclave that the chip uses only after Touch
+**Turning it on.** In the menu bar app, on the Approvers page, turn on the switch in the **This Mac**
+row. The app makes two new keys in the Secure Enclave that the chip uses only after Touch
 ID, with the fingers enrolled now, and shows a short code: one signs approvals, the other (the
 box key) opens copies of password halves (see below). It hands both to the local agent, which
 offers them to the broker. Then, on your phone, open the **Passkeys** page: it shows
-"Touch ID on the Mac" with a code. If it is the code the app shows, tap **Allow with passkey**.
+"Touch ID on the Mac" with a code. If it is the code the app shows, tap **Allow with Passkey**.
 Nothing approves with the key until then.
 
 Your passkey signs a text that names the agent and both whole keys. The signer keeps that
@@ -164,18 +164,22 @@ Mac and in purple, with its name, for another Mac, so the two cannot be taken fo
 lists every server the request names: up to six one by one, more as ranges of numbered names
 (`web 1–16`, only when every number between is asked for, so a range never hides a gap), in a
 box that scrolls when long. The time is a row of up to four choices, as on the phone: the time
-asked for, picked at first, and shorter ones (8 h, 4 h, 2 h, 1 h, 30 min, 15 min, below it),
-never a longer one. A request for 15 minutes or less has only its own time. Picking another time
+asked for, picked at first, and shorter ones (24 h, 12 h, 8 h, 4 h, 2 h, 1 h, 30 min, 15 min,
+below it), never a longer one. So a request for seven days, as for a key that stays unlocked
+until it is locked, can be approved for a day or half a day; the chip for seven days reads
+**Until locked, up to 7 days**, as the key's page says it. The iPhone app is told with its list which shorter times the Mac takes
+(`times`), and offers only those: a Mac from before names none and is offered eight hours at
+most, which is all it would accept. A request for 15 minutes or less has only its own time. Picking another time
 stops the wait for a finger; the local agent asks the signer for that time's text, with a new
 nonce, and checks it is this request for exactly that time; only then does the window wait for a
 finger again, over the new text. The app never writes a text itself. The signer issues a text
 only for the time asked or one of those shorter times, and a new one takes back the one before,
 so a touch over the old time's text approves nothing. The local agent, at the unlock, refuses a
 text for longer than its request asked, whoever approved. If fetching the new text fails, the
-window says so and waits for no finger until you pick a time again or click **Try again**.
-**Deny** withdraws the request. **Leave for your phone**, or closing
+window says so and waits for no finger until you pick a time again or click **Try Again**.
+**Deny** withdraws the request. **Leave for the Phone**, or closing
 the window, leaves it waiting. macOS stops waiting for a finger after a while, or when the
-window loses the keyboard; the window then says so, and waits again on **Try again** or when
+window loses the keyboard; the window then says so, and waits again on **Try Again** or when
 clicked. The picture of another Mac is a guess from its name, which is all
 this Mac knows of it; the name under it is what counts. The menu and the key's page also have a
 Touch ID button beside each waiting request.
@@ -202,12 +206,20 @@ home (`touchid.json`), where programs running as you cannot read them. The chip 
 your login session, so the agent cannot use them either. The agent gives them back only to the
 installed app: it asks the kernel for the code hash of the program that connected and compares it with the
 one the installer wrote to `/Library/SecondKey/app.cdhash`, which only root can change, and
-wants the hardened runtime, so nothing else was loaded into the app. So Touch ID works only with
+wants the hardened runtime, so nothing else was loaded into the app. It asks about the program as
+it was when it connected, by the name the kernel gave it then (its audit token), not by its
+process number: a program could connect, hand the connection to another, and then turn into
+the app, and its process number would stay the same. So Touch ID works only with
 the app installed from the package, not with one built in `dist/`.
+
+On a Mac with the service installed, the app talks to the service's socket and to no other. A
+setting that names another socket, for trying the app against a test agent, counts only where
+no service is installed: any of your programs could set it, and would then be sent an access
+key or a token typed into the app.
 
 **Where you are.** With Touch ID on, the app tells the broker, through the local agent, whether
 you are at the Mac: the screen unlocked and the keyboard or mouse used in the last five minutes.
-**Approve first on** in the menu and in Settings sets it by hand: Automatic, This Mac or Phone.
+**Approve first on** in the menu and on the Notifications page sets it by hand: Automatic, This Mac or Phone.
 While you are at the Mac, a new request that Touch ID can approve opens its window there, and
 the phone is notified only if the request still waits after 30 seconds. Away, the phone is
 notified at once and no window opens by itself. Being at another Mac of yours that can approve
@@ -221,7 +233,7 @@ withdrawn) or by itself, the front end replaces the phone's notification with ho
 fixed words, and clears the one ntfy showed. One decided on the pages is left alone. The phone
 shows the replacement quietly; iOS has no way to take a notification away without a push.
 
-**Which keys, now.** The terminal, the key's page and Settings say for each key whether Touch ID
+**Which keys, now.** The terminal, the key's page and the Approvers page say for each key whether Touch ID
 can approve it now, or only after its next approval on the phone. A notification on the Mac says
 so when such a request starts waiting, and again when Touch ID can take the key over.
 
@@ -238,7 +250,7 @@ request, and one touch approves it, as on the Mac that asked. The second Mac hol
 first one's keys and never sees a half of a password.
 
 **What it takes.** Both Macs run this version. The Mac that approves needs the SecondKey app,
-its local agent and Touch ID turned on in the app's Settings, which makes its two keys in its
+its local agent and Touch ID turned on on the app's Approvers page, which makes its two keys in its
 own chip. Three things then have to agree, and each is yours to do:
 
 1. **The broker takes that Mac as an agent.** If the approving Mac has a broker of its own (its
@@ -249,7 +261,7 @@ own chip. Three things then have to agree, and each is yours to do:
    with no broker of its own is set up with `service.sh install --broker URL --name NAME`.
 2. **A passkey allows its Touch ID keys.** On the phone, the Passkeys page of the Mac that asks
    shows "Touch ID on the Mac" with the approving Mac's name and a code. If the app there shows
-   the same code in Settings, tap **Allow with passkey**. This is the signer's side: a Mac's
+   the same code on the Approvers page, tap **Allow with Passkey**. This is the signer's side: a Mac's
    Touch ID keys, once a passkey allowed them, may approve a request of any Mac of that broker.
 3. **The Mac that asks accepts them.** At that Mac: `sudo secondkey trust add`. It shows the
    same code and asks whether the other Mac's app shows it. Your yes puts those keys on this
@@ -266,7 +278,10 @@ record of the request, so its agent works the request's hash out again from what
 showed, and has Touch ID sign only a text that names that hash: what the window shows is what
 is signed. The signer checks the signature against the keys a passkey allowed, and the Mac that
 asked checks it again against its own list, with the request as it made it. The window offers
-the same shorter times as for this Mac's own requests, the same way: a new text from the signer
+the same shorter times as for this Mac's own requests, but only those the broker of the Mac
+that asked takes: that broker says them with its list of waiting requests (`times`), and one
+from before it said any is offered eight hours at most, which is all it would accept. They
+work the same way: a new text from the signer
 for the time picked, which the approving Mac's agent checks against the request the broker
 showed, and which the Mac that asked refuses if it is for longer than it asked. Fewer servers
 is for the phone here too. **Leave for
@@ -290,7 +305,7 @@ by its own clock, so a key is not shown unlocked past its time when the broker i
 This is for showing only. The page cannot lock a key or unlock one with no request waiting:
 both stay on the approval pages, with a passkey.
 
-**Adding a key to the other Mac.** The page's **Add a key there** (an AWS account, GitHub,
+**Adding a key to the other Mac.** The page's **Add Key** (an AWS account, GitHub,
 GitLab, or servers from that Mac's ssh config) opens a terminal window that logs in to that Mac
 with your own ssh and runs the installed `secondkey` there as you: `aws add`, `git add github`,
 `git add gitlab` or `import`. It is the same as adding the key at that Mac. Its local agent makes
@@ -356,8 +371,10 @@ neither: nothing is synced to it, and a lost phone locks you out of nothing.
 
 **Where this stands.** The signer's side, the Mac's side, the command that pairs a phone, the
 Passkeys page and the protocol are built and tested, against a software phone
-(`internal/phone/softphone`). The app has three tabs: Requests, Keys and Activity (build 14), and
-Keys has a button that locks a key. On the author's own Mac and iPhone, with TestFlight
+(`internal/phone/softphone`). The app has four tabs: Requests, Keys and Activity (build 14) and
+Settings (build 21, not on a real iPhone yet), and
+Keys has a button that locks a key. With several requests waiting it shows one at a time, and
+the buttons are always those of the request shown. On the author's own Mac and iPhone, with TestFlight
 builds, it has paired with its keys behind Face ID, approved an unlock, approved one through the
 relay on Cloudflare with Tailscale off, and been shown a notification by the deployed relay.
 Denying and unpairing were seen in the iPhone simulator, which has no chip and no Face ID. On
@@ -405,7 +422,7 @@ says to enrol one. Then three things have to agree, as for another Mac, and each
    five and answer y. An app that shows only three is an older one: answer n, update it, and
    pair it then.
 2. **A passkey allows the phone's keys.** The Passkeys page shows "Face ID on the iPhone" with
-   the phone's name and the same code. Tap **Allow with passkey**. The passkey signs a text
+   the phone's name and the same code. Tap **Allow with Passkey**. The passkey signs a text
    that names the phone and both its keys.
 3. **The Mac accepts them.** The command of step 1 waits for the passkey, checks its signature
    against the Mac's own list of passkeys, and puts the phone on that list. On another Mac of
@@ -413,7 +430,7 @@ says to enrol one. Then three things have to agree, as for another Mac, and each
    only while the passkey's signature checks against a passkey still on the list.
 
 `secondkey admin phone list` shows the paired phones. `sudo secondkey admin phone remove NAME`
-takes one away, and so does **Remove with passkey** on the Passkeys page, or the app itself.
+takes one away, and so does **Remove with Passkey** on the Passkeys page, or the app itself.
 `sudo secondkey trust remove CODE` takes it off a Mac's own list.
 
 **Several Macs.** One iPhone can be paired with several Macs that each run a SecondKey of
@@ -490,10 +507,11 @@ which it asks every five seconds. In the end-to-end test the Mac had locked the 
 seconds of the tap.
 
 **The approval site, from the app.** For everything else the app opens the Mac's approval site
-in Safari's own sheet: **Approve with passkey** on a request the phone cannot approve yet,
-and the whole site from **Site** in the bar at the bottom (app build 15; up to build 14 a row
-under the requests), which lists the paired Macs and says of each whether its site can be reached
-from the phone now. So a phone with the app need not keep the site on its Home Screen. The sheet is Safari
+in Safari's own sheet: **Approve with Passkey** on a request the phone cannot approve yet,
+and the whole site from **Approval Site** at the top of Requests (app build 21; in builds 15 to
+20 **Site** in the bar at the bottom, up to build 14 a row under the requests). With several
+Macs paired it lists them first and says of each whether its site can be reached from the phone
+now. So a phone with the app need not keep the site on its Home Screen. The sheet is Safari
 and not a view of the app's: the passkey belongs to the site, an app's own web view would be
 offered none, and the app is told nothing of what happens there. It learns that a request was
 answered as it learns anything, from the Mac's list, and closes the sheet then. The site is at
@@ -530,7 +548,7 @@ that the passkey step needs the Mac's network. A phone gets its copy in one of t
   waits for your passkey (or the Mac's Touch ID, where that already works for the key), waits
   for the copy, and locks the key again. Each of these is an unlock like any other: asked,
   approved and in the audit log, with the reason "secondkey phone ready". The Mac app's Add an
-  iPhone window runs it straight after pairing, and its Passkeys page has **Make ready…** for
+  iPhone window runs it straight after pairing, and its Approvers page has **Make Keys Ready…** for
   later. `sudo secondkey admin phone list`, `secondkey status` and the key's page in the app
   say which keys a phone cannot approve yet. A key that only the approval pages may unlock is
   skipped: open it there once.
@@ -576,7 +594,8 @@ the Mac, and nothing is stored at the relay: with no Mac connected, the app is t
   address: the signer says them in its sealed answer to the app's first call.
 - **It is on once an iPhone is paired**, and while a pairing code is out. With no phone the Mac
   does not connect to the relay. `sudo secondkey admin phone reach off` turns it off, and so
-  does the switch under **Approve in the iPhone app** in the menu bar app's Settings; `on` turns
+  does the **SecondKey's server** switch on the menu bar app's Approvers page (the app calls
+  the relay that, as the iPhone app does); `on` turns
   it on again. In the policy file it is `[broker] mailbox = "off"`. `relay = "off"` turns it off
   together with the app's notifications. `secondkey admin phone list` says whether the Mac is
   connected.
@@ -597,7 +616,9 @@ of each other are announced once. Logins without an unlock found together are an
 
 **A notification is taken back.** Once nothing of its sort waits any more, the front end asks
 the relay to replace the app's notification of an unlock, a certificate request or a new key
-with "Nothing is waiting any more.", quietly: no sound, and the screen does not light up. It
+with "The request was answered, withdrawn or expired." (for a new key: "The new key was confirmed or deleted."), quietly: no sound, and the screen does not light up. Apple lets
+nobody take a notification back, only replace it, and the replacement must say something; it
+says what became of what waited, so that it does not read as news of its own. It
 does not matter how the last one ended: approved or denied in the app, on the site or at the
 Mac, given up, expired, or a key confirmed or deleted. While others of the same sort still
 wait, the notification stays. Apple replaces a notification that has the same collapse id, and
@@ -622,7 +643,7 @@ The relay is not trusted, and is told as little as there is:
   "A request is waiting for your approval." (an unlock), "A request is waiting. Approve it on
   the approval site." (a certificate request), "A new key is waiting to be confirmed. Compare its
   code at the Mac.", "A key was used when it was not unlocked. Open SecondKey to see.", the
-  quiet "Nothing is waiting any more." that replaces the first three, and a test. A call that
+  quiet "The request was answered, withdrawn or expired." and "The new key was confirmed or deleted." that replace the first three, and a test. A call that
   carries anything more is refused. So a broker that
   was taken over cannot say anything of its own to your phone through it. This is stricter than
   the other notifications, which name the agent and the key.
@@ -759,7 +780,7 @@ settings show and test the same.
   while the Mac has not picked it up yet, new, or not created yet. A waiting request is a card of
   facts, each with its icon: what may run and where, which programs may use the key, what the
   agent says, and for how long. Every button that signs carries the passkey icon; only
-  **Approve with passkey** spells it out. What explains rather than tells (the two halves, what
+  **Approve with Passkey** spells it out. What explains rather than tells (the two halves, what
   locking does) is said once, under **How it works** at the foot of the page; what changes a
   decision stays on the card. A key not created yet can be removed
   there with a passkey signature: nothing of it is in the chip or on a server, so the signer
@@ -767,7 +788,7 @@ settings show and test the same.
   remove-key`), which alone can delete it from the chip and take its line off the servers. One unlock is one card with one button, whether you
   started it or the Mac asked. The card says whether the Mac is answering; the broker hears from
   the local agent every five seconds.
-- **Servers** lists what each key opens. **Check now** has the local agent ask every server
+- **Servers** lists what each key opens. **Check Now** has the local agent ask every server
   whether it would accept the key for each user. SSH lets a client ask that before it signs
   anything, so the chip is not involved and nothing is unlocked. The server logs it as one login
   that was started and dropped, which is why it runs when you ask and not on a timer. Servers
@@ -777,14 +798,14 @@ settings show and test the same.
   folded behind their names.
 - **Passkeys** lists yours by name and short code, which keys each holds a copy for, and
   whether the Mac accepts it. Under **Face ID on the iPhone** it lists each paired phone with its
-  code: **Allow with passkey** for one that waits, **Remove with passkey** for one that was
+  code: **Allow with Passkey** for one that waits, **Remove with Passkey** for one that was
   allowed (see "Approving on an iPhone with Face ID"). Adding one takes two things: a code from the Mac (`sudo secondkey
   admin approver code NAME`, which works once, for ten minutes) and a signature from a passkey
   you already have. Then you get a link that works once. The same command then asks you to
   compare the new passkey's code, which is what lets the Mac unlock on its approvals. Removing
   one signs out whoever used it. The console (`sudo secondkey admin approver add NAME`, or
   `setup.sh add-phone`) remains for the first passkey and for when all are lost.
-- **Notifications on this phone**, on the Passkeys page, lets the approval site notify the phone
+- **The Notifications page**, a tab of its own on the approval site, lets the site notify the phone
   itself once it is on the Home Screen (Safari, Share, Add to Home Screen). A tap on such a
   notification opens the site's own app, where a link from ntfy opens Safari. Turning it on
   takes two taps: one to allow notifications, which iOS asks only in answer to a tap, and one
@@ -798,9 +819,9 @@ settings show and test the same.
   Each phone gets a code of its own, and the signer keeps, for each phone, when it last said so
   and how many notifications in a row it has not. A phone that was off and shows one later,
   within the ten minutes Apple keeps it, still counts as showing it. The page shows that under the device, with
-  **Send a test**: a fixed test text to that phone, which needs a sign-in and no passkey
+  **Send Test**: a fixed test text to that phone, which needs a sign-in and no passkey
   signature, since it changes nothing. A phone can stop showing notifications while Apple
-  still takes them; then the page says to tap **Stop with passkey** and turn them on again.
+  still takes them; then the page says to tap **Stop with Passkey** and turn them on again.
   A new key that waits to be confirmed is announced the same way, as "A new key waits": the
   words name the Mac's agent and no key, and say to compare its code at the Mac. Keys made within a minute of each other are announced once.
   With the iPhone app, none of this is needed: the app opens these pages itself and is told of
@@ -849,16 +870,17 @@ The chip's password is 32 random bytes, split in two halves. Either half alone i
 the chip needs both. The local agent keeps one beside the wrapped key, in its own account
 (`keys/NAME.half`). The broker keeps the other, one of two ways per key.
 
-You choose which when you confirm a new key. The page asks "Who keeps the other half of its
-password?" with **Only my passkeys** chosen as it opens, and a warning under each choice. The
-choice is in the text the passkey signs, and the audit log records it. A key made by an older
-local agent, whose password is not split yet, starts with the signer and gets no choice.
+You choose which when you confirm a new key. Under "Other half of its password" the page
+offers **Only my passkeys**, chosen as it opens, and **Approval service**, with a warning
+under each choice. The choice is in the text the passkey signs, and the audit log records it.
+A key made by an older local agent, whose password is not split yet, starts with the signer and
+gets no choice.
 
 **With the signer.** The signer stores its half and releases it when it has verified your
 approval. The page in your browser only carries your signature and never sees a password. The
 page warns that this is less secure: anyone who takes over the Mac with admin rights can use the
-key without you. You can still hand the key over later ("Keep the password only with my
-passkeys" on its card).
+key without you. You can still hand the key over later ("Keep Only with My Passkeys"
+on its card).
 
 **Only with your passkeys.** A passkey made with a current SecondKey can derive a secret that
 nothing else can (the WebAuthn PRF extension). The page turns that secret into a key pair, one
@@ -874,7 +896,7 @@ and let it hold a copy. From then on:
   locks only to the one-time key named in what the passkey signs; it refuses otherwise.
 - The local agent, not the page, makes the copies for your passkeys. At each unlock it locks its
   new broker half to every passkey that holds the key.
-- Another passkey gets a copy by asking on the key's card ("Let this passkey hold a copy", one
+- Another passkey gets a copy by asking on the key's card ("Let This Passkey Hold a Copy", one
   tap). The local agent locks a copy to it at the key's next unlock, approved with a passkey that
   has one. A passkey that holds the only copy cannot be removed.
 - The passkey is asked for its secret only when it is needed: to confirm a key for the
@@ -935,7 +957,7 @@ finds it has no half, so it splits the password, keeps its half, and gives the b
   page handles the whole password, as before. In the same tap the passkey derives its new key for
   this SSH key, and the agent locks its new half to it. The old copy is gone afterwards.
 
-Until that unlock the card says "The broker still holds this key's whole password". Nothing
+Until that unlock the card says "The approval service still holds this key's whole password". Nothing
 changes on the servers.
 
 ## Unlocking for some servers only
@@ -1131,7 +1153,7 @@ access key belongs to, when it was added. An approval shown as a login to server
 credentials, and one shown as an AWS account signs no login. An access key for another account
 than the key is declared for is not stored.
 
-- **In the app**, **Add** then **AWS account…** does the same steps: you type the access key,
+- **In the app**, **Add** then **AWS Account…** does the same steps: you type the access key,
   the local agent asks AWS which account it is for, the administrator dialog puts the key in
   the policy, the local agent makes the key and stores the access key, and your passkey confirms
   the key. The access key goes from the app to the local agent's socket and nowhere else; the
@@ -1171,7 +1193,246 @@ than the key is declared for is not stored.
 - **One account per key, and only the ordinary AWS regions.** China and GovCloud have other
   addresses and are not handled. Sign-ins through IAM Identity Center are not handled either.
 
-Azure and Databricks are planned the same way and are not built.
+## Azure: the az command
+
+A key can be for an Azure tenant instead of for servers. It keeps your sign-in to Microsoft, and
+the `az` command gets tokens only while the key is unlocked:
+
+```
+secondkey azure add          # or: secondkey azure add NAME --tenant contoso.onmicrosoft.com
+```
+
+It opens Microsoft's sign-in page in your browser, and prints the link in case the browser does
+not open. You sign in there as you do for `az login`. SecondKey signs in as the Azure CLI, the
+app every tenant already knows, so nothing is registered in the tenant and nobody there has to
+set anything up. Microsoft then says who signed in and in which tenant, so nobody types the
+tenant's id. `--tenant` names a tenant you are a guest in, by its id or one of its domains;
+without it you sign in to your own.
+
+Then the usual steps. The policy (with `sudo`) gets a key whose one user is `azure` and whose one
+"server" is the tenant, named `azure-` and the tenant's id. The local agent makes the key and you
+confirm it with your passkey. Then the local agent stores the sign-in. The key is called `azure`
+unless you name it, and is unlocked for at most an hour at a time.
+
+`az` is then run through SecondKey:
+
+```
+secondkey az account list                  # in place of: az account list
+secondkey azure run -- terraform plan      # any other command that uses az or Azure's libraries
+```
+
+**Why not plain `az`.** The `aws` command has a setting that names a program to ask for
+credentials. `az` has none. What it does have: where Azure itself runs a program, `az` asks an
+address on its own machine for each token. `secondkey az` stands in for that address. It listens
+on this Mac, on a port only this Mac reaches, for as long as the command runs and no longer. It
+answers only a request that carries the secret of that run, and only a program that the command
+started, or one such a program started: the kernel is asked who holds the connection. The
+secret alone would not do, since your other programs can read the environment it is passed in.
+A program left running in the background by the one that started it is not answered. Each
+token `az` asks for comes from the local agent.
+
+`az` gets a folder of its own for each key, `~/.secondkey/azure/NAME`, apart from `~/.azure`. So
+the sign-in `az` may still have of its own is not used and not touched, and plain `az` goes on
+working as it did, without SecondKey. `az` writes your subscriptions and its settings there; in
+a trial it wrote no token it was handed. The first time, `secondkey az` has `az` list your
+subscriptions into that folder, which asks for a token like any other command. `az account set`
+and the rest work there as usual. `az` shows the account as a managed identity, because that is
+how it asked; the tokens are yours, and Azure's own logs name you.
+
+With several keys for Azure, name one: `secondkey azure run NAME -- az ...`, or set
+`SECONDKEY_AZURE_KEY`. As with a key for git or AWS, a locked key asks for an unlock by itself,
+for the app the command runs in, and the command waits up to two minutes for your approval. An
+AI agent asks first, with `request_access`, and gives its reason.
+
+**How the sign-in is kept.** As an AWS access key is: encrypted to the key's second key in the
+chip (`keys/NAME.sealed`), which has the same password and only ever agrees on a shared secret.
+So it opens only on this Mac, and only while the key is unlocked. The broker holds its half of
+the password and nothing else: it never sees the sign-in, encrypted or not. Between signing in
+and storing, the sign-in is in the local agent's memory and nowhere else. The browser comes back
+to the command with a code, and the code is worth nothing without a secret the local agent made
+for that sign-in and keeps to itself.
+
+**What an unlock does.** For each kind of thing `az` asks about (Azure's management API,
+Microsoft Graph, a key vault, storage), the local agent opens the sign-in, trades it at Microsoft
+for a token for that one thing, and forgets the sign-in again. Only the token reaches the
+program. The same token is handed out again during that unlock while it has more than five
+minutes to go. With each token Microsoft gives a newer sign-in, and the local agent keeps that
+one in place of the old: that is what lets a sign-in last while it is used. The address it asks
+is `login.microsoftonline.com`, built by the local agent with the tenant from its own record,
+and a redirect is not followed.
+
+**What the approval says, and what the Mac checks.** The request on the approval pages says
+"Azure tokens for tenant" and the tenant's id. Those words come from the signed text: the user
+`azure` and a server named as an Azure tenant. The local agent hands out tokens only under an
+approval whose signed text names the tenant that Microsoft itself said the sign-in is in. And
+each time Microsoft answers, it names the person and the tenant again: if they are not the ones
+this Mac wrote down at the sign-in, nothing is handed out. An approval shown as a login to
+servers, or as an AWS account, gives no Azure token, and one shown as an Azure tenant signs no
+login. A sign-in in another tenant than the key is declared for is not stored. The iPhone app
+shows such a request as an ordinary server named `azure-` and the id, as the user `azure`, until
+its next build; what it signs is the same.
+
+- **In the app**, **Add** then **Azure Sign-In…** does the same steps: the browser opens for
+  the sign-in, the administrator dialog puts the key in the policy, the local agent makes the
+  key and stores the sign-in, and your passkey confirms the key. The app runs the installed
+  `secondkey azure signin` for the browser step and is told only whose sign-in it is: the
+  sign-in itself never reaches the app. The key's page, under **Cloud**, has **Sign In Again…**
+  and **Forget**, and copies the `secondkey az` line.
+- **`secondkey azure signin NAME`** signs in again for a key that is there, when Microsoft no
+  longer takes the sign-in that is kept. The same person signing in again needs nobody else.
+- **`secondkey azure remove NAME`** forgets the sign-in and leaves the key. `key delete` and
+  `key rotate` forget it too: it opened only with the old key's password. All three, and storing
+  another person's sign-in over it, take an administrator.
+
+**Not protected, in plain words:**
+
+- **A token can be copied, and a copy works for about an hour.** The program is handed tokens,
+  as `az` needs them. The program, and an AI agent that runs it, can read them and send them
+  anywhere. Microsoft sets how long a token works, about an hour from when it was made, and it
+  cannot be made shorter. So a copy outlasts a short unlock, and a lock: locking the key stops
+  new tokens and does not end the ones already handed out.
+- **Everything you may do with `az`.** One unlock covers the whole tenant as far as you are
+  allowed: every subscription, and Microsoft Graph and whatever else `az` can ask a token for.
+  SecondKey does not narrow it to a subscription, a service or to reading. If that is too much,
+  sign in as an account that may do less.
+- **The sign-in is whole in the local agent** for the moment between the chip opening it and
+  Microsoft answering, at each use, and in its memory for up to half an hour between signing in
+  and storing. Malware with root on the Mac could take it then, as it could take a key's
+  password.
+- **Microsoft can end the sign-in.** The tenant's rules may ask for a new one after a time, a
+  changed password ends it, and so does not using it for about 90 days. The command then says
+  to sign in again: `secondkey azure signin NAME`. The tenant's rules may also refuse a sign-in
+  as the Azure CLI, or from this Mac; then this does not work there.
+- **The sign-in `az` had before still works.** `az` keeps its own in your account, where any
+  program of yours can use it without SecondKey. Sign `az` out: `az logout`. `secondkey azure
+  add` says so when it is done.
+- **No record of use.** SecondKey does not read Azure's own logs, so a use of the sign-in that
+  no unlock accounts for is not noticed. The broker's audit log has an entry each time the Mac
+  says it gave a token, which is that Mac's own account.
+- **One tenant per key, and only the ordinary Azure.** Azure in China and for the US Government
+  have other addresses and are not handled. A service principal (an app's own secret or
+  certificate) is not handled either: this keeps a person's sign-in.
+- **Not tried against Microsoft itself yet.** The steps were tried against a stand-in for
+  Microsoft's sign-in, and `az` against a stand-in for the address it asks. A real tenant may
+  show what those did not.
+
+## DigitalOcean: the doctl command
+
+A key can be for a DigitalOcean team instead of for servers. It keeps an API token, and no
+program is ever given that token:
+
+```
+secondkey digitalocean add          # or: secondkey digitalocean add NAME
+```
+
+It asks for the token, unseen, or reads it as one line from standard input; never from the
+arguments, which other programs see. The local agent asks DigitalOcean whose the token is, so
+nobody types the team's id. The token needs the scope `account:read` for that question. A
+token made with only the scopes the work needs is the better one to give: SecondKey does not
+narrow what a token may do.
+
+Then the usual steps. The policy (with `sudo`) gets a key whose one user is `digitalocean` and
+whose one "server" is the team, named `digitalocean-` and the team's id. The local agent makes
+the key and you confirm it with your passkey. Then the local agent stores the token. The key is
+called `digitalocean` unless you name it, and is unlocked for at most an hour at a time.
+
+`doctl` is then run through SecondKey:
+
+```
+secondkey doctl compute droplet list             # in place of: doctl compute droplet list
+secondkey digitalocean run -- terraform plan     # any other command that calls DigitalOcean's API
+```
+
+**Why the program gets no token.** AWS and Microsoft trade what is kept for credentials that
+end by themselves, and those are what a program is handed. DigitalOcean has no such trade: an
+API token works until it is deleted. So the token stays in the local agent, and the local agent
+makes each call itself. `secondkey doctl` gives the command an address on this Mac in place of
+DigitalOcean's (`DIGITALOCEAN_API_URL`), and the secret of that run where the command looks for
+a token (`DIGITALOCEAN_ACCESS_TOKEN`, and `DIGITALOCEAN_TOKEN` for Terraform). It listens on
+this Mac, on a port only this Mac reaches, for as long as the command runs and no longer, and
+passes on only a call that carries that secret and comes from a program the command started,
+as for `az` above. The local agent adds the real token and sends
+the call to `api.digitalocean.com`, an address it builds itself: the command names only the
+path, which must be under `/v2/`, and a redirect is not followed. The answer goes back to the
+command as DigitalOcean gave it.
+
+So a lock ends the use at once: there is no token out there to go on working, and nothing a
+program could have copied. A call that is on its way when the key locks is cut off and its
+answer is not handed out; DigitalOcean may already have done what it asked. `doctl`'s own settings are not touched, and plain `doctl` goes on
+working as it did, without SecondKey, with whatever token it has of its own.
+
+With several keys for DigitalOcean, name one: `secondkey digitalocean run NAME -- doctl ...`, or
+set `SECONDKEY_DIGITALOCEAN_KEY`. As with a key for git, AWS or Azure, a locked key asks for an
+unlock by itself, for the app the command runs in, and the command waits up to two minutes for
+your approval. An AI agent asks first, with `request_access`, and gives its reason.
+
+**How the token is kept.** As an AWS access key is: encrypted to the key's second key in the
+chip (`keys/NAME.sealed`), which has the same password and only ever agrees on a shared secret.
+So it opens only on this Mac, and only while the key is unlocked. The broker holds its half of
+the password and nothing else: it never sees the token, encrypted or not. At the first call
+under an unlock the local agent opens the token and keeps it in memory, beside the key's
+password, until the key locks.
+
+**What the approval says, and what the Mac checks.** The request on the approval pages says
+"DigitalOcean API for team" and the team's id, and that the program gets no token. Those words
+come from the signed text: the user `digitalocean` and a server named as a DigitalOcean team.
+The local agent makes calls only under an approval whose signed text names the team that
+DigitalOcean itself said the token is for. An approval shown as a login to servers, as an AWS
+account or as an Azure tenant makes no call, and one shown as a DigitalOcean team signs no
+login. A token for another team than the key is declared for is not stored. The iPhone app
+shows such a request as an ordinary server named `digitalocean-` and the id, as the user
+`digitalocean`, until its next build; what it signs is the same.
+
+- **In the app**, **Add** then **DigitalOcean Token…** does the same steps: you type the token,
+  the local agent says whose it is, the administrator dialog puts the key in the policy, the
+  local agent makes the key and stores the token, and your passkey confirms the key. The token
+  goes only to the local agent's socket and is cleared once stored. The key's page, under
+  **Cloud**, has **Replace…** and **Forget**, and copies the `secondkey doctl` line.
+- **`secondkey digitalocean add NAME`** over a key that is there stores another token of the
+  same team in place of the one kept.
+- **`secondkey digitalocean remove NAME`** forgets the token and leaves the key. `key delete`
+  and `key rotate` forget it too: it opened only with the old key's password. All three, and
+  storing another token over the one kept, take an administrator. The token still works at
+  DigitalOcean until you delete it there.
+
+**Not protected, in plain words:**
+
+- **An answer can hold a secret of its own.** The program gets no token, but it gets what
+  DigitalOcean answers. Some answers are secrets: a cluster's kubeconfig, a registry's login, a
+  database's password. Those are the program's from then on, and an AI agent that runs it can
+  read them and send them anywhere. They work after you lock the key, until you change them at
+  DigitalOcean.
+- **Everything the token may do.** One unlock covers the whole team as far as the token is
+  allowed. SecondKey does not narrow it to a project, a service or to reading. If that is too
+  much, make a token with fewer scopes in the control panel and give that one; it needs
+  `account:read`.
+- **The token was somewhere before.** `doctl` keeps its own in your account, and it may be in
+  your shell's files or a password manager's export. While it is there, any program can use
+  DigitalOcean without SecondKey. Better than cleaning up: make a new token, add that one, and
+  delete the old one in the control panel. `secondkey digitalocean add` says so when it is done.
+- **The token is whole in the local agent** for as long as the key is unlocked, once a call was
+  made, and where you type it until it is stored. Malware with root on the Mac could take it
+  then, as it could take a key's password.
+- **Calls are not recorded one by one.** The local agent tells the broker that the key is in
+  use at the first call under an unlock, and then at most once a minute while calls go on. The
+  audit log says that the key was used and for which team, not which calls were made. SecondKey
+  does not read DigitalOcean's own record either, so a use of the token that no unlock accounts
+  for is not noticed.
+- **Only the API under `/v2/`.** Spaces has access keys of its own, which are not API tokens
+  and are not kept here. What a command does elsewhere with something it fetched (`kubectl`
+  with a kubeconfig, `docker` with a registry login) does not go through SecondKey.
+  A kubeconfig that `doctl` saved has `kubectl` call `doctl` again for its login, and that
+  `doctl` is not under SecondKey: run it as `secondkey digitalocean run -- kubectl get pods`.
+  Not tried.
+- **One call at a time carries so much.** A call may send up to 4 MB and an answer may be up to
+  8 MB. A longer answer is refused; ask for fewer at a time.
+- **One team per key.**
+- **Not tried against DigitalOcean itself yet.** The steps were tried against a stand-in for
+  DigitalOcean's API. The real `doctl` (2.20.0) was run under `secondkey doctl` against that
+  stand-in (`SK_REAL_DOCTL=/path/to/doctl test/e2e/enclave.sh`): it listed droplets through
+  the local agent and wrote the token nowhere. Terraform has not been tried.
+
+Databricks is planned the same way and is not built.
 
 ## Signing files
 
@@ -1206,9 +1467,9 @@ The request says **Sign files as secondkey-release**. While the key is unlocked,
 signed without asking again. `secondkey lock release` locks it sooner. A script or an AI agent
 has no terminal and must say why, with `--reason`.
 
-**In the app**, **Add** then **Key that signs files…** does the same steps: a name, what it
+**In the app**, **Add** then **Signing Key…** does the same steps: a name, what it
 signs as, the administrator dialog for the policy, and your passkey to confirm the key. The
-key's page shows the line for a signers file with a button to copy it, and **Sign files…**,
+key's page shows the line for a signers file with a button to copy it, and **Sign Files…**,
 which asks for the files and opens a terminal window on `secondkey sign file`; the unlock is
 for that one command and ends with it. The app signs nothing itself and is given no secret.
 
@@ -1263,8 +1524,10 @@ approval page says which:
 `secondkey unlock fleet --scope app` asks for another scope. `secondkey ssh` and the MCP tools
 ask for the session. `secondkey ssh --scope process` asks for less: that one command alone, which
 then becomes `ssh`, so the unlock is for the one connection and ends with it. The app's Connect
-uses it. To the approver it reads as a session. The menu bar app asks for any program, because the person unlocks
-there to use the key from somewhere the app did not start. An unlock the approver starts from
+uses it. To the approver it reads as a session. The menu bar app's **Unlock…** asks for any program, because the person unlocks
+there to use the key from somewhere the app did not start, and its sheet says so. Its times end at a day, or at the
+key's longest unlock when that is shorter; a key that stays unlocked until it is locked has **Until locked, up to
+7 days** as the last choice, never picked already. An unlock the approver starts from
 the phone is for any program too: no program asked for it.
 
 How the agent tells. When a program connects to the socket, the system tells the agent its
@@ -1300,8 +1563,8 @@ What does not:
   ssh` that has become `ssh` reads as ssh there.
 - **Several unlocks of one key are separate.** While a key is unlocked for one program, another
   program that asks gets an unlock of its own, with its own approval, servers and time; a login is
-  signed under the unlock of the program it comes from. `secondkey lock NAME`, Lock all, and
-  **Lock now** on the key's card on the phone end every unlock of the key; Lock beside one unlock
+  signed under the unlock of the program it comes from. `secondkey lock NAME`, Lock All, and
+  **Lock Now** on the key's card on the phone end every unlock of the key; Lock beside one unlock
   in the app (`secondkey lock` with its id) ends that one. An unlock already held answers a new
   request only if it covers everything the new one would: the same program or one it runs
   under, and the same servers. Denying one program's request does not stop another program
@@ -1453,10 +1716,11 @@ Known limits:
 - **`setup.sh notify none` stops ntfy and Telegram but keeps the ntfy topic** in the policy file,
   so `notify ntfy` turns it back on with nothing new in the ntfy app. `sudo secondkey admin
   notify set ntfy|telegram|none` does the same without the questions, and is what the app runs.
-- **When the phone does not show a notification and no backup is set up, nobody is told.** The
-  request waits until it runs out. The app says so in its menu and Settings once a phone has
-  missed one, the Passkeys page says so under the device, and the front end's log says "nobody
-  was told". Turn on ntfy or Telegram as the backup to close this.
+- **When the phone does not show a notification and ntfy and Telegram are off, nobody is told.** The
+  request waits until it runs out. The app says so in its menu and on the Notifications page once a phone has
+  missed one and no iPhone with the app is notified either (with one, only the phone's row on
+  the Notifications page says what it missed), the approval site's Notifications page says so under the device, and the front end's log says "nobody
+  was told". Turn on ntfy or Telegram, a second notification through another app, to close this.
 - **ntfy and Telegram cannot say whether the phone showed a notification.** A test of them
   ends with "took it"; only your eyes say the rest.
 - **Anyone at the Mac, an agent included, can send a test notification**: `secondkey notify
@@ -1585,9 +1849,9 @@ max_ttl = "2h"                               # longest unlock
 A key is never a rule mode and can never be automatic: every unlock needs an approval.
 
 **A key's times.** `max_ttl` is the longest one unlock may last. `default_ttl`, if set, is how long
-an unlock lasts when the program that asks names no time: an agent's request without one, `git`
-or `aws` asking by itself, `secondkey ssh` and the app's Connect. Without it, each of those
-decides as before (two hours for a request, the longest time for `git` and `aws`, 30 minutes for
+an unlock lasts when the program that asks names no time: an agent's request without one, `git`,
+`aws` or `secondkey az` asking by itself, `secondkey ssh` and the app's Connect. Without it, each of those
+decides as before (two hours for a request, the longest time for `git`, `aws` and `secondkey az`, 30 minutes for
 `secondkey ssh`, the app's setting for Connect). The approval page offers the usual time first.
 To change either for a key that exists, on the Mac:
 
@@ -1610,7 +1874,10 @@ secondkey key until-locked github                # shows the setting
 secondkey key until-locked github on|off         # changes it, with sudo
 ```
 
-or **Change…** beside the setting on the key's page in the app (an administrator dialog). It
+or, in the app, **Change…** beside **Unlock time** on the key's page: **Until locked, up to
+7 days** is the last choice of **Longest unlock**, where a time longer than a day is looked
+for (an administrator dialog; picking a time again for such a key turns it off and sets the
+time behind one dialog). It
 works for a key you already have; a key that signs files is refused, since its unlock is given
 back as soon as the files are signed. With it on:
 
@@ -1619,9 +1886,19 @@ back as soon as the files are signed. With it on:
   `request_access`, which for such a key asks for the whole app it runs in (T3 Code, an editor)
   and not only for its own session, and does not give the key back when its work is done. You
   still approve every unlock, and the approval shows the time and the app; you can choose less.
-- **An unlock for any program lasts a day at most, as for every key.** The signer refuses a
-  longer one and the local agent forgets it after a day whatever was signed. So an unlock you
-  open on the approval pages, which any program may use, is a day at most for this key too.
+- **An unlock for any program stays only when you ask for that.** With no time asked it lasts
+  a day, as for every key. Asked for, it lasts until you lock it, seven days at most: the last
+  choice of **Unlock…** on the key's page in the app (**Until locked, up to 7 days**),
+  `secondkey unlock github --scope any --for 168h`, or **7 days** on the approval pages, where
+  a day is the choice picked already. For a key that does not stay unlocked the signer refuses
+  an unlock for any program longer than a day, as before.
+- **Not protected:** during such an unlock every program that runs as you can use the key
+  without asking, for up to seven days: an AI agent that was misled and malware included. An
+  unlock for one app keeps the others out; this one does not. And the Mac no longer ends an
+  unlock for any program after a day by itself: it does not hold the policy, so it goes by the
+  time a passkey signed, seven days at most. A broker that was taken over still cannot unlock,
+  but if it gets you to approve a longer time than the page shows, the Mac keeps the key
+  unlocked that long, for any program too, where it was a day before.
 - **It still ends** when you lock it (in the app, on the approval pages, with a tap on your phone,
   or `secondkey lock github`), when the app it is for quits, when SecondKey is updated or the Mac
   restarts (the password is only ever in the local agent's memory), when the broker takes the
@@ -1649,11 +1926,11 @@ secondkey key move-server fleet db1 [--to KEY] [--via H] [--force]  # give db1 a
 With no value, `open-only` and `users` show the setting.
 
 - **`open-only on`**: the key is unlocked only when you open it on the approval pages. A program
-  on the Mac that asks is refused, `git` and `aws` asking by themselves too, so the Touch ID
+  on the Mac that asks is refused, `git`, `aws`, `secondkey az` and `secondkey doctl` asking by themselves too, so the Touch ID
   window does not open for it. `off` lets the Mac ask again; you still approve every unlock.
 - **`users`**: who the key logs in as on the servers that name no user of their own. A key for
-  git hosts (`git`) or for an AWS account (`aws`) keeps its one user, and no key gets `git` or
-  `aws` alone. A user taken away locks the key first, so no unlock approved for that user is
+  git hosts (`git`), for an AWS account (`aws`), for an Azure tenant (`azure`) or for a DigitalOcean team (`digitalocean`) keeps its one
+  user, and no key gets `git`, `aws`, `azure` or `digitalocean` alone. A user taken away locks the key first, so no unlock approved for that user is
   left. Then run `secondkey key install NAME`, so the servers accept the key as the new users;
   the command says so.
 - **`remove-server`**: first this Mac's line for the key comes off the server, with your own ssh
@@ -1674,9 +1951,9 @@ With no value, `open-only` and `users` show the setting.
   that server, its times and its open-only, and an existing one gets the server as those users;
   then the local agent makes the new key, you confirm it with your passkey, and its line goes on the
   server with your own ssh. Stopped at any point, the same command goes on from there. It
-  refuses what `remove-server` refuses, a key for git hosts or AWS (rotate that key instead), a
+  refuses what `remove-server` refuses, a key for git hosts, AWS, Azure or DigitalOcean (rotate that key instead), a
   new key for a key's only server (`key rotate` replaces the key itself), and a target key for
-  git hosts, AWS or servers named by label. A key's only server can go to a key that exists
+  git hosts, AWS, Azure, DigitalOcean or servers named by label. A key's only server can go to a key that exists
   (`--to KEY`): the old key then leaves the policy with it, and this Mac deletes it, here and
   on the broker, which takes an administrator once more. In the app, the arrow beside a server, or **Give it a key of its
   own…** on the server's page, opens the same steps; the new key's line goes on once it is
@@ -1708,7 +1985,7 @@ Then:
 1. On the phone, or in Safari on the Mac, open the first page, compare the key's short code with the one `secondkey
    status` shows, choose who keeps the other half of its password (**Only my passkeys**, as
    the page opens, or **The broker**), and **Confirm**. A new key can do nothing
-   until an approver confirms it. It is at the top of the page, under **Waiting for you**, after any unlock
+   until an approver confirms it. It is at the top of the page, under **Waiting for approval**, after any unlock
    request that is waiting. Your tap is for the key with the code the page showed: if the key was replaced
    since you opened the page, the broker refuses and asks you to reload.
 2. Install the key on its hosts. `secondkey key install fleet`, as you and without `sudo`, does
@@ -1794,12 +2071,14 @@ controlling iTerm2) are asked again after an upgrade, because an ad hoc signatur
 every build.
 
 - The icon is a closed lock when every key is locked, an open lock while one is unlocked, and a lock with a clock while a request waits for your phone.
-- **The app does not ask for unlocks.** The program that will use a key asks, so that the unlock
-  is tied to it: an AI agent through MCP, you through Connect or `secondkey ssh`. The menu lists
+- **An unlock is asked for by the program that will use the key**, so that it is tied to that
+  program: an AI agent through MCP, you through Connect or `secondkey ssh`, git, aws and
+  `secondkey az` by themselves. The window's **Unlock…** is the one exception: it asks for every program, and
+  says so (below). The menu asks for nothing. It lists
   only what is unlocked, each unlock with its key, the program it is for, the time left and
   **Lock**, and the requests that wait for your phone, with **Withdraw**. A key's page lists the
   same, and says how a key gets unlocked.
-- **Touch ID**, if you turned it on in Settings: a request that starts waiting opens a window to
+- **Touch ID**, if you turned it on on the Approvers page: a request that starts waiting opens a window to
   approve it with one touch (see "Approving on the Mac with Touch ID").
 - **Confirming a new key, in Safari on this Mac.** A key that waits to be confirmed has a row in
   the menu and in the Keys list with **Confirm…**, which opens its page. There, and in the last
@@ -1820,15 +2099,17 @@ every build.
   to be confirmed"), whose tap opens the key's page. Confirming on the Mac that made the key
   checks less than on the phone (see "What it protects against").
 - **The same words and rows on every page.** A key's state reads the same in the Keys list, on
-  its page and on the Map. **Lock** ends one unlock, **Lock key** every unlock of one key, **Lock
+  its page and on the Map. **Lock** ends one unlock, **Lock Key** every unlock of one key, **Lock
   all** everything. A server is one line everywhere: name, address, Connect. The Servers page
   adds the keys that open it and shows only what needs attention (an entry of yours that goes
-  around SecondKey). Above the list, a search finds servers by every word typed (in the name,
-  the address, a key or a user), **Show** narrows it to those that need attention or are open
+  around SecondKey). The window has one search, in the toolbar: on this page it narrows the
+  list to the servers with every word typed (in the name, the address, a key or a user), with
+  what else it finds under them, and it is kept while a server's page is open, so Back finds
+  the list as it was left. **Show** narrows the list to those that need attention or are open
   now, and **Order by** sorts by name, key or address. A click on a server, there or on a key's
   page, opens the server's page:
-  the keys that open it and as whom, **Give it a key of its own…** and **Take it out of KEY…**,
-  or, for its key's only server, **Put it on another key…** and **Rotate KEY…**, or why not
+  the keys that open it and as whom, **Move to Its Own Key…** and **Remove from KEY…**,
+  or, for its key's only server, **Move to Another Key…** and **Rotate KEY…**, or why not
   (named by label, added on the approval pages), and where the server
   is written down. What a key does on all its servers, how long it unlocks and who may ask,
   stays on the key's page. On a key's page,
@@ -1836,21 +2117,24 @@ every build.
   comes last, below the servers. Adding servers is in the window's toolbar.
 - **Connect** (on a key's page, in the Keys list, on the Servers page and on the Map) opens `secondkey ssh SERVER` in a new
   window of your terminal: Terminal, iTerm2, Ghostty, WezTerm, Alacritty or kitty, chosen under
-  Settings. That window asks your phone for an unlock of that one server, for the time set under
-  Settings, and waits there. The unlock is for that one `ssh` (`--scope process`; see "Which
+  General. That window asks your phone for an unlock of that one server, for the time set under
+  General, and waits there. The unlock is for that one `ssh` (`--scope process`; see "Which
   programs may use an unlocked key"): no other program can use it, and it ends when you
   disconnect. The reason ends in "from the SecondKey app". If ssh fails, the window stays open to
   say why; the unlock has ended by then.
   Commands that need you to type something open in the same terminal.
-- **Map** draws your phone with the passkey, the broker, this Mac with the passkeys it accepts,
+- **Map** draws the phone with the passkey, the broker (its box is titled **Approval service**), this Mac with the passkeys it accepts,
   each key with its state and time left, and the servers each key opens. A line that can be used right now moves; a request
   waiting for the phone moves slowly in blue; locked lines are grey. Click a key to connect or
   to lock it; click a server to see the keys that open it
-  and connect. A narrow
+  and connect. A key with more than five servers that no other key opens, all locked, shows
+  them as one box with their number; a click shows each one, and another hides them again. A
+  server in use, waited for, or opened by a second key is always shown by itself. A narrow
   window shows the whole map smaller.
-- The map also shows the **broker** in a box of its own above this Mac: the approval pages'
-  address, the address the agent uses, whether it runs on this Mac, and whether it answers (a
-  red line when not). Click it to open the pages. Today the guided set-up puts it on the same
+- The map also shows the broker in a box of its own above this Mac, titled **Approval service**:
+  the approval pages' address (site), the address the agent uses (service), whether it runs on
+  this Mac, and whether it answers (a tick, or a warning sign and a red line when not). Click it
+  to open the pages. Today the guided set-up puts it on the same
   Mac; the map does not assume that.
 - The map says **where the two halves of each key's password are**: one line in this Mac's box,
   one in the broker's, and one in the phone's for keys kept only with your passkeys. A small
@@ -1860,15 +2144,32 @@ every build.
   draws there the passkeys on its own list. Who keeps the other half is the broker's word,
   shown and nothing more: no decision rests on it. `secondkey key list` prints the same for
   each key.
-- **Agent** lists the services on this Mac (signer, front end, local agent) with whether each
-  runs, read from launchd without root, and starts, stops or restarts them through the
-  administrator dialog (`sudo /Library/SecondKey/setup.sh service start|stop|restart
+- **Services** (the page was called Agent) says in one line whether the services on this Mac
+  run, read from launchd without root. The page calls the signer **Approval service**, the
+  front end **Approval site** and the local agent **Key service**, by what each is for; the
+  command, the logs and these docs keep the three names. The three cards show
+  when one is stopped, or with **Show Services**; a stopped service marks the sidebar row. It
+  starts, stops or restarts them through the administrator dialog (`sudo /Library/SecondKey/setup.sh service start|stop|restart
   [signer|web|agent|all]`). Stopping the local agent locks every key; stopping the signer or the
   front end stops approvals. A stopped service starts again with the Mac.
+- **The app keeps answering while something waits.** Each call to the local agent waits on a
+  thread of its own, so unlocks left waiting for an approval hold up neither Lock nor a read
+  (they once did, with as many waiting as the Mac has processors). A status waits 15 seconds
+  for the broker's word on the keys and then answers with what the Mac knows itself, inside
+  the 30 seconds the app waits. The Map's lines move only in the window you are at, and not
+  with Reduce Motion on; the times the window shows move each second only while one counts
+  down to the second (an unlock with under a day left), else once a minute. iTerm2 is asked
+  to open a window by a program of its own (`osascript`), and Downloads is looked into off the
+  main thread, so a question macOS asks about either does not hold the window. A sign-in in
+  the browser that still waits is ended when the app quits. **Not handled:** the
+  administrator dialog still holds the window and the menu while it is up, and a Touch ID
+  window for a request that arrives meanwhile opens only after it: Apple runs that dialog
+  only from the app's main thread, and from another program it would name that program
+  instead of SecondKey.
 - A key this Mac has that is not the one the broker has under its name (status `mismatch`) shows
   both fingerprints and offers Rotate; only a key the Mac never made is offered for removal from
   the policy alone.
-- **Lock all** is one operation of the local agent (`lock.all`), which forgets every unlocked key
+- **Lock All** is one operation of the local agent (`lock.all`), which forgets every unlocked key
   and withdraws every waiting request at once, so a key unlocked since the app last looked is not
   missed. A request withdrawn on the Mac cannot unlock its key afterwards, even if its approval is
   being opened at that moment.
@@ -1877,8 +2178,8 @@ every build.
   folder or Downloads, or one you choose. With a signature beside such a package (its `.sig`, or
   the release's manifest and its `.sig`) the app checks it, and does not open a package that fails;
   without one it says the package is not checked. It opens it in Apple's Installer, which reads the
-  file again later. **Settings, Updates** asks GitHub for the newest release and offers
-  **Download and install…**: the app downloads the package and checks it against the release key it
+  file again later. **General, Updates** asks GitHub for the newest release and offers
+  **Download and Install…**: the app downloads the package and checks it against the release key it
   carries. Then it shows the administrator dialog, and root copies the package to a folder only
   root can write, checks signature and SHA-256 again there, and installs that copy. So a package
   changed after the first check is refused. The app closes near the end and the new one opens. A
@@ -1943,83 +2244,181 @@ GitHub release, cannot get a package installed through them. But `install.sh` it
 the site, on a first install and on every upgrade made with it, so you trust the site (and
 whoever can push to the repository that publishes it) for the key it carries; the key is also in
 the repository, and at `https://secondkey.secondstack.ai/release-signers`, to compare. The app's
-**Settings, Updates** checks every download against the key the app was installed with, and trusts
+**General, Updates** checks every download against the key the app was installed with, and trusts
 neither. An old release carries a good signature too. `install.sh` refuses one older than the
 newest it knows; the app refuses one that is not newer than what is installed. Neither can tell
 that a still newer release is being kept from you. A program running as you can always show a
 password prompt of its own; no check here stops that. The package has no Apple signature. Whoever can sign with a key in `release-signers` can make
 releases: for the key in the chip, a program on the release Mac during an unlock of it; for a
 key in a file, whoever has the file and its passphrase.
-- **Settings, This Mac** names the Mac for people: your other Macs and its own app show that
+- **Notifications** and **General** are the last two rows of the sidebar, under This Mac;
+  there is no separate Settings page. **General** (⌘,) has this Mac's name, Open at login,
+  Connect and Updates. A phone that has stopped showing notifications is said on both, and
+  marks Notifications with a dot.
+- **General, This Mac** names the Mac for people: your other Macs and its own app show that
   name (`secondkey name "Office Mac"` in a terminal). It is a label kept by the broker, written
   to the audit log. The agent's name in the policy stays: approvals, the approval pages and the
   Touch ID windows name the Mac by it, and another Mac shows the new name with the name it was
   paired as ("Paired as mac-mini"), because the new name is the broker's word and a taken-over
   broker could give one Mac another's name.
-- **Settings** also holds how long Connect asks for when a key is locked and what the Unlock
-  form starts at (each cut to the key's own limit), and notifications on the Mac: when an unlock
+- **General** also holds the **Unlock time**: how long Connect asks for and what the Unlock
+  form starts at, for a key with no default unlock of its own (each cut to the key's own
+  limit), and **Notifications** the notifications on
+  the Mac: when an unlock
   is approved or a request ends without one (on unless you turn it off; macOS asks once whether
   SecondKey may notify), five minutes before a key locks, and when it locks.
-  They name the key only, and come only while the app runs. Turning on Touch ID there also turns
+  They name the key only, and come only while the app runs; **Test** beside macOS notifications
+  shows one from the app. Turning on Touch ID also turns
   on **Open at login**, and says so: Touch ID approves only while the app runs.
-- **How you hear of a request**, in Settings, draws the route a request takes: this Mac (the
-  Touch ID window), then the phone, then the backup (ntfy or Telegram). Each step says how it
-  stands and has a test. **Test Touch ID** has Touch ID sign a text the local agent made up for
-  the test, which starts as no approval does and goes to no broker, and the agent checks the
-  signature against the key it allows: the way an approval takes, with nothing unlocked.
-  **Test notification** shows one from the app. The phone's **Test** sends the fixed test text
-  and says whether the phone showed it, and after how long; the backup's says only that ntfy or
-  Telegram took it. **Set up** for the phone shows the Passkeys page as a QR code, since only
-  the phone can turn its notifications on; for the backup it chooses ntfy, Telegram or none
-  through the administrator dialog, and shows a new ntfy topic to put in the ntfy app. A
+- **Approvers** is everything that can approve an unlock on this Mac, as one table: this Mac's
+  Touch ID, each iPhone, each other Mac whose Touch ID approves for this one, and each passkey.
+  A row says what it approves with, what it connects over (Tailscale, when the approval site's
+  address is a tailnet name, and Relay beside it for the iPhone app while the relay is on;
+  none for Touch ID here) and its code. The **This Mac** row has the Touch ID switch, how many
+  keys Touch ID can approve now and under it which not yet, each a link to that key's page,
+  and **Test Touch ID** in its menu;
+  an iPhone's row names the keys it cannot approve yet, with **Make Keys Ready…**.
+  **Connections**, under the table, has the two ways to this Mac and who uses each: its own
+  address, for the approval site, your other Macs and the iPhone app, and the **SecondKey
+  Relay** switch, for the iPhone app only, which runs
+  `secondkey admin phone reach on` or `off` as an administrator; its help says what the relay sees.
+  **Approving for other Macs** lists the Macs this one approves for.
+  The test has Touch ID sign a text the local agent made up for it, which starts as no approval
+  does and goes to no broker, and the agent checks the signature against the key it allows: the
+  way an approval takes, with nothing unlocked. While a passkey has not allowed Touch ID yet,
+  **Finish Setup…** shows the three steps on the phone, with the code.
+- **Activity** lists what this Mac asked for and how each request ended, newest first: the
+  key, what it was for, the program that asked, who approved it and with what (a passkey,
+  Touch ID or Face ID), for how long, how it ended, and how many logins were made under it. A
+  request the Mac refused to unlock says why. A menu shows one key alone, and **Open on
+  Approval Site** opens the site's Activity page. In a terminal it is `secondkey activity
+  [--key NAME] [--json]`. The Mac asks the broker for its own history (`GET /v1/activity`) and
+  is told of no other Mac's requests; the local agent leaves out any story that names a key or
+  a server by something that is no name. The page only reads: it approves, locks and changes
+  nothing. **Not protected:** it is the broker's record, so a broker that was taken over can
+  show a wrong history here, as on the approval site. It holds this Mac's requests only and
+  the newest of them; the approval site has every Mac's, and the audit log has them all.
+- **Removing an approver.** A row's menu has **Copy Code** and **Remove…**. Remove runs
+  `secondkey trust remove CODE` as an administrator, or `secondkey admin phone remove NAME` for
+  an iPhone, which takes it away at the broker too. It only takes access away, so no code is
+  compared; the app says first what follows, and that a removed passkey is still at the broker
+  until you remove it on the approval site. The app adds nothing to the list: **Add** opens
+  the commands in a terminal, where the codes are compared, and **Passkey from the Approval Site…**
+  shows `sudo secondkey trust add`.
+- **A Mac this one approves for** says whether a passkey there allowed it, and **Setup
+  Steps…** lists what is left. Whether that Mac has accepted this one (`sudo secondkey trust
+  add` there) is on that Mac's own list, which nothing tells this Mac: the sheet says so, and
+  gives the command for when a touch here unlocks nothing there.
+- **Notifications** has two groups, by what a notification is about.
+  **Approval requests** has **Approve first on** and one list of every place that is told of a
+  waiting request, in the order it is told, each row with when: this Mac's Touch ID window,
+  with a test; an iPhone with the app, by name; a phone with the approval site on its Home
+  Screen, by its push service and when it last showed a notification, or in orange how many it
+  missed; then ntfy and Telegram, each with a switch and a test, which says only that ntfy or
+  Telegram took it. **Test Phones** sends the fixed test text to all the phones, since the
+  broker has one test for them, and says whether a phone with the site showed it, and after how
+  long. **Key activity** has the three notifications this Mac shows about its keys, and a
+  test. A row's menu says what can be taken away and where: **Remove iPhone…** removes the
+  iPhone as an approver (its notifications alone are turned off in the app on the iPhone), and
+  **Stop Notifications…** shows the steps, the page as a QR code for the phone, and **Open
+  Notifications Page**, which opens the approval site in the browser on this Mac: the broker stops the approval site's notifications only
+  with a passkey, from any browser signed in there, the phone's or this Mac's. **Set Up Approval Site…** shows the site's Notifications page
+  as a QR code, since only the phone can turn its notifications on; for ntfy and Telegram the
+  sheet chooses one or none through the administrator dialog, and shows a new ntfy topic
+  to put in the ntfy app. A
   Telegram token goes to the command in a file only you and root read, for a moment, never as an
   argument. For Telegram the sheet lists the three steps (make a bot with @BotFather, press
-  Start in a chat with it, the chat id), and **Find my chat id** asks Telegram who wrote to the
+  Start in a chat with it, the chat id), and **Find My Chat ID** asks Telegram who wrote to the
   bot in the last day, so the number need not be looked up. Anyone who knows a bot's name can
   write to it, so it shows the name and you check that it is you. In a terminal the same is
   `secondkey notify`, `secondkey notify test [phone|backup]` and `secondkey notify
   telegram-chat < token-file`.
-- The window's sidebar has **Keys** (the keys for servers, each with what it opens and one
-  button: Connect, or Lock while it is unlocked; a click opens the key), **Servers** (below),
-  **Git** (the keys for GitHub, GitLab and other git hosts, one card each: the account, which
-  app it is unlocked for and how long, Lock), **Map**, **Passkeys**, **Agent** (whether the three
-  services run, Restart, and Stop behind a menu) and **Settings**.
-- **Approve in the iPhone app**, in Settings once an iPhone is paired: whether the app reaches
-  this Mac through the relay where the phone cannot reach the Mac's own address, whether the
-  Mac is connected to the relay now, and a switch that runs `secondkey admin phone reach on` or
-  `off` as an administrator. It says there what the relay sees.
-- **Add an iPhone…** on the Passkeys page, and under **+**, opens `sudo secondkey admin phone
+- The window's sidebar has one page for each kind of thing a key opens, the same kinds as
+  **+ Add**: **Servers** (below), **Git** (GitHub, GitLab and other git hosts), **Cloud** (the
+  accounts at each cloud, grouped by cloud: AWS accounts, Azure tenants and DigitalOcean teams) and **Signing** (the keys that sign files). On the last three a key is a card: what
+  it is, which program it is unlocked for and how long, **Lock**, **Unlock…**, and **Details**
+  for the key's own page. A key not confirmed or not created yet has **Confirm…** or **Create
+  Key** there, and a cloud key with nothing stored yet has the button that stores it (**Add
+  Access Key…**, **Sign In…** or **Add API Token…**) where Unlock… would be, on its own page
+  too. What an Unlock…, a Lock or a Connect could not do is said under the key's row: on these
+  pages, on Keys and in the menu. Under them, **Keys** lists every key whatever it is for, with one
+  button (Unlock…, Lock, Withdraw or Confirm…), and **Map** draws them. Then, under This Mac, **Approvers**, **Activity**,
+  **Notifications**, **Services** (whether the three services run, Restart, and Stop behind a menu) and **General**.
+  An AWS account, an Azure tenant or a DigitalOcean team is on no other page: it is not a server.
+- **Setup** is on top of the sidebar while something is left to set up: a passkey, a first key,
+  keys that are not confirmed, a way to be notified, and what is optional (Touch ID, the iPhone
+  app, opening at login). Each step says its state and has the one button that leads to where
+  it is done; the page itself adds no approver, confirms no key and approves nothing. The row
+  shows the number of steps still needed. With only optional steps left, **Hide Setup** takes
+  it away, and it returns when a step is needed again. A Mac with nothing yet opens on it.
+- **Search** in the toolbar (⌘F) finds servers, git hosts, accounts, signing names, keys,
+  other Macs and pages by any words of their name, address, user or key; Return opens the
+  first. It reads only what the app already shows, and it is the window's only search. A row
+  that opens a page (a key, a server) also opens with Space once Tab has reached
+  it, with Keyboard navigation on in System Settings as for a button, and as an action in
+  VoiceOver. The **Go** menu has the pages (⌘1 to ⌘9 in
+  the sidebar's order) and **Refresh** (⌘R); **Lock All** is ⌘L, and **Settings…** (⌘,) opens
+  General.
+- **A key's page** has its state, the time left, Lock and Unlock, and its servers on top.
+  **Details**, closed until clicked, holds what is read once: how a program asks for the key,
+  where the two halves of its password are kept, the fingerprint and the lines to copy.
+- **One mark for the administrator dialog.** A button or switch that opens the system's
+  password dialog has a lock and "Requires an administrator password." beside it; a
+  confirmation ends with the same sentence. Deleting a key with its settings, and moving a
+  key's only server, which deletes the emptied key, each ask once: the two commands run as
+  root one after the other, the second only if the first worked, and the app says which it
+  was when the second fails.
+- **For a screen reader**, buttons that are only a picture have names, a state shown by a
+  colour also has a word or a shape of its own, and the Map's boxes read their name and
+  state.
+- **Unlock…** asks for an unlock from the app, as `secondkey unlock NAME --scope any` does. The
+  app will not use the key itself, so the unlock is for every program of yours, the widest kind,
+  and the sheet says so before it asks, with what that covers for a git host, an AWS account, an Azure
+  tenant, a DigitalOcean team or a key that signs files. It offers every time up to the key's longest and never more than a day,
+  and starts where Connect does: at the key's own default unlock, which is always among the
+  choices, or at the **Unlock time** in General for a key that has none, and at a day at most. While the key is unlocked for one app only the
+  button stays, as **Unlock for Every Program…**: locking the key first would end that app's
+  unlock. For a key that stays unlocked until it is
+  locked the last choice is **Until locked, up to 7 days**, never picked already, and with it
+  picked the sheet says that every program can use the key for that long. The request then waits like any other and
+  you approve it the same way. A key that only the approval pages may unlock has **Open Approval
+  Site** in the button's place (**Open Site** in a list), and its Connect is greyed out, with
+  the reason, until the key is unlocked there.
+- **iPhone with Face ID…** under **Add** on the Approvers page, and under **+**, opens `sudo secondkey admin phone
   add NAME` in a terminal and lists the steps: scan the code with the iPhone app, compare the
   short codes, allow the phone with a passkey. The app here pairs nothing itself and handles
-  no secret of the pairing. A phone this Mac accepts is on the Passkeys page as "Face ID on
-  NAME", with its code.
+  no secret of the pairing. A phone this Mac accepts is on the Approvers page under iPhones,
+  with its code.
 - **Other Macs.** On a Mac that approves for another, the sidebar has a row for that Mac, with
   the number of its requests that wait. Its page shows those requests with a Touch ID button,
   its keys and whether each is unlocked, as its broker says, and what this Mac approved. The
   Map shows it below this Mac's own keys, and a Mac with no key of its own opens on that page.
-  The menu lists the waiting requests too, and Settings says for each such Mac whether a
+  The menu lists the waiting requests too, and Approvers says for each such Mac whether a
   passkey there has allowed this Mac's code yet. The page does not lock or unlock.
 - **+ Add** in the toolbar is the one way to add anything: **Servers…**, **GitHub or
   GitLab…** (also File ⌘N and ⇧⌘N) or **Passkey…**. Adding a passkey, for another phone,
-  another Mac or a hardware key, is also a button on the Passkeys page. The app only opens
+  another Mac or a hardware key, is also under **Add** on the Approvers page. The app only opens
   `sudo secondkey admin approver code NAME` in a terminal window and lists the steps, with a QR
   code to the Passkeys page: the password and both codes stay in that window, so the app,
   which runs as you, cannot add a passkey.
 - The window shows each key's servers, users, longest and usual unlock, and whether the Mac may
-  ask for it; **Change…** beside each changes it through an administrator dialog, and the minus
-  beside a server takes it out of the key (`key uninstall` as you, then `admin key
-  remove-server`); the arrow beside it gives it a key of its own, or moves it to another key
-  (`key uninstall`, `admin key move-server`, `key create`, your passkey, `key install`). It also shows each key's fingerprint and the code to compare when confirming
+  ask for it; **Change…** beside each changes it through an administrator dialog. The menu
+  beside a server has **Remove from KEY…**, which takes it out of the key (`key uninstall` as
+  you, then `admin key remove-server`), and **Move to Its Own Key…** or **Move to Another
+  Key…** (`key uninstall`, `admin key move-server`, `key create`, your passkey, `key
+  install`); how either went is shown under the servers. After a change of login users that
+  adds one, a line with **Install on Servers** stays on the key's page until it is done or
+  closed. It also shows each key's fingerprint and the code to compare when confirming
   it, the passkeys this Mac accepts, and who the agent is to the broker.
-- **Servers…** (also **Add from your ssh config…** on the Servers page, and
-  **Add servers to this key…** on a key's page) brings servers in: first which
+- **Servers…** (also **Add…** and **Add from ssh Config…** on the Servers page, and
+  **Add Servers…** on a key's page) brings servers in: first which
   servers, typed in (name, address, port, user) or from your ssh config; then which key opens
   each, new or existing, proposed by name prefix, one per server, or all to an existing key, with
   the longest unlock for new keys. A key is never made on its own: a key exists to open servers.
   Then the policy (one administrator dialog), the new keys made and confirmed with your passkey
   (the guide below, one key at a time), and the keys put on the servers: through your renamed
-  `NAME-old` entry for a server from your config, directly for one typed in. **Make the key** does
-  the same for a key the policy names that was never made. **Check** and **Put the key on its servers** run `secondkey key
+  `NAME-old` entry for a server from your config, directly for one typed in. **Create Key** does
+  the same for a key the policy names that was never made. **Check** and **Install on Servers** run `secondkey key
   check` and `key install` for a confirmed key.
 
 It runs as you and talks to the local agent's socket exactly as `secondkey status`, `unlock` and
@@ -2044,9 +2443,12 @@ program running as you can show the same dialog, so approve it only right after 
 key; this is the same trust as typing your password to `sudo`. No helper stays installed with
 root, because without a Developer ID it could not tell this app from a copy.
 
-**Replace or remove** runs `key uninstall`, `key rotate` and `key delete` (below); when they stop
+**Replace or remove** runs `key uninstall`, `key rotate` and `key delete` (below). Each asks
+first, **Remove from Servers…** too, and the question says what the action does and what it
+leaves elsewhere: an access key that still works at AWS, a sign-in Microsoft still accepts, a
+token that still works at DigitalOcean, a key the git host still accepts. When they stop
 because your own ssh could not log in, the app says why and offers **Open in Terminal** and
-**Delete anyway** or **Rotate anyway** (`--force`). For a confirmed key the last step of Rotate and
+**Delete Anyway** or **Rotate Anyway** (`--force`). For a confirmed key the last step of Rotate and
 Delete, and Forget for an access key, goes through the administrator dialog (see "Deleting a key
 takes an administrator"). Delete can also take the key out of the policy
 (`admin key remove`, through the administrator dialog), and a key the policy names but the Mac
@@ -2070,6 +2472,9 @@ for the same address and port (a way around SecondKey). Below that it counts the
 ssh config that are not in SecondKey yet. The policy file itself is readable only by the signer's
 account, so the app and the command say "the broker's policy" and no more.
 
+An AWS account, an Azure tenant or a DigitalOcean team is listed there too, as what it is and no server: nothing logs in to it,
+so it is in no ssh config, and neither the command nor the app counts it as missing from one.
+
 ### Names you already use
 
 SecondKey's `ssh_config` is read first, so a name in it decides where `ssh` and `git` go. The
@@ -2080,14 +2485,14 @@ GitHub's or GitLab's own address. Everything you run goes where it went before.
 
 If the server is yours, say yes to the address shown, in one of three places: `secondkey key
 install` asks before it puts the key there, `secondkey servers use NAME` asks by itself, and the
-app's page of the server has **Use this name for ADDRESS…**. The yes is for that address: if the
+app's page of the server has **Use This Name for ADDRESS…**. The yes is for that address: if the
 broker later gives another one, the name is left out again. It is kept in
 `~/.secondkey/ssh_names.json`. A name with the same address in both places needs no question, and
 the names SecondKey had when you upgraded stay as they were.
 
 ### Bringing servers in from an ssh config
 
-`secondkey import` (or **Add servers…** in the app) offers the servers of `~/.ssh/config`,
+`secondkey import` (or **Add Servers…** in the app) offers the servers of `~/.ssh/config`,
 or of another file with `--config`, and the files it includes. What each is comes from `ssh -G
 NAME`, as ssh itself would use it; that looks each host name up in DNS, so a name that does not
 answer takes a few seconds, and the terminal shows how many entries are done. The app lists the
@@ -2103,7 +2508,7 @@ yet), and names SecondKey does not take. A git host (`github.com`, `gitlab.com`,
 logs in as `git`) is offered with a key of its own, as git (see "Git hosts: GitHub and GitLab").
 
 Servers are proposed in keys by name prefix and login user (`Hetzner2-*` as ubuntu becomes
-`hetzner2` or `hetzner2-ubuntu`); `--each`, or **One per server** in the app, gives each server
+`hetzner2` or `hetzner2-ubuntu`); `--each`, or **One per Server** in the app, gives each server
 a key of its own, and in the app any server's key can be renamed. Servers with different users
 can share a key when you give them the same one: the key then names the user for each server
 (see "Different users on different servers"). A key that exists gets the new servers, each as
@@ -2152,10 +2557,11 @@ run the command at one.
 A key in the chip has no backup, and an access key kept under one cannot be read back. Every
 program you run can talk to the local agent. So once a key is confirmed, the local agent deletes
 or replaces it only for an administrator of the Mac, and the same goes for forgetting the access
-key it keeps, or storing another one in its place.
+key or the sign-in to Microsoft it keeps, or storing another access key, or another person's
+sign-in, in its place.
 
 You run the same commands: `key delete`, `key rotate`, `aws remove`, `aws add` over another access
-key, and `key move-server` when it leaves a key with no server. Each does its checks and its work
+key, `azure remove`, `azure signin` as another person, `digitalocean remove`, `digitalocean add` over another token, and `key move-server` when it leaves a key with no server. Each does its checks and its work
 on the servers as you, and only its last step through `sudo`, with the installed program
 (`secondkey agent-admin`, which takes one of three steps and a key's name, and does nothing else).
 `key delete` asks for the password before it takes the key's line off any server: with no
@@ -2185,14 +2591,14 @@ anything is done.
 |---|---|---|
 | `/Library/SecondKey/bin/` | root | `secondkey` and `secondkey-enclave`; `/usr/local/bin/secondkey` links here |
 | `/Library/SecondKey/run/agent.sock` | `_secondkey` | The socket `ssh` and the commands use |
-| `/var/db/secondkey/` | `_secondkey`, closed to everyone else | `enrol_key`, `config.toml`, `keys/*.blob`, `keys/*.half` (the agent's half of each password), `keys/*.box` (each key's second chip key, for what is kept under it), `keys/*.unconfirmed` (a new key not seen confirmed yet), `keys/*.sealed` and `keys/*.cloud` (an AWS access key, encrypted, and the Mac's record of whose it is), `approvers.json` (the passkeys this Mac unlocks for, and the other Macs whose Touch ID it accepts), `touchid.json` (the Touch ID keys, if on) and `hosts.json` (the host keys of the servers it has seen) |
+| `/var/db/secondkey/` | `_secondkey`, closed to everyone else | `enrol_key`, `config.toml`, `keys/*.blob`, `keys/*.half` (the agent's half of each password), `keys/*.box` (each key's second chip key, for what is kept under it), `keys/*.unconfirmed` (a new key not seen confirmed yet), `keys/*.sealed` and `keys/*.cloud` (an AWS access key or a sign-in to Microsoft, encrypted, and the Mac's record of whose it is), `approvers.json` (the passkeys this Mac unlocks for, and the other Macs whose Touch ID it accepts), `touchid.json` (the Touch ID keys, if on) and `hosts.json` (the host keys of the servers it has seen) |
 | `/Library/SecondKey/etc/policy.toml` | `_secondkey_signer`, closed to everyone else | The policy (single-Mac set-up) |
 | `/var/db/secondkey-signer/` | `_secondkey_signer`, closed to everyone else | The broker's halves (or copies locked to passkeys), passkey public keys, the audit log |
 | `/Library/SecondKey/run/signer/` | `_secondkey_signer`, group `_secondkey_web` | The signer's two sockets |
 | `/Library/SecondKey/app.cdhash` | root | The code hash of `/Applications/SecondKey.app`, for the local agent to know the app by |
 | `/Library/LaunchDaemons/dev.secondkey.*.plist` | root | Start the services at boot and restart them |
 | `/var/log/secondkey-*.log` | each service | Service logs |
-| `~/.secondkey/` | you | `ssh_config`, `ssh_names.json` (names you let SecondKey take), `known_hosts`, `keys/*.pub`. Nothing secret |
+| `~/.secondkey/` | you | `ssh_config`, `ssh_names.json` (names you let SecondKey take), `known_hosts`, `keys/*.pub`, `azure/NAME/` (the folder `az` keeps for a key for Azure: your subscriptions and its settings). Nothing secret |
 
 `packaging/macos/service.sh install --broker URL --name NAME` installs only the local agent, for
 use with a broker elsewhere; `remove` and `purge` work as for the set-up script.

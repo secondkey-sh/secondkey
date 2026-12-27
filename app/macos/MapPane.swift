@@ -7,14 +7,14 @@ import SwiftUI
 struct MapPane: View {
     @EnvironmentObject var store: Store
     @StateObject private var width = MapWidth()
+    @StateObject private var fold = MapFold()
 
     private let keyRow: CGFloat = 46
     private let serverRow: CGFloat = 58
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PageHeader(title: "Map", about: "Your phone, the broker, this Mac, its keys and the servers each opens. "
-                + "Click a key to connect or lock it, a server to connect to it, the broker to open its approval pages.")
+            PageHeader(title: "Map", about: "Click a key or a server to connect.")
             Legend(halves: store.keys.contains { $0.otherHalf != .unknown })
             // Measures the width the map has, without taking any height.
             Color.clear.frame(maxWidth: .infinity).frame(height: 0)
@@ -24,7 +24,7 @@ struct MapPane: View {
                         .onChange(of: g.size.width) { _, w in width.value = w }
                 })
             if store.keys.isEmpty {
-                Text(store.macs.isEmpty ? "The policy gives this Mac no key." : "This Mac has no key of its own.").foregroundStyle(.secondary)
+                Text(store.macs.isEmpty ? "This Mac has no keys." : "This Mac has no keys of its own.").foregroundStyle(.secondary)
             } else {
                 // The map is laid out at no less than a usable width and scaled down to fit a
                 // narrower window, so all of it shows.
@@ -34,8 +34,8 @@ struct MapPane: View {
                 let inner = natural - 48 - 2 * 50
                 let macW = min(220, inner * 0.3), keyW = min(260, inner * 0.37), serverW = min(250, inner * 0.33)
                 let layout = Layout(store: store, width: natural, macW: macW, keyW: keyW,
-                                    serverW: serverW, keyRow: keyRow, serverRow: serverRow)
-                MapCanvas(layout: layout, macW: macW, keyW: keyW, serverW: serverW)
+                                    serverW: serverW, keyRow: keyRow, serverRow: serverRow, expanded: fold.keys)
+                MapCanvas(layout: layout, macW: macW, keyW: keyW, serverW: serverW, fold: fold)
                     .scaleEffect(scale, anchor: .topLeading)
                     .frame(width: avail, height: layout.height * scale, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -53,15 +53,34 @@ final class MapWidth: ObservableObject {
     @Published var value: CGFloat = 760
 }
 
+// The keys whose servers the map shows one by one. A key with many servers shows them as one
+// box until it is clicked: sixty lines from one key are a smear, not a picture.
+final class MapFold: ObservableObject {
+    @Published var keys: Set<String> = []
+    func toggle(_ key: String) {
+        if keys.contains(key) { keys.remove(key) } else { keys.insert(key) }
+    }
+}
+
+// The servers of one key that the map shows as one box.
+struct MapServerGroup {
+    let key: String
+    let count: Int
+    let expanded: Bool
+    let point: CGPoint
+}
+
 struct MapCanvas: View {
     @EnvironmentObject var store: Store
     let layout: Layout
     let macW: CGFloat, keyW: CGFloat, serverW: CGFloat
+    @ObservedObject var fold: MapFold
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            DotGrid()
-            Edges(edges: layout.edges)
+            // The lines say nothing a box does not: each box reads its own state aloud.
+            DotGrid().accessibilityHidden(true)
+            Edges(edges: layout.edges).accessibilityHidden(true)
             PhoneNode(passkeys: store.accepts, halves: layout.halves.phone)
                 .frame(width: macW, height: layout.phoneH)
                 .position(layout.phone)
@@ -79,6 +98,14 @@ struct MapCanvas: View {
                 MapServer(server: s, keys: layout.keysOf[s.name] ?? [], width: serverW)
                     .position(layout.serverPoints[i])
             }
+            ForEach(layout.groups, id: \.key) { g in
+                MapServerGroupNode(group: g)
+                    .frame(width: serverW)
+                    .contentShape(Rectangle())
+                    .onTapGesture { fold.toggle(g.key) }
+                    .accessibilityAddTraits(.isButton)
+                    .position(g.point)
+            }
         }
         .frame(width: layout.width, height: layout.height)
     }
@@ -94,6 +121,7 @@ struct Layout {
     let keys: [CGPoint]
     let servers: [HostAddr]
     let serverPoints: [CGPoint]
+    let groups: [MapServerGroup]
     let keysOf: [String: [AgentKey]]
     let macRight: CGFloat
     let broker: CGPoint
@@ -107,14 +135,42 @@ struct Layout {
     let serverLeft: CGFloat
     let edges: [Edge]
 
-    init(store: Store, width: CGFloat, macW: CGFloat, keyW: CGFloat, serverW: CGFloat, keyRow: CGFloat, serverRow: CGFloat) {
-        var seen = Set<String>()
-        var servers: [HostAddr] = []
+    // A key with more servers than this, that no other key opens and nothing uses now, shows
+    // them as one box.
+    static let fold = 5
+
+    init(store: Store, width: CGFloat, macW: CGFloat, keyW: CGFloat, serverW: CGFloat, keyRow: CGFloat, serverRow: CGFloat,
+         expanded: Set<String> = []) {
         var keysOf: [String: [AgentKey]] = [:]
         for k in store.keys {
-            for h in k.hosts ?? [] {
-                keysOf[h.name, default: []].append(k)
-                if seen.insert(h.name).inserted { servers.append(h) }
+            for h in k.hosts ?? [] { keysOf[h.name, default: []].append(k) }
+        }
+        // The right column, top to bottom: a server, or the box that stands for a key's many.
+        enum Row { case server(HostAddr), group(key: String, count: Int, expanded: Bool) }
+        var rows: [Row] = []
+        var seen = Set<String>()
+        // The servers the map does not show one by one, and the key whose box stands for them.
+        var foldedInto: [String: String] = [:]
+        for k in store.keys {
+            let hosts = k.hosts ?? []
+            // Only what is the same for all of them folds: one key's, locked, waited for by nobody.
+            let quiet = hosts.filter { h in
+                keysOf[h.name]?.count == 1 && [.locked, .inactive].contains(Edge.State.of(k, server: h.name))
+            }
+            let folds = quiet.count > Self.fold
+            let open = expanded.contains(k.name)
+            for h in hosts where !(folds && quiet.contains(h)) {
+                if seen.insert(h.name).inserted { rows.append(.server(h)) }
+            }
+            if folds {
+                rows.append(.group(key: k.name, count: quiet.count, expanded: open))
+                for h in quiet {
+                    if open {
+                        if seen.insert(h.name).inserted { rows.append(.server(h)) }
+                    } else {
+                        foldedInto[h.name] = k.name
+                    }
+                }
             }
         }
         // The boxes are as tall as what they say: a header, a row for each passkey, and the
@@ -128,14 +184,13 @@ struct Layout {
         let gap: CGFloat = 30
         let left = phoneH + gap + brokerH + gap + macH
         let pad: CGFloat = 24
-        let height = max(CGFloat(store.keys.count) * keyRow, CGFloat(servers.count) * serverRow, left) + pad * 2
+        let height = max(CGFloat(store.keys.count) * keyRow, CGFloat(rows.count) * serverRow, left) + pad * 2
         self.macH = macH
         self.brokerH = brokerH
         self.phoneH = phoneH
         self.halves = halves
         self.width = width
         self.height = height
-        self.servers = servers
         self.keysOf = keysOf
         let macX = pad + macW / 2
         let serverX = width - pad - serverW / 2
@@ -146,8 +201,18 @@ struct Layout {
         mac = CGPoint(x: macX, y: leftTop + phoneH + gap + brokerH + gap + macH / 2)
         let keyTop = (height - CGFloat(store.keys.count) * keyRow) / 2 + keyRow / 2
         keys = store.keys.indices.map { CGPoint(x: keyX, y: keyTop + CGFloat($0) * keyRow) }
-        let serverTop = (height - CGFloat(servers.count) * serverRow) / 2 + serverRow / 2
-        serverPoints = servers.indices.map { CGPoint(x: serverX, y: serverTop + CGFloat($0) * serverRow) }
+        let serverTop = (height - CGFloat(rows.count) * serverRow) / 2 + serverRow / 2
+        var servers: [HostAddr] = [], serverPoints: [CGPoint] = [], groups: [MapServerGroup] = []
+        for (i, row) in rows.enumerated() {
+            let at = CGPoint(x: serverX, y: serverTop + CGFloat(i) * serverRow)
+            switch row {
+            case .server(let h): servers.append(h); serverPoints.append(at)
+            case .group(let key, let count, let open): groups.append(MapServerGroup(key: key, count: count, expanded: open, point: at))
+            }
+        }
+        self.servers = servers
+        self.serverPoints = serverPoints
+        self.groups = groups
         macRight = macX + macW / 2
         keyLeft = keyX - keyW / 2
         keyRight = keyX + keyW / 2
@@ -163,10 +228,15 @@ struct Layout {
         for (i, k) in store.keys.enumerated() {
             let state = Edge.State.of(k, server: nil)
             edges.append(Edge(from: CGPoint(x: macRight, y: mac.y), to: CGPoint(x: keyLeft, y: keys[i].y), state: state))
-            for h in k.hosts ?? [] {
+            for h in k.hosts ?? [] where foldedInto[h.name] == nil {
                 guard let j = servers.firstIndex(where: { $0.name == h.name }) else { continue }
                 edges.append(Edge(from: CGPoint(x: keyRight, y: keys[i].y), to: CGPoint(x: serverLeft, y: serverPoints[j].y),
                                   state: Edge.State.of(k, server: h.name)))
+            }
+            // One line to the box that stands for its folded servers, which are all locked.
+            if let g = groups.first(where: { $0.key == k.name && !$0.expanded }) {
+                edges.append(Edge(from: CGPoint(x: keyRight, y: keys[i].y), to: CGPoint(x: serverLeft, y: g.point.y),
+                                  state: k.status == "ready" || k.status == nil ? .locked : .inactive))
             }
         }
         // Drawn last on top: the lines that matter now.
@@ -185,6 +255,17 @@ struct Edge {
             }
             if k.isPending { return .waiting }
             return k.status == "ready" || k.status == nil ? .locked : .inactive
+        }
+
+        // The legend's words, which a box reads aloud for its lines.
+        var words: String {
+            switch self {
+            case .open: return "usable now"
+            case .waiting: return "waiting for approval"
+            case .locked: return "locked"
+            case .inactive: return "not created or not confirmed"
+            case .broken: return "approval service not responding"
+            }
         }
 
         var color: Color {
@@ -213,9 +294,21 @@ struct Edge {
 
 struct Edges: View {
     let edges: [Edge]
+    @Environment(\.controlActiveState) private var window
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // Whether the lines are drawn moving, thirty times a second: only while one is of a key
+    // that is unlocked or waited for, and only in the window a person is at. A key can stay
+    // unlocked for days, and a window left open on the map behind others, or on a Mac nobody
+    // is at with another app in front, then draws its lines once and lets them rest. Not at
+    // all with Reduce Motion on.
+    static func moves(_ states: [Edge.State], windowIsKey: Bool, reduceMotion: Bool) -> Bool {
+        windowIsKey && !reduceMotion && states.contains { $0 == .open || $0 == .waiting }
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+        let moves = Self.moves(edges.map(\.state), windowIsKey: window == .key, reduceMotion: reduceMotion)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !moves)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             Canvas { ctx, _ in
                 for e in edges {
@@ -274,7 +367,7 @@ struct Halves {
         } else if signer > 0 {
             broker = "The other half of \(counted(signer, "key")). Of \(passkeys) more, only copies it cannot open"
         } else if passkeys > 0 {
-            broker = "Only copies of the other halves, which it cannot open"
+            broker = "Only copies of the other halves that it cannot open"
         }
         if passkeys > 0 {
             let it = store.accepts.count > 1 ? "Only they open" : "Only it opens"
@@ -311,18 +404,18 @@ extension AgentKey {
 
     // Where the key's password is, in a sentence or two; nil while the broker has not said.
     func passwordText(brokerHere: Bool) -> String? {
-        let mac = "Its password is in two halves. This Mac's local agent keeps one"
-        let whole = " The password is whole only while the key is unlocked, in the local agent's memory."
+        let mac = "Its password is in two halves. This Mac keeps one"
+        let whole = " The password is whole only in memory on this Mac, while the key is unlocked."
         switch otherHalf {
         case .signer:
-            return mac + ", the broker the other"
-                + (brokerHere ? ": on this Mac too, under another account." : ", on another machine.") + whole
+            return mac + " and the approval service keeps the other"
+                + (brokerHere ? ", also on this Mac under another account." : ", on another machine.") + whole
         case .passkeys:
-            return mac + ". The other is kept only with your passkeys: the broker holds copies it cannot open." + whole
+            return mac + ". The other is kept only with the passkeys. The approval service holds copies it cannot open." + whole
         case .wholeAtSigner:
-            return "Its password is still whole at the broker, the older way. At its next unlock the Mac splits it in two halves and keeps one."
+            return "Its password is still kept whole by the approval service. At the next unlock, this Mac splits it into two halves and keeps one."
         case .wholeWithPasskeys:
-            return "Its password is kept whole with your passkeys, the older way. At its next unlock the Mac splits it in two halves and keeps one."
+            return "Its password is still kept whole with the passkeys. At the next unlock, this Mac splits it into two halves and keeps one."
         case .unknown:
             return nil
         }
@@ -336,6 +429,7 @@ struct HalfLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "circle.lefthalf.filled").font(.caption2).foregroundStyle(.secondary).frame(width: 12)
+                .accessibilityHidden(true)
             Text(text).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -373,7 +467,7 @@ struct PasskeyRows: View {
         }
         ForEach(passkeys, id: \.self) { p in
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "person.badge.key").foregroundStyle(.blue)
+                Image(systemName: "person.badge.key").foregroundStyle(.blue).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(p.approver).font(.caption).lineLimit(1)
                     Text(p.code).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
@@ -392,9 +486,9 @@ struct PhoneNode: View {
     var body: some View {
         MapBox {
             HStack(spacing: 8) {
-                Image(systemName: "iphone").font(.title3).foregroundStyle(.secondary)
+                Image(systemName: "iphone").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(passkeys.count > 1 ? "Your devices" : "Your phone").fontWeight(.medium)
+                    Text(passkeys.count > 1 ? "Devices" : "Phone").fontWeight(.medium)
                     Text(passkeys.count > 1 ? "hold the passkeys" : "holds the passkey").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -405,8 +499,9 @@ struct PhoneNode: View {
                 HalfLine(text: halves)
             }
         }
-        .help("The passkey is on your phone, or whatever you approve with, behind Face ID. "
-            + "This Mac has only its public half, to check each approval for itself.")
+        .help("The passkey stays on the phone or other device, protected by Face ID. "
+            + "This Mac has only the public key, to check each approval")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -418,7 +513,7 @@ struct MacNode: View {
     var body: some View {
         MapBox {
             HStack(spacing: 8) {
-                Image(systemName: "laptopcomputer").font(.title3).foregroundStyle(.secondary)
+                Image(systemName: "laptopcomputer").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("This Mac").fontWeight(.medium)
                     Text(name).font(.caption).foregroundStyle(.secondary)
@@ -429,8 +524,9 @@ struct MacNode: View {
             Text("Accepts approvals from").font(.caption2).foregroundStyle(.secondary)
             PasskeyRows(passkeys: passkeys)
         }
-        .help("The keys are here, usable only by this Mac's chip and only with the whole password. "
-            + "The Mac unlocks on an approval signed by a passkey on its own list.")
+        .help("The keys are in this Mac's Secure Enclave and work only with the whole password. "
+            + "This Mac unlocks them only for an approval from a passkey on its own list")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -441,6 +537,7 @@ struct KeyPill: View {
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
+                // The word under the name says the same as the dot's colour.
                 Circle().fill(dot).frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(key.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
@@ -462,7 +559,21 @@ struct KeyPill: View {
         .background(.background, in: Capsule())
         .overlay(Capsule().strokeBorder(key.isUnlocked ? Color.orange : Color(nsColor: .separatorColor), lineWidth: key.isUnlocked ? 1.5 : 1))
         .contentShape(Capsule())
-        .help("\(key.name): open its page")
+        .help("Open the page for \(key.name)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    // The whole pill in words: the name, the state, who it logs in as, where the other half is.
+    private var spoken: String {
+        var out = ["Key \(key.name)", state]
+        if let u = key.users, !u.isEmpty { out.append("user " + u.joined(separator: ", ")) }
+        switch key.otherHalf {
+        case .signer, .wholeAtSigner: out.append("other half of its password with the approval service")
+        case .passkeys, .wholeWithPasskeys: out.append("other half of its password only with the passkeys")
+        case .unknown: break
+        }
+        return out.joined(separator: ", ")
     }
 
     private var dot: Color {
@@ -488,22 +599,39 @@ struct ServerNode: View {
                 Text(address).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
+            // A shape as well as the colour, for whoever does not see the orange.
+            if open { Image(systemName: "lock.open.fill").font(.caption).foregroundStyle(.orange) }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(.background, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
         .help(signs ? "Files are signed as \(Sign.namespace(server.name)) with " + keys.map(\.name).joined(separator: ", ")
               : "\(server.name) \(address), opened by " + keys.map(\.name).joined(separator: ", "))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    // The whole box in words: what it is, its state as its lines show it, and its keys.
+    private var spoken: String {
+        let name: String = signs ? "Files signed as " + Sign.namespace(server.name) : server.name
+        let by: String = (signs ? "signed with " : "opened by ") + keys.map(\.name).joined(separator: ", ")
+        let parts: [String] = [name, address, state.words, by]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // What a key signs files as, not a server: every key that has it is one that signs.
     private var signs: Bool { !keys.isEmpty && keys.allSatisfy(\.isSign) }
 
     // Some key opens this server right now.
-    private var open: Bool { keys.contains { Edge.State.of($0, server: server.name) == .open } }
+    private var open: Bool { state == .open }
+
+    // The most that any of its keys can do here now, as its lines show it.
+    private var state: Edge.State {
+        keys.map { Edge.State.of($0, server: server.name) }.max { $0.rawValue < $1.rawValue } ?? .inactive
+    }
 
     var address: String {
-        if isAWSAccount(server.name) { return "AWS account" }
+        if let c = CloudKind.ofServer(server.name) { return c.word }
         if signs { return "signs files" }
         guard let a = server.address, !a.isEmpty else { return "" }
         if let p = server.port, p != 0, p != 22 { return "\(a):\(p)" }
@@ -519,16 +647,16 @@ struct Legend: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 16) {
                 item(.orange, "usable now", [6, 5], 2)
-                item(.blue, "waiting for your phone", [3, 4], 1.3)
+                item(.blue, "waiting for approval", [3, 4], 1.3)
                 item(.secondary, "locked", [3, 4], 1.3)
-                item(.secondary.opacity(0.35), "not made or not confirmed", [3, 4], 1.3)
-                item(.red, "broker not answering", [3, 4], 1.3)
+                item(.secondary.opacity(0.35), "not created or not confirmed", [3, 4], 1.3)
+                item(.red, "approval service not responding", [3, 4], 1.3)
             }
             if halves {
                 HStack(spacing: 16) {
                     Text("On a key, the other half of its password:")
-                    Label("with the broker", systemImage: "building.columns")
-                    Label("only with your passkeys", systemImage: "iphone")
+                    Label("with the approval service", systemImage: "building.columns")
+                    Label("only with the passkeys", systemImage: "iphone")
                 }
             }
         }
@@ -544,6 +672,7 @@ struct Legend: View {
                 ctx.stroke(p, with: .color(c), style: StrokeStyle(lineWidth: w, lineCap: .round, dash: dash))
             }
             .frame(width: 22, height: 8)
+            .accessibilityHidden(true)
             Text(text)
         }
     }
@@ -560,6 +689,7 @@ struct MapKey: View {
         KeyPill(key: key, left: store.secondsLeft(key))
             .frame(width: width)
             .onTapGesture { shown.value = true }
+            .accessibilityAddTraits(.isButton)
             .popover(isPresented: $shown.value, arrowEdge: .trailing) {
                 KeyPopover(key: store.keys.first { $0.name == key.name } ?? key) { shown.value = false }
                     .environmentObject(store)
@@ -585,34 +715,38 @@ struct KeyPopover: View {
                     Text(stateText(key, store)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            if let n = store.notes[key.name] { NoteBanner(note: n) { store.notes[key.name] = nil } }
+            KeyNote(key: key.name)
             if key.status == "ready" || key.isUnlocked || key.isPending {
                 if key.isPending {
-                    Callout(systemImage: "iphone", tint: .blue, text: "\(Words.waiting): approve or deny there.")
+                    Callout(systemImage: "iphone", tint: .blue, text: "\(Words.waiting). Approve or deny the request on the phone.")
                 }
                 HStack {
                     ConnectButton(key: key, prominent: true)
+                    if !key.isPending { UnlockButton(key: key, prominent: true, then: close) }
                     if key.isUnlocked || key.isPending {
                         Button { Task { await store.lock(key: key.name) } } label: { Label(Words.lockKey, systemImage: "lock.fill") }
                             .buttonStyle(.bordered).tint(.orange).controlSize(.large)
                             .help(Words.lockKeyHelp)
                     }
                 }
-                Text("Connect opens a terminal window that asks your phone, for this window only.")
-                    .font(.caption).foregroundStyle(.secondary)
+                // Only where there is a Connect: a git host, a cloud account and a key that signs have none.
+                if !key.isGit && !key.noServers {
+                    Text("Connect opens a terminal window and requests an unlock for that window only.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let t = key.passwordText(brokerHere: Broker.onThisMac(store)) {
                     Label(t, systemImage: "circle.lefthalf.filled").font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text(key.status == "missing" ? "The Mac has not made this key yet."
-                     : key.status == "mismatch" ? "This Mac's key is not the one the broker has. Open its page to see both."
-                     : "An approver must confirm this key first.")
+                Text(key.status == "missing" ? "This key has not been created yet."
+                     : key.status == "mismatch" ? "The key on this Mac does not match the one on record. Open the key's page to compare."
+                     : "Confirm this key with a passkey first.")
                     .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("Open the key's page") {
+                Button("Open Key Page") {
                     store.selection = key.name
                     close()
                 }
@@ -622,6 +756,30 @@ struct KeyPopover: View {
         .padding(14)
         .frame(width: 400)
         .disabled(store.busy.contains(key.name))
+    }
+}
+
+// Many servers of one key as one box: a click shows them one by one, and hides them again.
+struct MapServerGroupNode: View {
+    let group: MapServerGroup
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(counted(group.count, "server")).font(.callout.weight(.medium)).lineLimit(1)
+                Text(group.key).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            Text(group.expanded ? "Hide" : "Show All").font(.caption).foregroundStyle(Color.accentColor)
+            Image(systemName: group.expanded ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(Color.accentColor)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: group.expanded ? [] : [4, 3])))
+        .help(group.expanded ? "Hide these servers of \(group.key) again" : "Servers that only \(group.key) opens, all locked. Click to show each one")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(counted(group.count, "server")) of \(group.key), locked. " + (group.expanded ? "Hide" : "Show All"))
     }
 }
 
@@ -638,6 +796,7 @@ struct MapServer: View {
             .frame(width: width)
             .contentShape(Rectangle())
             .onTapGesture { shown.value = true }
+            .accessibilityAddTraits(.isButton)
             .popover(isPresented: $shown.value, arrowEdge: .leading) {
                 ServerPopover(server: server, keyNames: keys.map(\.name)) { shown.value = false }
                     .environmentObject(store)
@@ -655,9 +814,10 @@ struct ServerPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: signs ? "signature" : placeIcon(server.name)).font(.title3).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(signs ? "Files signed as " + Sign.namespace(server.name) : server.name).font(.headline)
-                    Text(signs ? "not a server: nothing logs in" : serverAddress(server.address, server.port)).font(.system(.caption, design: .monospaced))
+                    Text(signs ? "Not a server. Used only to sign files." : serverAddress(server.address, server.port)).font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -673,14 +833,14 @@ struct ServerPopover: View {
                         Spacer()
                         if usable(k) && k.isSign { SignFilesButton(key: k) } else if usable(k) { ConnectButton(key: k, servers: [server.name]) }
                         Button { store.selection = k.name; close() } label: { Image(systemName: "chevron.right") }
-                            .buttonStyle(.borderless).help("Open \(k.name)")
+                            .buttonStyle(.borderless).help("Open \(k.name)").accessibilityLabel("Open \(k.name)")
                     }
                 }
             }
-            Text(signs ? "Sign files opens \(TerminalApp.chosen.title). The window asks for an unlock only its command can use. "
-                 + "While a key is unlocked, the program it is unlocked for can sign any file as this, and a signature cannot be taken back."
-                 : "Connect opens \(TerminalApp.chosen.title). The window asks your phone for an unlock of this server that only it can use.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(signs ? "Sign Files opens \(TerminalApp.chosen.title) and requests an unlock that only that command can use. "
+                     + "While a key is unlocked, the program that requested it can sign any file as this, and a signature cannot be taken back."
+                 : "Connect opens \(TerminalApp.chosen.title) and requests an unlock of this server for that window only.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(width: 380)
@@ -725,18 +885,21 @@ struct BrokerNode: View {
     var body: some View {
         MapBox(spacing: 6, border: Broker.answering(store) ? Color(nsColor: .separatorColor) : .red) {
             HStack(spacing: 8) {
-                Image(systemName: "building.columns").font(.title3).foregroundStyle(.secondary)
+                Image(systemName: "building.columns").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Broker").fontWeight(.medium)
+                    Text("Approval service").fontWeight(.medium)
                     Text(Broker.onThisMac(store) ? "on this Mac" : "on another machine").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Circle().fill(Broker.answering(store) ? Color.green : .red).frame(width: 7, height: 7)
-                    .help(Broker.answering(store) ? "Answering" : "Not answering")
+                // A shape for each state, not the colour alone.
+                Image(systemName: Broker.answering(store) ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(Broker.answering(store) ? Color.green : .red)
+                    .help(Broker.answering(store) ? "Responding" : "Not responding")
+                    .accessibilityLabel(Broker.answering(store) ? "Responding" : "Not responding")
             }
             Divider()
-            line("pages", Broker.short(store.site))
-            line("agents", Broker.short(store.broker))
+            line("site", Broker.short(store.site))
+            line("service", Broker.short(store.broker))
             if let halves {
                 Divider()
                 HalfLine(text: halves)
@@ -744,12 +907,15 @@ struct BrokerNode: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { store.openSite() }
-        .help("Open the approval pages: \(store.site ?? "unknown")")
+        .help("Open the approval site: \(store.site ?? "unknown")")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the approval site")
     }
 
     private func line(_ label: String, _ value: String) -> some View {
         HStack(spacing: 6) {
-            Text(label).font(.caption2).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+            Text(label).font(.caption2).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
             Text(value).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
         }
     }

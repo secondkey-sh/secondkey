@@ -147,7 +147,7 @@ func fromThisProcess(t *testing.T, a *KeyAgent) *agentConn {
 func asTheApp(t *testing.T, ok bool) {
 	t.Helper()
 	old := installedApp
-	installedApp = func(int) error {
+	installedApp = func(int, peerToken) error {
 		if ok {
 			return nil
 		}

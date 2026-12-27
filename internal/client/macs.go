@@ -148,6 +148,10 @@ type link struct {
 	// names: what the broker says each other Mac's person called it, by agent. Under the
 	// agent's lock; shown only, beside the name this Mac knows it by.
 	names map[string]string
+	// steps: the shorter times that broker says it takes on an approval, in seconds; none from
+	// a broker from before it said any. Under the agent's lock. It only narrows what this
+	// Mac's window offers: the broker checks the time itself.
+	steps []int64
 }
 
 // otherRequest is a waiting request of another Mac, and the broker it came from.
@@ -309,6 +313,7 @@ func (a *KeyAgent) watchOthers(ctx context.Context, l *link) {
 			// could approve.
 			a.setOthers(l, nil)
 			a.setMacKeys(l, nil, false)
+			a.setSteps(l, nil)
 			have = ""
 			var api *APIError
 			wait := 15 * time.Second
@@ -324,7 +329,19 @@ func (a *KeyAgent) watchOthers(ctx context.Context, l *link) {
 		a.setOthers(l, list.Requests)
 		a.setMacKeys(l, list.Keys, true)
 		a.setMacNames(l, list.Names)
+		a.setSteps(l, list.Times)
 	}
+}
+
+// setSteps keeps the shorter times one broker says it takes. The broker's word, used only to
+// offer fewer times in this Mac's window: a list too long to be one is read as none.
+func (a *KeyAgent) setSteps(l *link, steps []int64) {
+	if len(steps) > 32 {
+		steps = nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l.steps = slices.Clone(steps)
 }
 
 // setMacNames keeps what one broker says the other Macs are called, for the app to show beside
@@ -389,8 +406,16 @@ func (a *KeyAgent) setMacKeys(l *link, list []wire.MacKey, reached bool) {
 			len(k.Programs) > 50 || !oneLine(k.By) || slices.ContainsFunc(k.Programs, func(s string) bool { return !oneLine(s) }) {
 			continue
 		}
+		// One agent has one key of a name: a second is not kept.
+		if slices.ContainsFunc(keys, func(o wire.MacKey) bool { return o.Agent == k.Agent && o.Name == k.Name }) {
+			continue
+		}
 		if !k.Unlocked || k.Left <= 0 {
 			k.Unlocked, k.Left, k.By, k.Limited, k.Programs = false, 0, "", nil, nil
+		}
+		// Never null to the app, which reads a list there.
+		if k.Hosts == nil {
+			k.Hosts = []string{}
 		}
 		keys = append(keys, k)
 	}
@@ -495,7 +520,12 @@ func (a *KeyAgent) otherChallenge(o otherRequest, want string) AgentReply {
 		return AgentReply{Error: err.Error()}
 	}
 	full := facts.Duration.Truncate(time.Second)
-	dur, err := touchIDTime(want, full)
+	// Only the times that Mac's broker takes: one from before half a day and a day were among
+	// them would refuse those two.
+	a.mu.Lock()
+	steps := slices.Clone(o.l.steps)
+	a.mu.Unlock()
+	dur, err := touchIDTimeAmong(want, full, steps)
 	if err != nil {
 		return AgentReply{Error: err.Error()}
 	}
@@ -523,7 +553,7 @@ func (a *KeyAgent) otherChallenge(o otherRequest, want string) AgentReply {
 		ID: r.ID, Key: r.Key, For: who + " on the Mac " + o.macName(), Mac: o.macName(), Program: program, AnyProgram: program == "", Reason: r.Reason,
 		Duration: dur.String(), Servers: slices.Clone(r.Hosts), Users: users,
 		Intent: ch.Intent, Nonce: ch.Nonce, Blob: st.Blob, Expires: ch.Expires,
-		BoxBlob: st.BoxBlob, Ephemeral: ch.Ephemeral, Times: touchIDTimes(full),
+		BoxBlob: st.BoxBlob, Ephemeral: ch.Ephemeral, Times: touchIDTimesAmong(full, steps),
 	}}
 }
 

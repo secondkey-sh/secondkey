@@ -6,7 +6,9 @@ import SwiftUI
 import UserNotifications
 
 enum Prefs {
-    static let unlockChoices = [15, 30, 60, 120, 240, 480].map { $0 * 60 }
+    // One list of times for everything that asks for an unlock, the same a key's longest unlock
+    // is picked from: a time a key allows must be there to pick where it is asked for.
+    static let unlockChoices = KeyTimes.choices
 
     static func register() {
         UserDefaults.standard.register(defaults: [
@@ -77,7 +79,7 @@ final class AppSettings: ObservableObject {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             let text: String?
             switch s.authorizationStatus {
-            case .denied: text = "Notifications are off for SecondKey in System Settings, Notifications."
+            case .denied: text = "Notifications are off for SecondKey. Turn them on in System Settings > Notifications."
             case .notDetermined, .authorized, .provisional, .ephemeral: text = nil
             @unknown default: text = nil
             }
@@ -126,19 +128,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 let before = last[k.name]
                 let newRequest = k.allWaiting.contains { w in !(before?.allWaiting.contains { $0.id == w.id } ?? false) }
                 if k.touchId == "next", newRequest {
-                    post("\(k.name) needs your phone this time",
-                         "Approve it on your phone. That approval also sets up Touch ID for \(k.name), for next time.")
+                    post("Approve \(k.name) on the phone",
+                         "This approval also sets up Touch ID for \(k.name).")
                 }
                 if before?.touchId == "next", k.touchId == "ready" {
-                    post("Touch ID can now approve \(k.name)", "From its next unlock on, approve it here with one touch.")
+                    post("Touch ID can now approve \(k.name)", "Next time, approve it on this Mac with one touch.")
                 }
                 // A key made elsewhere, `secondkey key create` in a terminal for one: nothing on
                 // screen says it waits. Always, once per key: it can do nothing until confirmed.
                 if k.status == "unconfirmed", before?.status != "unconfirmed" {
                     let id = k.name + " " + (k.fingerprint ?? "")
                     if madeHere.remove(k.name) == nil, !toldNew.contains(id) {
-                        post("\(k.name) waits to be confirmed",
-                             "Open SecondKey to compare its code and confirm it with your passkey.", key: k.name)
+                        post("\(k.name) needs to be confirmed",
+                             "Open SecondKey to compare its code and confirm it with a passkey.", key: k.name)
                     }
                     toldNew.insert(id)
                 }
@@ -155,17 +157,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 if k.isUnlocked {
                     post("\(k.name) is unlocked", "For \(formatDuration(secondsLeft(k))).")
                 } else {
-                    post("\(k.name) was not unlocked", "The request was denied, withdrawn or ran out.")
+                    post("\(k.name) was not unlocked", "The request was denied, withdrawn or expired.")
                 }
             }
             if Prefs.notifyLocked, before?.isUnlocked == true, !k.isUnlocked {
-                post("\(k.name) is locked", "Nothing can use the key now.")
+                post("\(k.name) is locked", "No program can use the key now.")
             }
             if Prefs.notifySoon, k.isUnlocked, let g = k.grant, !warned.contains(g) {
                 let left = secondsLeft(k)
                 if left > 0 && left <= 300 {
                     warned.insert(g)
-                    post("\(k.name) locks in \(max(1, left / 60)) min", "Ask for it again if you still need it.")
+                    post("\(k.name) locks in \(max(1, left / 60)) min", "Request another unlock if it is still needed.")
                 }
             }
         }
@@ -222,25 +224,27 @@ struct MacNameField: View {
 
     private var typed: String { s.text.trimmingCharacters(in: .whitespaces) }
 
+    // The name in the policy stays, and says so with the name itself where it is known.
+    private var help: String {
+        guard let policy = store.agentName else {
+            return "Shown in this app and on other Macs. Approval requests still show its original name."
+        }
+        return "Shown in this app and on other Macs. Approval requests still show \(policy)."
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text("Name").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            FormRow(title: "Name", about: help) {
                 TextField(store.agentName ?? "Office Mac", text: $s.text)
-                    .textFieldStyle(.roundedBorder).frame(width: 260)
+                    .textFieldStyle(.roundedBorder).frame(width: 200)
                     .onSubmit(save)
                 Button("Save", action: save)
                     .disabled(s.saving || typed == (store.macName ?? ""))
                 if s.saving { ProgressView().controlSize(.small) }
             }
             if let e = s.error {
-                Label(e, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
             }
-            Text("How your other Macs and this app show this Mac. Its name in the policy"
-                + (store.agentName.map { ", \($0)," } ?? "")
-                + " stays: approvals and Touch ID windows name it, and your other Macs show it beside this name, "
-                + "since it is the one they were paired with. Leave it empty to be shown by that name.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear {
             if !s.loaded {
@@ -261,180 +265,151 @@ struct MacNameField: View {
     }
 }
 
+// The app's own choices (General) and how a request is announced (Notifications): two pages,
+// each a row of the sidebar under This Mac.
 struct SettingsPane: View {
     @EnvironmentObject var store: Store
+    // Which of the two pages this is.
+    let notifications: Bool
     @StateObject private var login = LoginItemState()
     @StateObject private var settings = AppSettings()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Settings")
-            Panel(title: "This Mac") { MacNameField() }
-            Panel(title: "Connecting") {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Terminal").foregroundStyle(.secondary)
-                        Picker("Terminal", selection: $settings.terminal) {
-                            ForEach(TerminalApp.installed) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden().fixedSize()
-                    }
-                    GridRow {
-                        Text("Connect unlocks for").foregroundStyle(.secondary)
-                        durationPicker($settings.connectSeconds)
-                    }
+            PageHeader(title: notifications ? "Notifications" : "General")
+            // A phone that stopped showing notifications is said on both pages, not only its own.
+            if let w = store.notifyWarning {
+                if notifications {
+                    NoticeCard(notice: w)
+                } else {
+                    NoticeCard(notice: w, button: "Notification Settings…") { store.selection = Pane.notifications }
                 }
-                More("Connect opens a window in this terminal, which asks for an unlock only that window can use.",
-                     "It is for that server only, for this long (a key with a usual time of its own gets that, and one whose limit is shorter gets its limit), and it locks "
-                     + "when you disconnect. AI agents ask for their own unlocks through MCP.")
             }
-            NotifyRoute()
-            Panel(title: "Approve with Touch ID") {
-                Toggle("Approve unlocks on this Mac with Touch ID", isOn: Binding(
-                    get: { store.touchID != nil },
-                    set: { on in
-                        // Touch ID approves only while this app runs: offer to open it at login.
-                        if on && !login.on { login.set(true); login.byTouchID = login.on }
-                        Task { await store.setTouchID(on) }
-                    }
-                ))
-                .disabled(store.touchIDBusy)
-                if login.byTouchID {
-                    Label("Open at login was turned on too, so the Touch ID window can open after a restart. Untick it below if you do not want that.",
-                          systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                if let t = store.touchID {
-                    if t.allowed {
-                        Label("On. Code \(t.code).", systemImage: "touchid").font(.callout)
-                    } else if t.approver {
-                        Label("On, for your other Macs. Code \(t.code).", systemImage: "touchid").font(.callout)
-                        Text("A passkey allowed it. This Mac approves a request of another Mac once that Mac accepts it: "
-                            + "there, run sudo secondkey trust add in Terminal and say yes when it shows the code above. "
-                            + "A request then opens its window here while this app runs.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("One more step: on your phone, open the Passkeys page, check that it shows the code below for this Mac, all five groups, and tap Allow.")
-                            .font(.callout).fixedSize(horizontal: false, vertical: true)
-                        Text(t.code).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
-                    }
-                }
-                // The Macs with another broker that this Mac approves for (secondkey approve-for).
-                ForEach(store.touchID?.links ?? [], id: \.site) { l in
-                    // What that Mac calls itself, as its broker says, with the name it was paired as.
-                    let m = store.macs.first { $0.remote == true && $0.site == l.site }
-                    let shown = m?.pairedAs != nil ? "\(m!.shown) (paired as \(l.name))" : l.name
-                    Label {
-                        Text(l.allowed
-                             ? "For the Mac \(shown): a passkey there allowed it. That Mac must accept it as well: there, run sudo secondkey trust add and say yes to the code above."
-                             : "For the Mac \(shown): one more step. On your phone, open that Mac's approval page, Passkeys, and allow \"\(l.agent)\" if it shows the code above.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: l.allowed ? "checkmark.circle" : "hourglass")
-                    }
-                    .font(.callout)
-                }
-                if let e = store.touchIDError {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if store.touchID?.allowed == true {
-                    // Where a request asks first is chosen above, under How you hear of a request.
-                    // Only the keys Touch ID cannot approve yet are listed; the rest is one line.
-                    let keys = store.keys.filter { $0.touchId != nil }
-                    let later = keys.filter { $0.touchId != "ready" }
-                    if !keys.isEmpty {
-                        Label(later.isEmpty ? (keys.count == 1 ? "Touch ID can approve your key." : "Touch ID can approve all \(keys.count) keys.")
-                              : "Touch ID can approve \(keys.count - later.count) of \(keys.count) keys.",
-                              systemImage: later.isEmpty ? "checkmark.circle.fill" : "circle.lefthalf.filled")
-                            .foregroundStyle(later.isEmpty ? Color.green : Color.primary).font(.callout)
-                        ForEach(later) { k in
-                            HStack(spacing: 8) {
-                                Text(k.name).fontWeight(.medium)
-                                Text("after your next approval of it on the phone").foregroundStyle(.secondary)
-                            }
-                            .font(.callout)
-                        }
-                    }
-                }
-                More("One touch approves a waiting request as asked. Anyone at this Mac with an enrolled finger can then approve any key.",
-                     "A key kept only with passkeys needs your phone once more, at its next unlock, which gives Touch ID its copy. "
-                     + "A shorter time or fewer servers need the phone too. Works only with the app installed from the package. "
-                     + "Another Mac of yours can approve for this one the same way: turn this on there, allow it on the Passkeys page, "
-                     + "then run sudo secondkey trust add here and compare its code.")
-            }
-            PhoneReach()
-            Panel(title: "Notifications on this Mac") {
-                Toggle("When an unlock is approved, or the request ends without one", isOn: $settings.notifyAnswers)
-                Toggle("Five minutes before a key locks", isOn: $settings.notifySoon)
-                Toggle("When a key locks", isOn: $settings.notifyLocked)
-                if let p = settings.permission {
-                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                }
-                Text("Shown while the app is running. They name the key only, never what a request was for.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Panel(title: "Updates") {
-                Text("Installed: \(Update.installedVersion ?? "nothing in /Library/SecondKey")")
-                    .font(.caption).foregroundStyle(.secondary)
-                SiteUpdate()
-            }
-            Panel(title: "This app") {
-                Toggle("Open at login", isOn: Binding(get: { login.on }, set: { login.set($0) }))
-                if let e = login.error { Text(e).font(.caption).foregroundStyle(.orange) }
-                if store.touchID != nil && !login.on {
-                    Label("Touch ID is on, but after a restart its window opens only once you have opened this app.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                }
-                Text("Touch ID approvals and notifications need the app running. It holds no key or password.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            if notifications { notifyRows } else { general }
         }
         .onAppear { settings.checkPermission() }
+        .task { await store.readNotify() }
     }
 
-    private func durationPicker(_ value: Binding<Int>) -> some View {
-        Picker("", selection: value) {
-            ForEach(Prefs.unlockChoices, id: \.self) { Text(formatDuration($0)).tag($0) }
+    @ViewBuilder private var general: some View {
+        Panel(title: "This Mac") {
+            MacNameField()
+            Divider()
+            FormRow(title: "Open at login", about: "Touch ID approvals and notifications need this app running.") {
+                Toggle("Open at login", isOn: Binding(get: { login.on }, set: { login.set($0) })).settingSwitch()
+            }
+            if let e = login.error { Explain(e, tint: .orange) }
+            if store.touchID != nil && !login.on {
+                Label("Touch ID is on. After a restart, the Touch ID window appears only once this app is opened.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .labelsHidden().fixedSize()
+        Panel(title: "Connect") {
+            FormRow(title: "Terminal", about: "The terminal app that Connect opens.") {
+                Picker("Terminal", selection: $settings.terminal) {
+                    ForEach(TerminalApp.installed) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+            }
+            Divider()
+            FormRow(title: "Unlock time", about: "For Connect and Unlock…, for a key with no default unlock of its own.") {
+                Picker("Unlock time", selection: $settings.connectSeconds) {
+                    ForEach(Prefs.unlockChoices, id: \.self) { Text(formatDuration($0)).tag($0) }
+                }
+                .labelsHidden()
+            }
+            More("Connect requests an unlock that only its window can use, for one server. It locks when the connection ends.",
+                 points: [
+                    "Unlock… requests one that every program can use, and starts at the same time.",
+                    "A key never stays unlocked longer than its longest unlock.",
+                 ])
+        }
+        Panel(title: "Updates") {
+            FormRow(title: "Installed") {
+                Text(Update.installedVersion ?? "Not installed on this Mac").foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Divider()
+            SiteUpdate()
+        }
+    }
+
+    @ViewBuilder private var notifyRows: some View {
+        NotifyRoute(settings: settings)
+    }
+}
+
+// The look of a switch in a settings row: small, on the right, its words beside it in the row.
+extension View {
+    func settingSwitch() -> some View {
+        toggleStyle(.switch).labelsHidden().controlSize(.small)
+    }
+}
+
+// What a test found: a tick or a warning, and the words.
+struct TestLineView: View {
+    let line: TestLine
+
+    var body: some View {
+        Label { Text(line.text).fixedSize(horizontal: false, vertical: true) } icon: {
+            Image(systemName: line.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(line.ok ? Color.green : Color.orange)
+                .accessibilityLabel(line.ok ? "Passed" : "Problem")
+        }
+        .font(.callout)
     }
 }
 
 // A short explanation, with the rest behind "More": the first sentence is what a person needs
-// on each visit, the rest once.
+// on each visit, the rest once. The rest is a paragraph, or points, one fact each.
 struct More: View {
     let first: String
-    let rest: String
+    let rest: [String]
+    let points: Bool
     @StateObject private var open = Shown()
 
     init(_ first: String, _ rest: String) {
         self.first = first
-        self.rest = rest
+        self.rest = [rest]
+        self.points = false
+    }
+
+    init(_ first: String, points: [String]) {
+        self.first = first
+        self.rest = points
+        self.points = true
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .lastTextBaseline, spacing: 6) {
                 Text(first).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(open.value ? "Less" : "More") { open.value.toggle() }
                     .buttonStyle(.plain).foregroundStyle(Color.accentColor)
             }
-            if open.value { Text(rest).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if open.value {
+                ForEach(rest, id: \.self) { r in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if points { Text("\u{2022}").foregroundStyle(.secondary) }
+                        Text(r).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
-        .font(.caption)
+        .font(.callout)
+        .frame(maxWidth: Explain.width, alignment: .leading)
     }
 }
 
+// What a choice of Approve first on means, in a sentence, for the menu's picker.
 func approveOnText(_ a: ApproveOn) -> String {
     switch a {
     case .auto:
-        return "While you use this Mac, a request opens its window here and the phone hears of it only if it still waits after "
-            + "30 seconds. When the screen is locked or you have been away five minutes, the phone is told at once."
+        return "While this Mac is in use, the Touch ID window opens here and the phone is notified after 30 seconds. "
+            + "When away, the phone is notified at once."
     case .mac:
-        return "A request opens its window here, and the phone hears of it only if it still waits after 30 seconds."
+        return "The Touch ID window opens here. The phone is notified if the request still waits after 30 seconds."
     case .phone:
-        return "The phone is told at once and no window opens by itself; the Touch ID button stays."
+        return "The phone is notified at once. The Touch ID window opens only from the menu."
     }
 }

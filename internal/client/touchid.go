@@ -195,7 +195,7 @@ func touchIDTime(want string, asked time.Duration) (time.Duration, error) {
 		return asked, nil
 	}
 	d, err := time.ParseDuration(want)
-	if err != nil || d <= 0 || d > asked || !slices.Contains(wire.ShorterTimes(asked), d) {
+	if err != nil || !wire.MayApproveFor(asked, d) {
 		return 0, fmt.Errorf("Touch ID approves for the time asked (%s) or one of the shorter times offered, never longer", asked)
 	}
 	return d, nil
@@ -205,6 +205,27 @@ func touchIDTime(want string, asked time.Duration) (time.Duration, error) {
 func touchIDTimes(asked time.Duration) []string {
 	var out []string
 	for _, d := range wire.ShorterTimes(asked) {
+		out = append(out, d.String())
+	}
+	return out
+}
+
+// touchIDTimeAmong is touchIDTime for a request of another Mac, whose broker takes steps.
+func touchIDTimeAmong(want string, asked time.Duration, steps []int64) (time.Duration, error) {
+	if want == "" {
+		return asked, nil
+	}
+	d, err := time.ParseDuration(want)
+	if err != nil || !wire.MayApproveForAmong(asked, d, steps) {
+		return 0, fmt.Errorf("Touch ID approves for the time asked (%s) or one of the shorter times offered, never longer", asked)
+	}
+	return d, nil
+}
+
+// touchIDTimesAmong is TouchIDPrompt.Times for a request of another Mac.
+func touchIDTimesAmong(asked time.Duration, steps []int64) []string {
+	var out []string
+	for _, d := range wire.ShorterTimesAmong(asked, steps) {
 		out = append(out, d.String())
 	}
 	return out
@@ -236,7 +257,7 @@ func (a *KeyAgent) fromApp(ac *agentConn) error {
 	if ac.peer == 0 || ac.chain() == nil {
 		return errors.New("the program that asked has quit")
 	}
-	if err := installedApp(ac.peer); err != nil {
+	if err := installedApp(ac.peer, ac.token); err != nil {
 		return fmt.Errorf("Touch ID is set up and used from the SecondKey app only: %v", err)
 	}
 	// The same process still: not another that got its number in the meantime.

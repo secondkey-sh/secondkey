@@ -20,7 +20,7 @@
 <header class="top">
   <a class="brand" href="/">SecondKey</a>
   {{if .SignedIn}}
-  <div class="who"><span>{{.Approver}}</span><button class="link" id="signout" type="button">Sign out</button></div>
+  <div class="who"><span>{{.Approver}}</span><button class="link" id="signout" type="button">Sign Out</button></div>
   {{end}}
 </header>
 {{if .SignedIn}}
@@ -29,6 +29,7 @@
   <a href="/hosts"{{if eq .Page "hosts"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "server"}}</span>Servers</a>
   <a href="/activity"{{if eq .Page "activity"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "clock"}}</span>Activity</a>
   <a href="/passkeys"{{if or (eq .Page "passkeys") (eq .Page "passkey_add")}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "passkey"}}</span>Passkeys</a>
+  <a href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><span class="tab-i">{{template "i" "bell"}}</span>Notifications</a>
 </nav>
 {{end}}
 <main>
@@ -49,6 +50,7 @@
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.500" r="3.800"/><path d="M10.800 12.800 19 4.500M15.500 8l2.500 2.500M13 10.500l2 2"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.500 18.500a4 4 0 0 1-.6-7.950 5.500 5.500 0 0 1 10.700-.950A4.500 4.500 0 0 1 17 18.500z"/></symbol>
   <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.500" width="16" height="6.500" rx="2"/><rect x="4" y="13" width="16" height="6.500" rx="2"/><path d="M7.500 7.750h.01M7.500 16.250h.01"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.500 16.500V11a5.500 5.500 0 0 1 11 0v5.500l1.500 2H5zM10 20.500a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></symbol>
   <symbol id="i-passkey" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M3 20a6 6 0 0 1 8.500-5.400"/><circle cx="17" cy="13.500" r="2.500"/><path d="M17 16v5l1.500-1.500"/></symbol>
   <symbol id="i-app" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="M8 10.500l2.500 2-2.500 2M13 14.500h3"/></symbol>

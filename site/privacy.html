@@ -46,6 +46,8 @@
   <li><strong>The relay</strong>, once you have paired an iPhone, and only if you leave it on. See <a href="#relay">The relay</a>. You can turn it off.</li>
   <li><strong>Notifications you set up yourself.</strong> If you choose ntfy, a browser's web push, or a Telegram bot, your Mac sends a short fixed text and a link to your approval site to the service you chose. The text never holds the agent's reason or command. Those services see the text and your network address, and have their own policies.</li>
   <li><strong>AWS</strong>, only if you add an AWS access key to a key: your Mac asks AWS directly for credentials that end by themselves. The broker never sees the access key.</li>
+  <li><strong>Microsoft</strong>, only if you add a key for an Azure tenant: you sign in at Microsoft in your browser, and your Mac asks Microsoft directly for tokens that end by themselves. The broker never sees the sign-in.</li>
+  <li><strong>DigitalOcean</strong>, only if you add a key for a DigitalOcean team: your Mac makes the calls to DigitalOcean's API that your commands ask for, directly, with the API token it keeps. The token is handed to no program, and the broker never sees it. The broker is told that the key was in use and for which team, not which calls were made.</li>
   <li><strong>Your own servers.</strong> Your Mac connects to the servers you added, over ssh, to log in and to check which keys they accept.</li>
 </ul>
 <p>Nothing else in the Mac software contacts the project or any analytics service.</p>
@@ -91,6 +93,8 @@
   <li><strong>Tailscale</strong>, if you use it to reach your Mac from your phone. SecondKey does not require it.</li>
   <li>The notification service you chose, if you set one up: ntfy, a browser's push service, or Telegram.</li>
   <li>AWS, if you add an AWS key.</li>
+  <li>Microsoft, if you add a key for an Azure tenant.</li>
+  <li>DigitalOcean, if you add a key for a DigitalOcean team.</li>
 </ul>
 
 <h2 id="site">This site</h2>

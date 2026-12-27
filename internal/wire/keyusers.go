@@ -180,12 +180,12 @@ func OpensText(hosts []HostAddr, users []string) string {
 		}
 		return "signing files as " + strings.Join(SignNamespaces(names), ", ")
 	}
-	if CloudOfKey(users, hosts) != "" {
+	if cloud := CloudOfKey(users, hosts); cloud != "" {
 		accounts := make([]string, len(hosts))
 		for i, h := range hosts {
-			accounts[i] = AWSAccount(h.Name)
+			accounts[i] = CloudAccount(h.Name)
 		}
-		return "AWS account " + strings.Join(accounts, ", ") + ", for the aws command"
+		return CloudWord(cloud) + " " + strings.Join(accounts, ", ") + ", for the " + CloudTool(cloud) + " command"
 	}
 	var order []string
 	names := map[string][]string{}

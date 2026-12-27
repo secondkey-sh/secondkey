@@ -1,6 +1,8 @@
 // The app's only way into SecondKey: the local agent's socket, as `secondkey status`, `unlock`
-// and `lock` use it. The app holds no key, password or half. The one secret that passes through
-// it is an access key a person types into it, on its way to the agent (AddAWS.swift). It can approve with Touch ID, by a
+// and `lock` use it. The app holds no key, password or half. The secrets that pass through
+// it are an access key or an API token a person types into it, on its way to the agent
+// (AddAWS.swift, AddDigitalOcean.swift); a sign-in to Microsoft
+// never passes through it, only the name the agent gave it (AddAzure.swift). It can approve with Touch ID, by a
 // key the agent keeps and hands only to this app, once a passkey has allowed it (TouchID.swift).
 
 import Darwin
@@ -43,6 +45,29 @@ struct AgentRequest: Encodable {
     var secret: Data?
     var region: String?
     var role: String?
+    // A key for an Azure tenant. cloud.add: the sign-in to keep, by the name the local agent
+    // gave it (state); the sign-in itself never leaves the agent. The rest is for the installed
+    // command, which the app runs to sign in: azure.signin (port, tenant), azure.code (state,
+    // code), cloud.token (resource). The app sends none of those three.
+    var port: Int?
+    var tenant: String?
+    var state: String?
+    var code: String?
+    var resource: String?
+    // cloud.who for a DigitalOcean API token a person typed into the app: which cloud the
+    // secret is for. cloud.call is the installed command's, one call to that cloud's API: the
+    // app sends none.
+    var cloud: String?
+    var call: AgentCloudCall?
+}
+
+// One call to a cloud's API, as internal/wire/cloud.go has it. Held here only so the app's
+// request stays the local agent's request, field for field.
+struct AgentCloudCall: Encodable {
+    var method: String
+    var path: String
+    var contentType: String?
+    var body: Data?
 }
 
 struct HostAddr: Decodable, Hashable {
@@ -113,10 +138,15 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     var needsAdmin: Bool?
 
     var id: String { name }
-    // A key for an AWS account: nothing to log in to, and nothing to install. The aws command
-    // gets credentials from it while it is unlocked.
+    // A key for an account at a cloud: nothing to log in to, and nothing to install. The
+    // cloud's own command gets credentials from it while it is unlocked.
     var isCloud: Bool { cloud != nil }
-    var cloudWords: String { "AWS account " + (cloud?.account ?? "") }
+    // Which cloud. An older local agent names only AWS.
+    var cloudKind: CloudKind? { cloud.map { CloudKind.named($0.cloud) ?? .aws } }
+    var isAzure: Bool { cloudKind == .azure }
+    var isDigitalOcean: Bool { cloudKind == .digitalOcean }
+    // "AWS account 123456789012", "Azure tenant 1111…".
+    var cloudWords: String { (cloudKind?.word ?? "Cloud account") + " " + (cloud?.account ?? "") }
     // A key for git hosts (GitHub, GitLab): its one user is git. ssh there is for git, not a
     // login, so there is nothing to connect to.
     var isGit: Bool { users == ["git"] && !usersDiffer }
@@ -139,6 +169,11 @@ struct AgentKey: Decodable, Identifiable, Hashable {
     // program may be, so one the person ends, not its time.
     func staysUntilLocked(_ left: Int) -> Bool { (untilLocked ?? false) && left > Day.seconds }
     var isPending: Bool { !(pending ?? "").isEmpty }
+    // Every program can use the key already, or that was asked and waits: nothing more to ask
+    // from the app. A key unlocked for one app can still be unlocked for the rest.
+    var openForAll: Bool {
+        allUnlocks.contains { ($0.for ?? "").isEmpty } || allWaiting.contains { ($0.for ?? "").isEmpty }
+    }
     var allUnlocks: [AgentUnlock] {
         if let u = unlocks, !u.isEmpty { return u }
         return isUnlocked ? [AgentUnlock(grant: grant ?? "", left: left, only: only, for: self.for)] : []
@@ -215,6 +250,72 @@ struct AgentReply: Decodable {
     var sent: [NotifySent]?
     // cloud.who: which account and user AWS says an access key is. cloud.add: what was stored.
     var cloud: AgentCloud?
+    // azure.signin: the link to sign in at, and the name of that sign-in. The installed command
+    // asks for them and opens the link; the app only runs the command.
+    var url: String?
+    var state: String?
+    // activity: this Mac's requests and how each ended.
+    var activity: AgentActivity?
+}
+
+// Mirrors wire.AgentActivity: this Mac's own history as the approval service recorded it,
+// newest first. Shown, and nothing is done with it.
+struct AgentActivity: Decodable, Hashable {
+    var stories: [ActivityStory]
+    // Older requests were left out; the approval site has them.
+    var more: Bool?
+    // Every key the history names, to filter by.
+    var keys: [String]
+}
+
+// Mirrors wire.PhoneStory: one request from start to finish. Times are seconds since 1970, 0 or
+// nothing for none; requested and granted are seconds.
+struct ActivityStory: Decodable, Hashable {
+    var id: String?
+    var time: Int64
+    var agent: String
+    var user: String?
+    var mode: String?
+    var hosts: [String]
+    // The servers it was approved for, when fewer than asked.
+    var limited: [String]?
+    var command: String?
+    var `repeat`: Bool?
+    var reason: String?
+    var requested: Int64?
+    var scope: String?
+    var program: String?
+    // pending, live, ended, released, revoked, denied, expired, cancelled, refused.
+    var status: String
+    var approver: String?
+    // The decision carries a signature: a passkey's, Touch ID's or Face ID's, as approver says.
+    var passkey: Bool?
+    var decided: Int64?
+    var granted: Int64?
+    var ends: Int64?
+    var certificates: Int?
+    var ended: Int64?
+    var endedBy: String?
+    // Why the settings refused it.
+    var why: String?
+    // Started on the approval site, not asked for by a program.
+    var opened: Bool?
+    var parent: String?
+    var note: String?
+    var key: String?
+    var released: Bool?
+    // Logins this Mac reported under it, where to, and the last few of them.
+    var signatures: Int?
+    var signedHosts: [String]?
+    var logins: [ActivityLogin]?
+    // This Mac would not unlock: one of a few fixed codes (wire.RefusedReasons).
+    var refused: String?
+}
+
+struct ActivityLogin: Decodable, Hashable {
+    var time: Int64
+    var host: String?
+    var user: String?
 }
 
 // Mirrors wire.NotifyStatus: the ways a waiting request is announced. No secret is in it.
@@ -316,12 +417,35 @@ struct AgentMacKey: Decodable, Hashable, Identifiable {
     var limited: [String]?
     var programs: [String]?
     var id: String { name }
+
     var isUnlocked: Bool { unlocked == true }
     var isGit: Bool { users == ["git"] }
     // As AgentKey.isSign, from what that Mac's broker says.
     var isSign: Bool { users == ["sign"] && Sign.places(servers) }
     var signNamespaces: [String] { isSign ? servers.map(Sign.namespace) : [] }
     var signWords: String { "signs files as " + signNamespaces.joined(separator: ", ") }
+}
+
+// In an extension, so that the struct keeps the initializer Swift writes for it.
+extension AgentMacKey {
+    enum CodingKeys: String, CodingKey { case name, servers, users, ready, online, unlocked, left, by, byHere, limited, programs }
+
+    // Written out for one field: a key with no servers comes as null, and one such key must
+    // not make the whole status unreadable.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        servers = try c.decodeIfPresent([String].self, forKey: .servers) ?? []
+        users = try c.decodeIfPresent([String].self, forKey: .users)
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready)
+        online = try c.decodeIfPresent(Bool.self, forKey: .online)
+        unlocked = try c.decodeIfPresent(Bool.self, forKey: .unlocked)
+        left = try c.decodeIfPresent(Int64.self, forKey: .left)
+        by = try c.decodeIfPresent(String.self, forKey: .by)
+        byHere = try c.decodeIfPresent(Bool.self, forKey: .byHere)
+        limited = try c.decodeIfPresent([String].self, forKey: .limited)
+        programs = try c.decodeIfPresent([String].self, forKey: .programs)
+    }
 }
 
 // An approval this Mac's Touch ID gave another Mac since its agent started. Mirrors
@@ -390,13 +514,32 @@ enum AgentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unreachable(let path, let why):
-            return "The local agent is not running, or not at \(path) (\(why)). It starts at boot; "
-                + "if it was never installed, run packaging/macos/setup.sh."
+            // Where it looked is said only when that is not the service's own socket.
+            return "SecondKey is not running on this Mac" + (path == AgentClient.systemSocket ? "" : ", or not at \(path)")
+                + " (\(why)). It starts when the Mac starts. Services shows its state."
         case .refused:
-            return "The local agent closed the connection. Is this account in allow_users in its config.toml?"
+            return "SecondKey closed the connection. It may be set up for another account on this Mac."
         case .badReply(let what):
-            return "The local agent sent a reply the app cannot read (\(what))."
+            return "SecondKey sent a reply this app cannot read (\(what))."
         }
+    }
+}
+
+extension Array {
+    // Each thing once: the first of those with one id. Two rows of a list with one id are drawn
+    // wrong, and a name twice in what the service or another Mac's says must not show twice.
+    func once<K: Hashable>(by id: (Element) -> K) -> [Element] {
+        var seen = Set<K>()
+        return filter { seen.insert(id($0)).inserted }
+    }
+}
+
+// Work that waits on the local agent's socket, on a thread of its own. Swift's shared pool has
+// as many threads as the Mac has processors, and a call that waits there for an approval holds
+// one for up to a minute: a few unlocks left waiting would leave none for Lock or for a read.
+func offPool<T>(_ work: @escaping () -> T) async -> T {
+    await withCheckedContinuation { cont in
+        Thread.detachNewThread { cont.resume(returning: work()) }
     }
 }
 
@@ -404,19 +547,32 @@ struct AgentClient {
     static let systemSocket = "/Library/SecondKey/run/agent.sock"
     let path: String
 
-    // Same order as ResolveSocket in internal/client/keys.go, plus a `-socket PATH` argument
-    // for trying the app against a test agent.
+    // Where the local agent is. On a Mac with the service installed that is its socket and no
+    // other: a `-socket PATH` argument, the "socket" setting and SECONDKEY_AGENT_SOCK are for
+    // trying the app against a test agent, and any of the person's programs can set them. One
+    // that did would stand in for the agent: it would be sent an access key or a token typed
+    // here, and would write everything this app shows. So they count only where no service is
+    // installed, and in the tests.
     static func resolve() -> AgentClient {
-        if let s = UserDefaults.standard.string(forKey: "socket"), !s.isEmpty { return AgentClient(path: s) }
-        if let s = ProcessInfo.processInfo.environment["SECONDKEY_AGENT_SOCK"], !s.isEmpty {
-            return AgentClient(path: s)
-        }
         // An installed agent's folder counts even while its socket is missing, as for a moment
         // while the service restarts: the home folder's socket is only for development.
-        if FileManager.default.fileExists(atPath: systemSocket)
-            || FileManager.default.fileExists(atPath: (systemSocket as NSString).deletingLastPathComponent) {
-            return AgentClient(path: systemSocket)
+        let installed = FileManager.default.fileExists(atPath: systemSocket)
+            || FileManager.default.fileExists(atPath: (systemSocket as NSString).deletingLastPathComponent)
+#if TESTS || PROBE
+        return resolve(installed: installed, elsewhereCounts: true)
+#else
+        return resolve(installed: installed, elsewhereCounts: !installed)
+#endif
+    }
+
+    static func resolve(installed: Bool, elsewhereCounts: Bool) -> AgentClient {
+        if elsewhereCounts {
+            if let s = UserDefaults.standard.string(forKey: "socket"), !s.isEmpty { return AgentClient(path: s) }
+            if let s = ProcessInfo.processInfo.environment["SECONDKEY_AGENT_SOCK"], !s.isEmpty {
+                return AgentClient(path: s)
+            }
         }
+        if installed { return AgentClient(path: systemSocket) }
         let home = ProcessInfo.processInfo.environment["SECONDKEY_HOME"]
             ?? (NSHomeDirectory() as NSString).appendingPathComponent(".secondkey")
         return AgentClient(path: (home as NSString).appendingPathComponent("agent.sock"))
@@ -489,7 +645,7 @@ struct AgentClient {
         guard n > 0, n < 16 << 20 else { throw AgentError.badReply("length \(n)") }
         let reply = try readExact(fd, n)
         switch reply.first {
-        case 5: throw AgentError.badReply("the agent does not know the secondkey extension")
+        case 5: throw AgentError.badReply("the service does not support this app")
         case 28: throw AgentError.badReply("extension failure")
         default: break
         }
@@ -573,11 +729,33 @@ func parseGoDuration(_ s: String?) -> Int? {
         num = ""
         i = s.index(i, offsetBy: unit.count)
     }
-    return num.isEmpty ? Int(total) : nil
+    // A number too large to be a time comes from a broker that is wrong: read as no time, since
+    // Int() of it would end the app.
+    guard num.isEmpty, total.isFinite, total >= 0, total < 1e10 else { return nil }
+    return Int(total)
+}
+
+// What an unlock cannot limit or take back, in one wording each, wherever it is said: a key's
+// page, the Unlock sheet, the sheets that add one and the Touch ID window (rules 11, 13, 14).
+enum Caveat {
+    static let aws = "A program can copy the credentials it gets. A copy works until it expires, at least 15 minutes, even after a lock."
+    static let azure = "A program can copy the tokens it gets. A copy works for about an hour, even after a lock."
+    static let digitalOcean = "A program gets DigitalOcean's answers, never the token. An answer can hold a secret, such as a kubeconfig, that works after a lock."
+    static let sign = "The files are not shown. A signature cannot be taken back, even after a lock."
+
+    // The one for a key, by what it is for; none for servers and git hosts.
+    static func of(_ key: AgentKey) -> String? {
+        key.isAzure ? azure : key.isDigitalOcean ? digitalOcean : key.isCloud ? aws : key.isSign ? sign : nil
+    }
+    static func of(_ kind: CloudKind?) -> String {
+        kind == .azure ? azure : kind == .digitalOcean ? digitalOcean : aws
+    }
 }
 
 enum Day {
     static let seconds = 24 * 3600
+    // The longest a key that stays unlocked until it is locked does so: wire.UntilLockedLongest.
+    static let untilLocked = 7 * seconds
 }
 
 func formatLeft(_ seconds: Int) -> String {
@@ -595,25 +773,91 @@ func formatDuration(_ seconds: Int) -> String {
 }
 
 // What the local agent says of a key for a cloud account (internal/client/cloud.go). account is
-// the one the key is declared for; the rest is this Mac's own record of the access key it
-// keeps, with who it is as AWS itself said when it was added.
+// the one the key is declared for: an AWS account's number or an Azure tenant's id. The rest is
+// this Mac's own record of what it keeps: an access key, with who it is as AWS itself said when
+// it was added, or a sign-in to Microsoft, with who signed in (identity) and their id in the
+// tenant (subject), as Microsoft said.
 struct AgentCloud: Decodable, Hashable {
     var cloud: String
     var account: String
     var stored: Bool?
     var identity: String?
     var keyId: String?
+    var subject: String?
     var region: String?
     var role: String?
 
     var isStored: Bool { stored ?? false }
 }
 
-// An account at a cloud among a key's servers: its name is aws- and the twelve digits.
-func isAWSAccount(_ server: String) -> Bool {
-    server.hasPrefix("aws-") && server.count == 16 && server.dropFirst(4).allSatisfy(\.isNumber)
+// The clouds a key can be for, by the rule of internal/wire/cloud.go: the one user that marks
+// such a key, and the names its accounts have among the key's servers. Nothing else marks one.
+// Another cloud is one more entry in `all`; the pages take their words from here.
+struct CloudKind: Hashable {
+    // As the local agent names it.
+    let id: String
+    // As a person names it.
+    let name: String
+    let user: String
+    // An account among a key's servers: the prefix, then the account as the cloud writes it.
+    let prefix: String
+    let accountShape: String
+    // "AWS account", "Azure tenant".
+    let word: String
+    // The cloud's own command, and what stands for it where SecondKey must be asked by name.
+    let command: String
+    // What the key keeps.
+    let kept: String
+    // How its use is counted in the Activity, before "2 times".
+    let counted: String
+    // Why it is in no ssh config: how the cloud's command gets to work.
+    let how: String
+    // What an account has for an address in the policy: it says nothing a person needs.
+    let address: String
+
+    static let aws = CloudKind(id: "aws", name: "AWS", user: "aws", prefix: "aws-", accountShape: "^[0-9]{12}$",
+                               word: "AWS account", command: "aws", kept: "access key", counted: "credentials issued",
+                               how: "the aws command gets credentials from SecondKey", address: "sts.amazonaws.com")
+    static let azure = CloudKind(id: "azure", name: "Azure", user: "azure", prefix: "azure-",
+                                 accountShape: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                                 word: "Azure tenant", command: "az", kept: "sign-in", counted: "tokens issued",
+                                 how: "the az command gets tokens from SecondKey", address: "login.microsoftonline.com")
+    // Nothing is handed to a program: each call to DigitalOcean is made on this Mac.
+    static let digitalOcean = CloudKind(id: "digitalocean", name: "DigitalOcean", user: "digitalocean", prefix: "digitalocean-",
+                                        accountShape: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                                        word: "DigitalOcean team", command: "doctl", kept: "API token", counted: "use reported",
+                                        how: "SecondKey makes each call for the doctl command", address: "api.digitalocean.com")
+    static let all = [aws, azure, digitalOcean]
+
+    static func named(_ id: String?) -> CloudKind? { all.first { $0.id == (id ?? "").lowercased() } }
+
+    func validAccount(_ account: String) -> Bool { Check.whole(account, accountShape) }
+    func server(_ account: String) -> String { prefix + account }
+    // The account a server's name stands for at this cloud; nil for any other name.
+    func account(_ server: String) -> String? {
+        guard server.hasPrefix(prefix) else { return nil }
+        let a = String(server.dropFirst(prefix.count))
+        return validAccount(a) ? a : nil
+    }
+
+    // The cloud a server's name is an account at, by the name alone. A key says more: ask it
+    // (cloudKind) or `of` where there is one.
+    static func ofServer(_ server: String) -> CloudKind? { all.first { $0.account(server) != nil } }
+    // The cloud a key or a request is for: its one user is the cloud's, and every server it
+    // names is an account there. A user named aws on an ordinary server stays a login.
+    static func of(users: [String], servers: [String]) -> CloudKind? {
+        guard users.count == 1, !servers.isEmpty, let kind = all.first(where: { $0.user == users[0] }),
+              servers.allSatisfy({ kind.account($0) != nil }) else { return nil }
+        return kind
+    }
+    // "AWS account 111122223333, 444455556666".
+    func words(_ servers: [String]) -> String { word + " " + servers.compactMap(account).joined(separator: ", ") }
 }
-func placeIcon(_ server: String) -> String { isAWSAccount(server) ? "cloud" : "server.rack" }
+
+// An account at a cloud among a key's servers: aws- and twelve digits, azure- and a tenant's id.
+func isAWSAccount(_ server: String) -> Bool { CloudKind.aws.account(server) != nil }
+func isCloudAccount(_ server: String) -> Bool { CloudKind.ofServer(server) != nil }
+func placeIcon(_ server: String) -> String { isCloudAccount(server) ? "cloud" : "server.rack" }
 
 // What a key that signs files signs as, among a key's servers: sign- and an ssh-keygen
 // namespace. The rules of internal/wire/signing.go. A name alone decides nothing: a server
@@ -643,9 +887,8 @@ enum Sign {
     static func verifyCommand(_ namespace: String) -> String {
         "ssh-keygen -Y verify -f SIGNERS -I \(namespace) -n \(namespace) -s FILE.sig < FILE"
     }
-    // What an unlock allows, in the words of the approval pages.
+    // What an unlock allows (rule 14).
     static func allows(_ namespaces: [String]) -> String {
-        "Sign files as \(namespaces.joined(separator: ", ")): any file, and as many as it likes, until the time is up. "
-            + "You are not shown the files. A signature cannot be taken back, also if you lock the key afterwards."
+        "Signs any file as \(namespaces.joined(separator: ", ")), and any number of files, until the time is up. " + Caveat.sign
     }
 }

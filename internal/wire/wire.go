@@ -296,9 +296,11 @@ type KeyHalves struct {
 }
 
 // How long one unlock may last at most. An unlock that any program on the Mac may use ends
-// within AnyProgramLongest, whatever the policy says: the signer refuses a longer one and the
-// local agent forgets it then. A key that stays unlocked until it is locked (until_locked in the
-// policy) may be unlocked for one program, an app or a terminal session, for UntilLockedLongest.
+// within AnyProgramLongest, whatever the key's max_ttl says: the signer refuses a longer one.
+// A key that stays unlocked until it is locked (until_locked in the policy) may be unlocked for
+// UntilLockedLongest: for one program, an app or a terminal session, when no time is asked, and
+// for any program only when that time is asked for. The local agent forgets every unlock after
+// UntilLockedLongest, whatever was signed.
 const (
 	AnyProgramLongest  = 24 * time.Hour
 	UntilLockedLongest = 7 * 24 * time.Hour

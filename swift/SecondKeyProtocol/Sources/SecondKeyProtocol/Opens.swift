@@ -10,6 +10,14 @@ public enum Opens: Equatable {
     case git
     /// AWS credentials, for these accounts.
     case aws([String])
+    /// Azure tokens, for these tenants, by their ids: everything the person signed in on the
+    /// Mac may do there with the az command. A token a program was handed works for about an
+    /// hour after it was made, also after the time is up or the key is locked.
+    case azure([String])
+    /// DigitalOcean's API, for these teams, by their ids: everything the API token kept on the
+    /// Mac may do there. The program gets no token, only the answers; an answer that holds a
+    /// secret of its own (a cluster's kubeconfig, a database's password) works after a lock.
+    case digitalocean([String])
     /// Signatures on files, as these namespaces.
     case sign([String])
 }
@@ -26,6 +34,8 @@ extension PhoneRequest {
             return out.isEmpty ? nil : out
         }
         if user == "aws", let accounts = all("^aws-[0-9]{12}$") { return .aws(accounts) }
+        if user == "azure", let tenants = all("^azure-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$") { return .azure(tenants) }
+        if user == "digitalocean", let teams = all("^digitalocean-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$") { return .digitalocean(teams) }
         if user == "sign", let names = all("^sign-[A-Za-z0-9][A-Za-z0-9._-]{0,58}$") { return .sign(names) }
         if user == "git" { return .git }
         return .servers

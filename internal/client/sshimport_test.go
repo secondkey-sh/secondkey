@@ -215,6 +215,29 @@ func TestEachServerShowsTheKeysThatOpenItAndEveryEntryForIt(t *testing.T) {
 	}
 }
 
+// An AWS account is among a key's servers only by name: nothing logs in to it, so saying it is
+// "not in ssh_config yet" would send a person looking for something that never comes.
+func TestAnAWSAccountIsMarkedAsOneAndAServerNamedLikeOneIsNot(t *testing.T) {
+	home, config := importConfig(t)
+	keys := []AgentKey{
+		{KeyMeta: KeyMeta{Name: "aws-prod", Users: []string{"aws"}, Hosts: []wire.HostAddr{{Name: "aws-111122223333", Address: "sts.amazonaws.com", Port: 443}}}},
+		{KeyMeta: KeyMeta{Name: "fleet", Users: []string{"root"}, Hosts: []wire.HostAddr{{Name: "aws-444455556666", Address: "10.0.0.9", Port: 22}}}},
+	}
+	servers, _, err := ServerRecords(home, config, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 2 {
+		t.Fatalf("servers: %+v", servers)
+	}
+	if servers[0].Account != "111122223333" {
+		t.Errorf("the AWS account is not marked: %+v", servers[0])
+	}
+	if servers[1].Account != "" {
+		t.Errorf("a server root logs in to is taken for an AWS account: %+v", servers[1])
+	}
+}
+
 func TestReadingTheFilesAloneAgreesWithSSHOnPlainEntries(t *testing.T) {
 	home, config := importConfig(t)
 	slow, err := SSHEntries(home, config, EntryOptions{})

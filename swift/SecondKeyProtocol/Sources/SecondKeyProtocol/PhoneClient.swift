@@ -115,7 +115,7 @@ public struct PhoneClient {
     /// SecondKey is from before a phone could choose servers throws `macTooOld`.
     public func challenge(for request: PhoneRequest, seconds: Int64? = nil, servers: [String]? = nil, deny: Bool = false) async throws -> CheckedChallenge {
         let time = deny ? request.seconds : (seconds ?? request.seconds)
-        guard deny || request.times.contains(time) else { throw PhoneError.notATimeOffered }
+        guard deny || request.mayApprove(for: time) else { throw PhoneError.notATimeOffered }
         if deny, let servers, !servers.isEmpty { throw PhoneError.notServersAsked }
         let only = deny ? nil : try request.fewer(servers)
         let ask = ChallengeAsk(id: request.id, seconds: (deny || time == request.seconds) ? nil : time, hosts: only, deny: deny ? true : nil)

@@ -23,15 +23,15 @@ extension Store {
     // Why a key called name cannot be added to sign as namespace; nil when it can. The policy
     // checks both again.
     func signProblem(name: String, namespace: String) -> String? {
-        if !Check.name(name) { return "A key's name is letters, digits, dot, dash and underscore." }
+        if !Check.name(name) { return "A key name can contain letters, digits, dots, dashes and underscores." }
         if !Sign.validNamespace(namespace) {
-            return "Write what it signs as in letters, digits, dots, dashes and underscores, at most 59: for example file, or the name of what you release."
+            return "Enter what the key signs as, up to 59 letters, digits, dots, dashes and underscores. For example: file, or my-app-release."
         }
         if let k = keys.first(where: { $0.name == name }), k.signNamespaces != [namespace] {
-            return "There is a key called \(name) already, and it does not sign as \(namespace). Give this one another name."
+            return "A key named \(name) already exists and does not sign as \(namespace). Choose another name."
         }
         if let other = keys.first(where: { $0.name != name && $0.signNamespaces.contains(namespace) }) {
-            return "Key \(other.name) signs as \(namespace) already. A namespace has one key on this Mac."
+            return "Key \(other.name) already signs as \(namespace). Only one key on this Mac can sign as it."
         }
         return nil
     }
@@ -40,9 +40,9 @@ extension Store {
     // changes what can be asked for. Both values are checked here, whoever calls.
     func addSignToPolicy(name: String, namespace: String) throws {
         guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
-        guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not something a key can sign as.") }
+        guard Sign.validNamespace(namespace) else { throw ProvisionError.badInput("\(namespace) is not a valid name to sign as.") }
         try runAsAdmin(forThisAgent(["admin", "key", "add", name, "--sign", namespace]),
-                       prompt: "SecondKey wants to add a key that signs files as \(namespace) to its policy, called \(name).")
+                       prompt: "SecondKey wants to add the key \(name) to sign files as \(namespace).")
     }
 
     // Sign files…: asks which files, and as what where the key signs as several things, then
@@ -57,14 +57,14 @@ extension Store {
         panel.prompt = "Sign"
         let pick = NSPopUpButton(frame: .zero, pullsDown: false)
         if namespaces.count > 1 {
-            panel.message = "Each file gets a FILE.sig beside it, signed with key \(key.name)."
+            panel.message = "Each signature is saved next to its file as FILE.sig, signed with key \(key.name)."
             pick.addItems(withTitles: namespaces)
             let row = NSStackView(views: [NSTextField(labelWithString: "Sign as"), pick])
             row.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
             panel.accessoryView = row
             panel.isAccessoryViewDisclosed = true
         } else {
-            panel.message = "Each file gets a FILE.sig beside it, signed as \(first) with key \(key.name)."
+            panel.message = "Each signature is saved next to its file as FILE.sig, signed as \(first) with key \(key.name)."
         }
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         signFiles(key, as: namespaces.count > 1 ? pick.titleOfSelectedItem ?? first : first, panel.urls.map(\.path))
@@ -93,10 +93,10 @@ struct SignFilesButton: View {
 
     var body: some View {
         let button = Button { store.chooseFilesToSign(key) } label: {
-            Label(fill ? "Sign…" : "Sign files…", systemImage: "signature").frame(maxWidth: fill ? .infinity : nil)
+            Label(fill ? "Sign…" : "Sign Files…", systemImage: "signature").frame(maxWidth: fill ? .infinity : nil)
         }
-        .help("Choose files; \(TerminalApp.chosen.title) opens and signs them with secondkey sign file. "
-            + "The window asks for an unlock only that command can use, which ends with it.")
+        .help("Choose files to sign in \(TerminalApp.chosen.title). "
+                + "An unlock is requested that only that command can use")
         if prominent { button.buttonStyle(.borderedProminent).controlSize(.large) } else { button }
     }
 }
@@ -107,9 +107,8 @@ struct SignCaution: View {
 
     var body: some View {
         Callout(systemImage: "exclamationmark.triangle", tint: .orange,
-                text: "Not like a key for servers: an unlock does not choose what is signed. While the key is unlocked, the program "
-                    + "it is unlocked for can sign any file as \(namespaces.joined(separator: ", ")), and you are not shown the files. "
-                    + "A signature cannot be taken back: locking only stops new ones.")
+                text: "An unlock is for a time, not for a file. While the key is unlocked, the program that requested it can sign "
+                    + "any file as \(namespaces.joined(separator: ", ")). " + Caveat.sign)
     }
 }
 
@@ -118,19 +117,20 @@ struct SignPanel: View {
     let key: AgentKey
 
     var body: some View {
-        Panel(title: "Signs files") {
+        Panel(title: "Signing") {
             ForEach(key.signNamespaces, id: \.self) { ns in
                 HStack(spacing: 10) {
-                    Image(systemName: "signature").foregroundStyle(.secondary).frame(width: 18)
+                    Image(systemName: "signature").foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
                     Text("as " + ns).fontWeight(.medium).textSelection(.enabled)
                     Spacer()
                 }
             }
-            Text("Signs files as \(key.signNamespaces.joined(separator: ", ")). It is on no server and logs in nowhere. "
-                + "A signature is a FILE.sig beside the file, as ssh-keygen -Y sign writes it.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text("Signs files as \(key.signNamespaces.joined(separator: ", ")) and cannot log in to a server. "
+                    + "A signature is saved next to the file as FILE.sig, in the format of ssh-keygen -Y sign.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             SignCaution(namespaces: key.signNamespaces).font(.callout)
-            KeySettingsLines(key: key).font(.caption).foregroundStyle(.secondary)
+            Divider()
+            KeySettingsLines(key: key)
         }
     }
 }
@@ -146,12 +146,12 @@ struct SignersBox: View {
                 .lineLimit(3).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Button { copyToPasteboard(line + "\n") } label: { Label("Copy the line for a signers file", systemImage: "doc.on.doc") }
+                Button { copyToPasteboard(line + "\n") } label: { Label("Copy Signers Line", systemImage: "doc.on.doc") }
                     .controlSize(.small)
                 Spacer()
             }
-            Text("They put it in a file and check with: " + Sign.verifyCommand(namespace))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text("To verify a signature, save the line to a file and run: " + Sign.verifyCommand(namespace))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
     }
 }
@@ -162,11 +162,11 @@ struct SignCheckPanel: View {
 
     var body: some View {
         if let line = key.signersLine {
-            Panel(title: "For whoever checks the signatures") {
+            Panel(title: "Verification") {
                 SignersBox(line: line, namespace: key.signNamespaces.first ?? "")
-                Text("The key cannot be copied or backed up: it works only in this Mac's chip. If this Mac is lost, so is the key. "
-                    + "Keep a second signer for anything that must outlive this Mac.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("The key cannot be copied or backed up. It works only on this Mac, "
+                    + "so keep a second signer for anything that must outlive it.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -199,7 +199,7 @@ struct AddSignSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a key that signs files").font(.title2.weight(.semibold))
+            Text("Add a signing key").font(.title2.weight(.semibold))
             switch s.phase {
             case .form: form
             case .confirm: confirm
@@ -213,16 +213,18 @@ struct AddSignSheet: View {
                     ProgressView().controlSize(.small)
                     Text(d).font(.caption).foregroundStyle(.secondary)
                 }
+                else if s.phase == .form { AdminNote() }
                 Spacer()
                 Button(s.phase == .form ? "Cancel" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 if s.phase == .form {
-                    Button("Add the key…") { Task { await add() } }
+                    Button("Add Key…") { Task { await add() } }
                         .keyboardShortcut(.defaultAction).disabled(s.doing != nil)
                 }
             }
         }
         .padding(20)
-        .frame(width: 640, height: 500)
+        .frame(width: 640)
+        .fixedSize(horizontal: false, vertical: true)  // as tall as what it holds
         .onChange(of: key?.status) { _, status in
             if s.phase == .confirm && status == "ready" { s.phase = .done }
         }
@@ -230,43 +232,41 @@ struct AddSignSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A key in this Mac's chip that signs files and logs in nowhere: releases, backups, anything a file is. "
-                + "It signs only while it is unlocked, with Touch ID or your phone. A signature checks anywhere with "
-                + "ssh-keygen -Y verify, with no SecondKey.")
+            Text("A key in this Mac's Secure Enclave that signs files, such as releases, and cannot log in anywhere. "
+                + "Anyone can verify a signature with ssh-keygen -Y verify, without SecondKey.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Key").foregroundStyle(.secondary)
-                    TextField("release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 220).autocorrectionDisabled()
+                    TextField("release", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 220).autocorrectionDisabled().accessibilityLabel("Key name")
                 }
                 GridRow {
                     Text("Signs as").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
-                        TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 280)
+                        TextField("my-app-release", text: $s.namespace).textFieldStyle(.roundedBorder).frame(width: 280).accessibilityLabel("Signs as")
                             .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
-                        Text("What the signatures are for, as in ssh-keygen -Y sign -n. A signature made as one thing does not "
-                            + "check as another, so name what you sign: my-app-release, or file for files in general.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text("The purpose of the signatures, as in ssh-keygen -Y sign -n: my-app-release, or file for files in general. "
+                            + "A signature is valid only for the purpose it was made for.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             .frame(width: 460, alignment: .leading)
                     }
                 }
             }
-            SignCaution(namespaces: [namespace.isEmpty ? "what you name above" : namespace]).font(.callout)
-            Text("Adding it asks for an administrator, once, to put the key in the policy. Then the local agent makes the key "
-                + "in the chip, and you confirm it with your passkey. The key cannot be copied or backed up.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SignCaution(namespaces: [namespace.isEmpty ? "the name above" : namespace]).font(.callout)
+            Text("The key is then confirmed with a passkey. It cannot be copied or backed up.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
     }
 
     private var confirm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Made in this Mac's chip: key \(name), to sign files as \(namespace).", systemImage: "checkmark.circle.fill")
+            Label("Key \(name) created. It signs files as \(namespace).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             ConfirmGuide(name: name)
             HStack {
                 Spacer()
-                Button("Go on without waiting") { s.phase = .done }
+                Button("Confirm Later") { s.phase = .done }
             }
             Spacer()
         }
@@ -277,28 +277,25 @@ struct AddSignSheet: View {
             Label("Key \(name) signs files as \(namespace).", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
             if key?.status != "ready" {
-                Label("The key is not confirmed with your passkey yet. Until it is, it cannot be unlocked.", systemImage: "circle.dotted")
+                Label("Confirm the key with a passkey before unlocking it.", systemImage: "circle.dotted")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Text("To sign: Sign files… on the key's page, or in a terminal: secondkey sign file \(name) FILE. "
-                + "It writes FILE.sig beside the file, after you approve an unlock.")
+            Text("To sign, click Sign Files… on the key's page, or run secondkey sign file \(name) FILE in a terminal. "
+                + "Once the unlock is approved, the signature is saved as FILE.sig.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            Text("Whoever checks the signatures needs this line").font(.headline)
+            Text("Line for verifying signatures").font(.headline)
             if let line = key?.signersLine {
                 SignersBox(line: line, namespace: namespace)
                     .padding(10)
                     .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
             } else {
-                Text("The key's page has it once the key is made.").font(.callout).foregroundStyle(.secondary)
+                Text("Available on the key's page once the key is created.").font(.callout).foregroundStyle(.secondary)
             }
-            Text("What this does not do").font(.headline)
+            Text("Limitations").font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                Text("• It does not choose what is signed. While the key is unlocked, the program it is unlocked for can sign "
-                    + "any file as \(namespace). Unlock it for minutes, and lock it when the signing is done.")
-                Text("• A signature cannot be taken back. Locking the key stops new ones; those made stay good for as long "
-                    + "as the line above is in a signers file.")
-                Text("• The key cannot be copied or backed up: it works only in this Mac's chip. If this Mac is lost, so is "
-                    + "the key. Keep a second signer for anything that must outlive this Mac.")
+                Text("• An unlock is for a time, not for a file. Unlock for a few minutes, and lock when done.")
+                Text("• " + Caveat.sign + " Signatures stay valid while the line above is in a signers file.")
+                Text("• The key cannot be copied or backed up. Keep a second signer for anything that must outlive this Mac.")
             }
             .font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer()
@@ -309,7 +306,9 @@ struct AddSignSheet: View {
         s.name = name
         s.namespace = namespace
         s.error = store.signProblem(name: name, namespace: namespace)
-        guard s.error == nil else { return }
+        guard s.error == nil, s.doing == nil else { return }
+        // Busy from here on, the read after the administrator dialog included.
+        s.doing = "Adding the key…"
         defer { s.doing = nil }
         if key == nil {
             do {
@@ -319,13 +318,13 @@ struct AddSignSheet: View {
             } catch {
                 let why = error.localizedDescription
                 s.error = why.contains("flag provided but not defined")
-                    ? "The SecondKey installed is older than this app and makes no keys that sign files. Update SecondKey." : why
+                    ? "The installed SecondKey is older than this app and cannot create signing keys. Update SecondKey." : why
                 return
             }
             await store.refresh()
         }
         if key?.status == nil || key?.status == "missing" {
-            s.doing = "Making the key in this Mac's chip…"
+            s.doing = "Creating the key in the Secure Enclave…"
             store.makingKeys([name])
             let r = await Program.run(["key", "create", name], socket: store.client.path, timeout: 60)
             if !r.ok { s.error = r.output; return }

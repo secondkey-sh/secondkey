@@ -160,8 +160,8 @@ func TestBesideTheUnlocksAPhonesListHoldsOnlyThreeNumbersOfWhatTheSiteAnswersAnd
 	for i := range fields.NumField() {
 		names = append(names, fields.Field(i).Name+" "+fields.Field(i).Type.String())
 	}
-	if got := strings.Join(names, ", "); got != "Requests []wire.PhoneWaiting, KeysWaiting int, SiteRequests int, Findings int, KeysHave string, Have string" {
-		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock the list holds a number each and nothing else: the phone answers none of them, and reads the keys and the Activity with calls of their own; of the keys it holds their name only", got)
+	if got := strings.Join(names, ", "); got != "Requests []wire.PhoneWaiting, KeysWaiting int, SiteRequests int, Findings int, KeysHave string, Have string, Times []int64" {
+		t.Fatalf("a phone's list is %q. Of new keys, certificate requests and logins without an unlock the list holds a number each and nothing else: the phone answers none of them, and reads the keys and the Activity with calls of their own; of the keys it holds their name only; and the shorter times this Mac takes, which are the same for every request", got)
 	}
 }
 

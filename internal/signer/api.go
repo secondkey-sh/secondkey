@@ -82,6 +82,8 @@ func (c *Core) HandleAPI(ctx context.Context, env *wire.Envelope) (int, any) {
 		return c.listGrants(agent)
 	case env.Method == "GET" && len(p) == 2 && p[1] == "scopes":
 		return c.scopes(agent)
+	case env.Method == "GET" && len(p) == 2 && p[1] == "activity":
+		return c.agentActivity(agent, u.Query().Get("key"))
 	case env.Method == "GET" && len(p) == 2 && p[1] == "keys":
 		return c.listKeys(agent)
 	case env.Method == "POST" && len(p) == 2 && p[1] == "keys":
@@ -195,8 +197,9 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 		usual = pk.Usual()
 		if in.Scope == "" || in.Scope == "any" {
 			// Any program on the Mac may use it: at most a day, whatever the key allows one
-			// program. Asked for no time, it gets that day; asked for longer, it is told why.
-			anyLimit = min(limit, wire.AnyProgramLongest)
+			// program, unless the key stays unlocked until it is locked. Asked for no time, it
+			// gets a day at most for every key; asked for longer than it may, it is told why.
+			anyLimit = pk.OpenLongest()
 		}
 		if len(in.Hosts) > 0 {
 			if hosts, err = c.pol.Resolve(in.Hosts); err != nil {
@@ -231,8 +234,8 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 	if usual > 0 {
 		dur = min(usual, limit)
 	}
-	if anyLimit > 0 && anyLimit < limit {
-		dur = min(dur, anyLimit)
+	if anyLimit > 0 {
+		dur = min(dur, anyLimit, wire.AnyProgramLongest)
 	}
 	if in.Duration != "" {
 		if dur, err = time.ParseDuration(in.Duration); err != nil || dur < time.Second {
@@ -242,7 +245,7 @@ func (c *Core) createRequest(agent string, body []byte) (int, any) {
 			return refuse(403, "the policy allows at most %s here", limit)
 		}
 		if anyLimit > 0 && dur > anyLimit {
-			return refuse(403, "an unlock that any program may use lasts at most %s; ask for it for one app or terminal session (scope app or session) to have it longer", anyLimit)
+			return refuse(403, "an unlock that any program may use lasts at most %s for this key; ask for it for one app or terminal session (scope app or session) to have it longer", anyLimit)
 		}
 	}
 	// The reason is shown to the approver and signed, so nothing hidden may stay in it. The

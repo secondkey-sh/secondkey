@@ -986,3 +986,29 @@ func TestAnApprovalWhoseUsersAreWrittenOddlyUnlocksNothing(t *testing.T) {
 		wantRefused(t, "users written as \""+who+"\"", err, wire.RefusedOther)
 	}
 }
+
+func TestAStatusAnswersWithWhatThisMacKnowsWhenTheBrokerIsSlow(t *testing.T) {
+	a, _, _ := testAgent(t)
+	// A broker that takes the call and does not answer, as one that is stuck does.
+	stuck := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-stuck:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(stuck); slow.Close() })
+	a.c.Cfg.Broker, a.c.http = slow.URL, slow.Client()
+	was := statusBrokerWait
+	statusBrokerWait = 200 * time.Millisecond
+	t.Cleanup(func() { statusBrokerWait = was })
+
+	start := time.Now()
+	rep := a.control(&AgentRequest{Op: "status"}, fromThisProcess(t, a))
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the status took %s: the app gives up after 30 seconds", took)
+	}
+	if rep.Error != "" || len(rep.Keys) != 1 || rep.Keys[0].Name != "fleet" || rep.Keys[0].Status != "" {
+		t.Errorf("the status with a slow broker: %+v", rep)
+	}
+}

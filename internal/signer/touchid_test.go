@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -446,6 +447,17 @@ func TestAnotherMacsTouchIDApprovesForAShorterTimeExactlyThatTimeAndNeverALonger
 	}
 	if status, _ := challenge(r.Duration + time.Hour); status != 400 {
 		t.Errorf("a challenge for longer than asked: %d, want 400", status)
+	}
+	// The other Mac is told which shorter times this broker takes, so its window offers no
+	// other: every one of them is taken here.
+	var list wire.ApprovalList
+	if status := f.asOther("GET", "/v1/approvals", nil, &list); status != 200 || !slices.Equal(list.Times, wire.ShorterSteps()) {
+		t.Errorf("the list for the other Mac says the times %v (%d), want %v", list.Times, status, wire.ShorterSteps())
+	}
+	for _, d := range wire.TakenSteps(list.Times) {
+		if d < r.Duration && !wire.MayApproveFor(r.Duration, d) {
+			t.Errorf("a step the list names, %s, is not taken", d)
+		}
 	}
 	_, full := f.macChallenge(v.ID)
 	if _, shorter := challenge(short); shorter.Intent != wire.ApproveIntent("approve", r.ID, requestHash(r), short, nil) {

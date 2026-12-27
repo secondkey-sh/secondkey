@@ -30,6 +30,10 @@ func peerCred(c *net.UnixConn) (uid uint32, pid int, err error) {
 	return uid, pid, cerr
 }
 
+// peerTokenOf: Linux has no such name for a process. Nothing here asks for one: there is no
+// menu bar app to tell from another program.
+func peerTokenOf(*net.UnixConn) peerToken { return peerToken{} }
+
 // osReadProc reads one process from /proc.
 func osReadProc(pid int) (proc, error) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))

@@ -9,7 +9,7 @@ import SwiftUI
 // A key's state on another Mac, in words.
 @MainActor
 func macKeyState(_ k: AgentMacKey, _ store: Store) -> String {
-    guard k.isUnlocked else { return k.ready == true ? "Locked" : "Locked · your phone approves its next unlock" }
+    guard k.isUnlocked else { return k.ready == true ? "Locked" : "Locked · next unlock is approved on the phone" }
     var s = "Unlocked · \(formatLeft(store.secondsLeft(k))) left"
     let programs = k.programs ?? []
     if programs.count > 1 { s += " · \(programs.count) programs" } else if let p = programs.first { s += " · \(p)" }
@@ -41,26 +41,26 @@ struct OtherMacPane: View {
                 // page itself still neither locks nor unlocks.
                 Menu {
                     ForEach(AddElsewhere.allCases) { k in Button(k.menuTitle) { adding.kind = k } }
-                } label: { Label("Add a key there", systemImage: "plus") }
+                } label: { Label("Add Key", systemImage: "plus") }
                 .fixedSize()
                 if mac.site != nil {
-                    Button { store.openSite(of: mac) } label: { Label("Its approval pages", systemImage: "arrow.up.right.square") }
+                    Button { store.openSite(of: mac) } label: { Label("Approval Site", systemImage: "arrow.up.right.square") }
                 }
             }
             if !mac.allowed {
                 Callout(systemImage: "hourglass", tint: .orange,
-                        text: "One more step. On your phone, open that Mac's approval pages, Passkeys, and allow "
-                            + "\"\(mac.agent ?? "this Mac")\" if it shows the code \(code).")
+                        text: "Setup is not finished. On the phone, open that Mac's approval site, go to Passkeys, and allow "
+                        + "\"\(mac.agent ?? "this Mac")\" if it shows the code \(code).")
             } else if !mac.reached {
                 Callout(systemImage: "exclamationmark.triangle.fill", tint: .orange,
-                        text: "Its broker does not answer. Nothing can be approved from here until it does.")
+                        text: "SecondKey on that Mac is not responding. Its requests cannot be approved from here until it does.")
             } else if !keys.isEmpty && !keys.contains(where: { $0.online == true }) {
                 Callout(systemImage: "moon.zzz", tint: .secondary,
-                        text: "\(mac.shown) is not asking its broker now: it may be asleep or off.")
+                        text: "\(mac.shown) is not connected. It may be asleep or off.")
             }
 
             if !waiting.isEmpty {
-                Panel(title: waiting.count == 1 ? "Waiting for an approval" : "\(waiting.count) wait for an approval") {
+                Panel(title: "Waiting requests") {
                     ForEach(Array(waiting.enumerated()), id: \.element.id) { i, r in
                         if i > 0 { Divider() }
                         OtherRequestRow(request: r)
@@ -70,9 +70,9 @@ struct OtherMacPane: View {
 
             if mac.allowed && mac.reached {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Its keys").font(.headline)
+                    SectionTitle("Keys")
                     if keys.isEmpty {
-                        Text("Its broker tells this Mac of no key. If that Mac has keys, update SecondKey there.")
+                        Text("No keys to show. If that Mac has keys, update SecondKey there.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
                         RowList {
@@ -81,15 +81,15 @@ struct OtherMacPane: View {
                                 OtherKeyRow(key: k)
                             }
                         }
-                        Text("As that Mac's broker says. To unlock a key with no request waiting, or to lock one, use its approval pages with your passkey.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text("Shown as that Mac reports them. To lock or unlock a key there, use its approval site.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
 
             if !approved.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Approved from this Mac").font(.headline)
+                    SectionTitle("Recent approvals")
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(approved, id: \.self) { a in
                             HStack(spacing: 6) {
@@ -102,8 +102,8 @@ struct OtherMacPane: View {
                             .font(.callout).lineLimit(1)
                         }
                     }
-                    Text("Since this Mac's agent last started. The full record is under Activity on that Mac's approval pages.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("Since SecondKey last started on this Mac.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -112,10 +112,9 @@ struct OtherMacPane: View {
 
     private var about: String {
         // The name it calls itself is its broker's word; the one it was paired as is this Mac's.
-        let paired = mac.pairedAs.map { "Paired as \($0); \(mac.shown) is what it calls itself. " } ?? ""
-        guard mac.allowed else { return paired + "This Mac's Touch ID is offered to it and approves nothing there yet." }
-        return paired + "This Mac approves its unlocks with Touch ID" + (code.isEmpty ? "." : ", code \(code.replacingOccurrences(of: "-", with: "\u{2011}")).") // kept on one line
-            + " A request there opens a window here while this app runs."
+        let paired = mac.pairedAs.map { "Paired as \($0), named \(mac.shown) on that Mac. " } ?? ""
+        guard mac.allowed else { return paired + "Touch ID on this Mac is not allowed to approve for it yet." }
+        return paired + "Touch ID on this Mac approves its unlocks" + (code.isEmpty ? "." : ", code \(code.replacingOccurrences(of: "-", with: "\u{2011}")).") // kept on one line
     }
 
     private func approvedText(_ a: AgentApproved) -> String {
@@ -133,17 +132,17 @@ struct OtherRequestRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "lock.badge.clock").font(.title3).foregroundStyle(.blue).frame(width: 18)
+            Image(systemName: "lock.badge.clock").font(.title3).foregroundStyle(.blue).frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.key).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(asks).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 if let r = request.reason, !r.isEmpty {
-                    Text("The agent says: \(r)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text("Reason given: \(r)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !request.ready {
-                    Text("Waits for your phone: this Mac can approve this key after its next unlock.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(Words.phoneFirst)
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)
@@ -152,7 +151,7 @@ struct OtherRequestRow: View {
                     Label("Approve with Touch ID", systemImage: "touchid")
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Opens the window that shows the request in full and asks for your finger")
+                .help("Shows the full request and asks for Touch ID")
             }
         }
     }
@@ -160,7 +159,7 @@ struct OtherRequestRow: View {
     private var asks: String {
         var parts: [String] = []
         let who = (request.program ?? "").isEmpty ? "A program" : request.program!
-        if let s = request.seconds, s > 0 { parts.append("\(who) asks for \(formatDuration(Int(s)))") } else { parts.append("\(who) asks") }
+        if let s = request.seconds, s > 0 { parts.append("\(who) requests \(formatDuration(Int(s)))") } else { parts.append("\(who) requests an unlock") }
         if request.anyProgram == true { parts.append("for any program") }
         if request.users == Sign.user, let k = store.macs.first(where: { $0.name == request.mac })?.keys?.first(where: { $0.name == request.key }), k.isSign {
             // That Mac's broker says the key signs files. What is signed is in the window, from the signed text.
@@ -180,8 +179,8 @@ struct OtherKeyRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: key.isUnlocked ? "lock.open.fill" : "lock.fill")
-                .foregroundStyle(key.isUnlocked ? Color.orange : Color.secondary).font(.title3).frame(width: 18)
+            IconTile(systemName: key.isUnlocked ? "lock.open.fill" : "lock.fill", tint: key.isUnlocked ? .orange : .secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(key.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(macKeyState(key, store)).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
@@ -198,7 +197,8 @@ struct OtherKeyRow: View {
             .frame(width: KeyRow.opensWidth, alignment: .leading)
             .help(key.servers.joined(separator: ", "))
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, Look.inset).padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
     }
 
     private var by: String? {
@@ -259,10 +259,12 @@ struct OtherMacMap: View {
         let nodeTop = (height - CGFloat(nodes.count) * row) / 2 + row / 2
         let _ = nodes.indices.forEach { nodes[$0].at = CGPoint(x: serverX, y: nodeTop + CGFloat($0) * row) }
         // A key sits level with the middle of what it opens.
-        let keyAt: [String: CGPoint] = Dictionary(uniqueKeysWithValues: keys.map { k in
+        // Two keys of one name are possible: that Mac's broker may list them so, and a name
+        // twice must not end the app. The first stands for both.
+        let keyAt: [String: CGPoint] = Dictionary(keys.map { k in
             let ys = nodes.filter { $0.key.name == k.name }.map(\.at.y)
             return (k.name, CGPoint(x: keyX, y: ys.isEmpty ? mid : (ys.min()! + ys.max()!) / 2))
-        })
+        }, uniquingKeysWith: { first, _ in first })
 
         var edges: [Edge] = [Edge(from: CGPoint(x: hereX + boxW / 2, y: mid), to: CGPoint(x: thereX - boxW / 2, y: mid),
                                   state: !mac.allowed ? .inactive : !mac.reached ? .broken : waiting.isEmpty ? .locked : .waiting)]
@@ -271,7 +273,7 @@ struct OtherMacMap: View {
             let state: Edge.State = k.isUnlocked ? .open : waiting.contains { $0.key == k.name } ? .waiting : .locked
             edges.append(Edge(from: CGPoint(x: thereX + boxW / 2, y: mid), to: CGPoint(x: keyX - keyW / 2, y: at.y), state: state))
             for n in nodes where n.key.name == k.name {
-                let open = k.isUnlocked && ((k.limited ?? []).isEmpty || (k.limited ?? []).contains(n.text) || k.servers.count > 3)
+                let open = opens(k, n.text)
                 edges.append(Edge(from: CGPoint(x: keyX + keyW / 2, y: at.y), to: CGPoint(x: serverX - serverW / 2, y: n.at.y),
                                   state: open ? .open : .locked))
             }
@@ -280,11 +282,11 @@ struct OtherMacMap: View {
 
         VStack(alignment: .leading, spacing: 6) {
             Text(mac.shown).font(.headline)
-            Text("This Mac's Touch ID approves its unlocks. Its keys and servers are as its broker says.")
+            Text("Touch ID on this Mac approves its unlocks. Keys and servers are shown as that Mac reports them.")
                 .font(.caption).foregroundStyle(.secondary)
             ZStack(alignment: .topLeading) {
-                DotGrid()
-                Edges(edges: drawn)
+                DotGrid().accessibilityHidden(true)
+                Edges(edges: drawn).accessibilityHidden(true)
                 MapBox(spacing: 3) {
                     Label("This Mac", systemImage: "touchid").fontWeight(.medium)
                     Text("approves with Touch ID").font(.caption).foregroundStyle(.secondary)
@@ -293,6 +295,7 @@ struct OtherMacMap: View {
                     }
                 }
                 .frame(width: boxW, height: boxH).position(x: hereX, y: mid)
+                .accessibilityElement(children: .combine)
                 MapBox(spacing: 3, border: mac.reached ? Color(nsColor: .separatorColor) : .red) {
                     Label(mac.shown, systemImage: "desktopcomputer").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                     Text(state).font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -300,26 +303,34 @@ struct OtherMacMap: View {
                 .frame(width: boxW, height: boxH).position(x: thereX, y: mid)
                 .contentShape(Rectangle())
                 .onTapGesture { store.selection = Pane.otherMac(mac.name) }
-                .help("\(mac.shown): open its page")
+                .help("Open the page for \(mac.shown)")
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
                 ForEach(keys) { k in
                     MacKeyPill(key: k, waits: waiting.contains { $0.key == k.name })
                         .frame(width: keyW).position(keyAt[k.name] ?? .zero)
                         .onTapGesture { store.selection = Pane.otherMac(mac.name) }
+                        .accessibilityAddTraits(.isButton)
                 }
                 ForEach(nodes) { n in
                     HStack(spacing: 8) {
                         Image(systemName: n.key.isGit ? "arrow.triangle.branch" : n.key.isSign ? "signature" : placeIcon(n.text))
-                            .foregroundStyle(n.key.isUnlocked ? .orange : .secondary)
+                            .foregroundStyle(opens(n.key, n.text) ? .orange : .secondary)
                         // What a key signs files as is shown as that, not as a server's name.
                         Text(n.key.isSign && !Sign.namespace(n.text).isEmpty ? "as " + Sign.namespace(n.text) : n.text)
                             .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
+                        // A shape as well as the colour, for whoever does not see the orange.
+                        if opens(n.key, n.text) { Image(systemName: "lock.open.fill").font(.caption).foregroundStyle(.orange) }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(.background, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
                     .frame(width: serverW).position(n.at)
                     .help(n.key.servers.joined(separator: ", "))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(n.key.isSign && !Sign.namespace(n.text).isEmpty ? "Files signed as " + Sign.namespace(n.text) : n.text), "
+                                        + (opens(n.key, n.text) ? "usable now" : "locked") + ", opened by \(n.key.name)")
                 }
             }
             .frame(width: natural, height: height)
@@ -331,11 +342,16 @@ struct OtherMacMap: View {
         .padding(.top, 6)
     }
 
+    // Whether the unlocked key opens what this box stands for: all of it, or the servers named.
+    private func opens(_ k: AgentMacKey, _ text: String) -> Bool {
+        k.isUnlocked && ((k.limited ?? []).isEmpty || (k.limited ?? []).contains(text) || k.servers.count > 3)
+    }
+
     private var state: String {
-        if !mac.allowed { return "no passkey there allowed this Mac yet" }
-        if !mac.reached { return "its broker does not answer" }
+        if !mac.allowed { return "not allowed there yet" }
+        if !mac.reached { return "not responding" }
         let n = store.others.filter { $0.mac == mac.name }.count
-        if n > 0 { return n == 1 ? "1 request waits" : "\(n) requests wait" }
+        if n > 0 { return n == 1 ? "1 request waiting" : "\(n) requests waiting" }
         let open = (mac.keys ?? []).filter(\.isUnlocked).count
         return open == 0 ? "nothing unlocked" : open == 1 ? "1 key unlocked" : "\(open) keys unlocked"
     }
@@ -349,7 +365,9 @@ struct MacKeyPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            // The word under the name says the same as the dot's colour.
             Circle().fill(key.isUnlocked ? Color.orange : waits ? Color.blue : Color.secondary).frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(key.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Text(text).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
@@ -361,11 +379,12 @@ struct MacKeyPill: View {
         .background(.background, in: Capsule())
         .overlay(Capsule().strokeBorder(key.isUnlocked ? Color.orange : Color(nsColor: .separatorColor), lineWidth: key.isUnlocked ? 1.5 : 1))
         .contentShape(Capsule())
-        .help("\(key.name): open the Mac's page")
+        .help("Show \(key.name) on that Mac's page")
+        .accessibilityElement(children: .combine)
     }
 
     private var text: String {
         if key.isUnlocked { return "Unlocked · \(formatLeft(store.secondsLeft(key))) left" }
-        return waits ? "Waiting for an approval" : "Locked"
+        return waits ? "Waiting for approval" : "Locked"
     }
 }

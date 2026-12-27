@@ -71,6 +71,17 @@ type heldKey struct {
 	signs       bool
 	session     *wire.CloudCredentials
 	sessionEnds time.Duration
+	// tokens: what Microsoft gave for this unlock of a key for an Azure tenant, by resource,
+	// kept to hand out again while they have a while to go, and forgotten with the key.
+	tokens map[string]*wire.CloudToken
+	// apiToken: the API token a key for a DigitalOcean team keeps, opened at the first call of
+	// this unlock and forgotten with it. toldAt: when the broker was last told the key is in use.
+	apiToken []byte
+	toldAt   time.Duration
+	// calls ends when the unlock does: a call to DigitalOcean that is on its way is cut off
+	// then. Made at the first call.
+	calls    context.Context
+	endCalls context.CancelFunc
 }
 
 type pendingUnlock struct {
@@ -176,6 +187,10 @@ type KeyAgent struct {
 // (pending_ttl, ten minutes unless the policy says otherwise).
 const pendingMax = time.Hour
 
+// statusBrokerWait is how long a status waits for the broker's word on the keys before it
+// answers with what this Mac knows itself. Under the 30 seconds the app waits for a status.
+var statusBrokerWait = 15 * time.Second
+
 func (a *KeyAgent) logf(format string, args ...any) {
 	fmt.Printf("%s "+format+"\n", append([]any{time.Now().Format(time.RFC3339)}, args...)...)
 }
@@ -274,7 +289,7 @@ func (c *Client) RunAgent(ctx context.Context) error {
 			uid, pid, err := peerCred(uc)
 			var side agent.ExtendedAgent
 			if err == nil {
-				side = a.connFor(uid, pid)
+				side = a.connFor(uid, pid, peerTokenOf(uc))
 			}
 			if side == nil {
 				a.logf("refused a connection from user id %d", uid)
@@ -464,7 +479,12 @@ func (a *KeyAgent) pendingForLocked(key string) bool {
 }
 
 func (a *KeyAgent) forgetLocked(h *heldKey, why string) {
-	h.session = nil
+	h.session, h.tokens = nil, nil
+	clear(h.apiToken)
+	h.apiToken = nil
+	if h.endCalls != nil {
+		h.endCalls()
+	}
 	clear(h.secret)
 	_ = unix.Munlock(h.secret)
 	delete(a.held, h.grant)
@@ -759,7 +779,7 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 	a.c.keyInUse(p.key)
 	// How long, for which servers and for which users come from the signed text. The broker
 	// can only make the time shorter.
-	left := unlockLeft(time.Duration(v.Grant.Left)*time.Second, ok.For, p.who)
+	left := unlockLeft(time.Duration(v.Grant.Left)*time.Second, ok.For)
 	h := &heldKey{
 		name: p.key, grant: v.ID, blob: blob, pub: pub, secret: secret,
 		until: contNow() + left, users: ok.Users, who: p.who, servers: ok.Servers,
@@ -800,14 +820,11 @@ func (a *KeyAgent) accept(v *wire.RequestView, p *pendingUnlock, blob []byte) er
 }
 
 // unlockLeft is how long an unlock lasts here: what the signed text says, or less if the broker
-// says less. One that any program on this Mac may use (who is nil) lasts a day at most, whatever
-// was signed: only an unlock for one app or session may stay until it is locked.
-func unlockLeft(broker, signed time.Duration, who *anchor) time.Duration {
-	left := min(broker, signed)
-	if who == nil {
-		left = min(left, wire.AnyProgramLongest)
-	}
-	return left
+// says less, and seven days at most whatever was signed, for one program or for any. Whether a
+// key may stay unlocked that long is the policy's to say, which this Mac does not hold: the
+// time it goes by is the one a passkey signed.
+func unlockLeft(broker, signed time.Duration) time.Duration {
+	return min(broker, signed, wire.UntilLockedLongest)
 }
 
 // checkOpened looks at an unlock the approver started, before the agent asks for anything under
@@ -905,9 +922,17 @@ type agentConn struct {
 	// peer: the process that connected, and when it started. 0 when it could not be read.
 	peer      int
 	peerStart int64
+	// token: the kernel's name for the program that connected, which a process loses when it
+	// becomes another program. Its process id and start time it keeps (appid_darwin.go).
+	token peerToken
 	// root: the kernel says the caller is root (destroy.go).
 	root bool
 }
+
+// peerToken is the kernel's audit token of the process that connected: eight numbers, of which
+// one is the process id and one counts the programs that process has been. All zero where the
+// system has none, or it could not be read.
+type peerToken [8]uint32
 
 // chain is the caller's ancestry, or nil if the process that connected is gone.
 func (ac *agentConn) chain() []proc {
@@ -1298,7 +1323,8 @@ func (ac *agentConn) Signers() ([]ssh.Signer, error) { return nil, errNotSupport
 // ---- control: what the secondkey commands ask of the running agent ----
 
 type AgentRequest struct {
-	Op  string `json:"op"` // unlock, wait, lock, lock.all, status, info, key.create, key.rotate, key.delete, name.set
+	Op string `json:"op"` // unlock, wait, lock, lock.all, status, info, key.create, key.rotate, key.delete, name.set, activity
+	// Key: the key an op is about. activity: only that key's stories; empty for all.
 	Key string `json:"key,omitempty"`
 	// Name: name.set, what to call this Mac on the person's other Macs and in its app; empty
 	// takes the name away.
@@ -1336,6 +1362,19 @@ type AgentRequest struct {
 	Secret    []byte `json:"secret,omitempty"`
 	Region    string `json:"region,omitempty"`
 	Role      string `json:"role,omitempty"`
+	// azure.signin: the port on this Mac the browser comes back to, and the tenant to sign in
+	// to, if one is named. azure.code: the sign-in it belongs to (State) and the code the browser
+	// came back with. cloud.add, for a key for an Azure tenant: the sign-in to keep (State).
+	// cloud.token: what the token is for.
+	Port     int    `json:"port,omitempty"`
+	Tenant   string `json:"tenant,omitempty"`
+	State    string `json:"state,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Resource string `json:"resource,omitempty"`
+	// cloud.who: which cloud Secret is for; empty is AWS. cloud.call: the call to make to
+	// DigitalOcean's API with the token Key keeps.
+	Cloud string          `json:"cloud,omitempty"`
+	Call  *wire.CloudCall `json:"call,omitempty"`
 }
 
 type AgentKey struct {
@@ -1470,9 +1509,18 @@ type AgentReply struct {
 	// cloud.creds: the credentials for the program that asked. cloud.add: what was stored.
 	Credentials *wire.CloudCredentials `json:"credentials,omitempty"`
 	Cloud       *AgentCloud            `json:"cloud,omitempty"`
+	// azure.signin: the link to open in a browser, and the name of this sign-in for the steps
+	// that follow. cloud.token: the token for the program that asked.
+	URL   string           `json:"url,omitempty"`
+	State string           `json:"state,omitempty"`
+	Token *wire.CloudToken `json:"token,omitempty"`
+	// cloud.call: DigitalOcean's answer to the call.
+	Answer *wire.CloudAnswer `json:"answer,omitempty"`
 	// notify.status: how the person hears of a request. notify.test: how each test went.
 	Notify *wire.NotifyStatus `json:"notify,omitempty"`
 	Sent   []wire.NotifySent  `json:"sent,omitempty"`
+	// activity: this Mac's own history, as the broker recorded it (activity.go).
+	Activity *wire.AgentActivity `json:"activity,omitempty"`
 }
 
 // AgentWaiting is one request that waits, as watch names it.
@@ -1539,6 +1587,8 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 	switch in.Op {
 	case "notify.status":
 		return a.notifyStatus()
+	case "activity":
+		return a.activity(in.Key)
 	case "notify.test":
 		// Anyone at this Mac may ask: the text is the broker's fixed test text, and the broker
 		// limits how often.
@@ -1686,6 +1736,9 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 	case "cloud.add":
 		return a.cloudAdd(in)
 	case "cloud.who":
+		if in.Cloud == wire.CloudDigitalOcean {
+			return a.doWho(in)
+		}
 		return a.cloudWho(in)
 	case "cloud.remove":
 		if no := a.refuseDestroy(in.Op, in.Key, ac); no != nil {
@@ -1694,6 +1747,14 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 		return a.cloudRemove(in.Key)
 	case "cloud.creds":
 		return a.cloudCreds(in.Key, ac, true)
+	case "cloud.token":
+		return a.cloudToken(in.Key, in.Resource, ac, true)
+	case "cloud.call":
+		return a.cloudCall(in.Key, in.Call, ac, true)
+	case "azure.signin":
+		return a.azureSignInStart(in)
+	case "azure.code":
+		return a.azureSignInCode(in)
 	case "name.set":
 		if in.Name != "" && !wire.ValidDisplayName(in.Name) {
 			return AgentReply{Error: fmt.Sprintf("a Mac's name is one line of at most %d characters, with no space at either end", wire.MaxDisplayName)}
@@ -1744,9 +1805,11 @@ func (a *KeyAgent) control(in *AgentRequest, ac *agentConn) AgentReply {
 		a.mu.Unlock()
 		touchOn := out.TouchID != nil && out.TouchID.State == "allowed"
 		phones := usablePhones(a.trusted())
-		// What the broker says about this agent's keys, if it can be reached.
+		// What the broker says about this agent's keys, if it can be reached. Not for as long
+		// as a held call may take: the app waits 30 seconds for this answer, and a broker that
+		// is slow must leave it with what this Mac knows itself, as one out of reach does.
 		atBroker := map[string]wire.KeyView{}
-		if list, err := a.c.BrokerKeys(); err == nil {
+		if list, err := a.c.brokerKeysWithin(statusBrokerWait); err == nil {
 			if wire.ValidDisplayName(list.Name) {
 				out.Name = list.Name
 			}

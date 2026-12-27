@@ -179,6 +179,10 @@ type PhoneList struct {
 	Findings     int            `json:"findings,omitempty"`
 	KeysHave     string         `json:"keys_have,omitempty"`
 	Have         string         `json:"have"`
+	// Times: the standard shorter times this Mac takes for an approval, in seconds
+	// (ShorterSteps). Nothing of a request. A Mac from before says none, and takes at most
+	// eight hours as a shorter time: an app that offered it more would be refused.
+	Times []int64 `json:"times,omitempty"`
 }
 
 // PhoneListAsk is the body of "list": answer at once when the list is not Have, otherwise when

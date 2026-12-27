@@ -583,6 +583,7 @@ func (c *Core) phoneListLocked(name string) wire.PhoneList {
 	if p == nil {
 		return out
 	}
+	out.Times = wire.ShorterSteps()
 	for _, r := range c.st.Requests {
 		if r.Status != StatusPending || r.Mode != policy.ModeKey || c.pol.Agent(r.Agent) == nil {
 			continue

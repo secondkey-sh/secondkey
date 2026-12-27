@@ -578,6 +578,9 @@ type ServerRecord struct {
 	Users   []string `json:"users"`
 	// Generated: the line of its Host entry in SecondKey's own ssh_config; 0 if none yet.
 	Generated int `json:"generated"`
+	// Account: it is this AWS account and no server. Nothing logs in to it, so it is written
+	// in no ssh config and never will be.
+	Account string `json:"account,omitempty"`
 	// Held: why it is left out of SecondKey's ssh_config: its name means another place here.
 	// HeldAt is the address to say yes to.
 	Held   string `json:"held,omitempty"`
@@ -614,12 +617,16 @@ func ServerRecords(home, config string, keys []AgentKey) (servers []ServerRecord
 		if k.Signs() != nil {
 			continue // what a key signs files as is no server, and is written in no ssh config
 		}
+		cloud := wire.CloudOfKey(k.Users, k.Hosts) != ""
 		for _, h := range k.Hosts {
 			i, ok := at[h.Name]
 			if !ok {
 				i = len(servers)
 				at[h.Name] = i
 				servers = append(servers, ServerRecord{Name: h.Name, Address: h.Address, Port: h.Port, Generated: generated[h.Name]})
+				if cloud {
+					servers[i].Account = wire.CloudAccount(h.Name)
+				}
 			}
 			s := &servers[i]
 			s.Keys = append(s.Keys, k.Name)

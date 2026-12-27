@@ -24,8 +24,11 @@ import { MAILBOX, MAX_FRAME, checkPass } from "./mailbox.js";
 
 export { Mailbox } from "./mailbox.js";
 
-function over(collapse) {
-  return { title: "SecondKey", body: "Nothing is waiting any more.", collapse, keep: 600, quiet: true };
+// What replaces a notification once nothing of its sort waits any more. Apple lets nobody take
+// a notification back, only replace it, and the replacement must say something: it says what
+// became of what waited, so that it does not read as news of its own.
+function over(collapse, body) {
+  return { title: "SecondKey", body, collapse, keep: 600, quiet: true };
 }
 
 // KINDS is everything this relay can say. A kind that is quiet makes no sound and does not
@@ -64,9 +67,9 @@ export const KINDS = {
   // Once nothing of a sort waits any more, its notification is replaced, quietly, by one with
   // the same collapse id: no sound, and passive, so the screen does not light up. A phone that
   // was off is sent only the newest of the two (Apple keeps one notification per app).
-  request_over: over("request"),
-  key_over: over("key"),
-  site_over: over("site"),
+  request_over: over("request", "The request was answered, withdrawn or expired."),
+  key_over: over("key", "The new key was confirmed or deleted."),
+  site_over: over("site", "The request was answered, withdrawn or expired."),
   test: {
     title: "SecondKey test",
     body: "Notifications from your Mac reach this iPhone.",

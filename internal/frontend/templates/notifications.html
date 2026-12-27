@@ -1,0 +1,27 @@
+{{define "content"}}
+<h1>Notifications</h1>
+<p class="hint">Notifications from this site when a request waits. Turning them on or off requires a passkey.</p>
+<section>
+  <h2 class="section">This phone</h2>
+  <article class="card" data-card data-push-key="{{.V.PushKey}}">
+    <p class="hint">With SecondKey on the Home Screen, this site sends notifications to this phone. A tap on one opens SecondKey here, not in Safari. A notification carries fixed text and a link, encrypted on its way through Apple.</p>
+    {{if .V.Phones}}<p class="hint">An iPhone with the SecondKey app does not need this: the app has its own notifications.</p>{{end}}
+    <div data-push-install hidden>
+      <p class="hint">First put it on the Home Screen: in Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Open SecondKey from there, sign in, and come back to this page.</p>
+    </div>
+    <div data-push-here hidden>
+      <div class="actions"><button class="primary" type="button" data-act="add_push">Turn On Notifications</button></div>
+    </div>
+    <p class="hint" data-push-none hidden>This browser cannot get notifications from a website.</p>
+    {{range .V.Pushes}}
+    <div class="row-line">
+      <p class="hint">A device on {{.Service}}'s push service, turned on <time datetime="{{rfc .Added}}" data-rel>{{utc .Added}}</time> with {{if .ByName}}{{.ByName}}{{else}}passkey <span class="fp">{{.By}}</span>{{end}}</p>
+      {{if .Missed}}<p class="hint warn">{{if eq .Missed 1}}Last notification{{else}}Last {{.Missed}} notifications{{end}} not confirmed as shown{{if not .Shown.IsZero}}; last shown <time datetime="{{rfc .Shown}}" data-rel>{{utc .Shown}}</time>{{end}}. If that device is this phone, send a test. If none appears, tap Stop with Passkey, then turn notifications on again.</p>
+      {{else if not .Shown.IsZero}}<p class="hint">Last notification shown <time datetime="{{rfc .Shown}}" data-rel>{{utc .Shown}}</time>.</p>{{end}}
+      <div class="actions"><button type="button" data-push-test="{{.ID}}">Send Test</button><button type="button" data-act="remove_push" data-id="{{.ID}}">Stop with Passkey</button></div>
+    </div>
+    {{end}}
+    <p class="status" role="status"></p>
+  </article>
+</section>
+{{end}}

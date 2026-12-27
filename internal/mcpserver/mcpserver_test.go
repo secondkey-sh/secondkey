@@ -96,3 +96,21 @@ func TestAnAgentIsToldToLeaveAKeyThePersonLocksAndNotTheOthers(t *testing.T) {
 		t.Errorf("status of a key that stays: %s", keyState(stay))
 	}
 }
+
+func TestADigitalOceanTeamIsNoServerAndTheAgentIsToldTheCommand(t *testing.T) {
+	k := fleet()
+	k.Name, k.Users = "ocean", []string{wire.DigitalOceanUser}
+	k.Cloud = &client.AgentCloud{Cloud: wire.CloudDigitalOcean, Account: "22222222-3333-4444-5555-666666666666"}
+	args, l, refusal := keyRun(k, runIn{Host: "digitalocean-22222222-3333-4444-5555-666666666666", Command: "id"}, "/home/ssh_config")
+	if args != nil || l != nil {
+		t.Fatalf("ssh would run for a DigitalOcean team: %v", args)
+	}
+	for _, want := range []string{"a DigitalOcean team, not a server", "secondkey digitalocean run ocean -- doctl"} {
+		if !strings.Contains(refusal, want) {
+			t.Fatalf("the refusal does not say %q: %s", want, refusal)
+		}
+	}
+	if strings.Contains(refusal, "AWS") {
+		t.Fatalf("a DigitalOcean team is called an AWS account: %s", refusal)
+	}
+}

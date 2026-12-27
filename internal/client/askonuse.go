@@ -35,6 +35,8 @@ const (
 	askReason = "git needed this key while it was locked. This Mac asked by itself, not an agent, so there is no reason from one."
 	// askReasonCloud is the same for a cloud key, which a command line tool asks credentials of.
 	askReasonCloud = "A program asked for AWS credentials while this key was locked. This Mac asked by itself, not an agent, so there is no reason from one."
+	askReasonDO    = "A program called DigitalOcean's API while this key was locked. This Mac asked by itself, not an agent, so there is no reason from one."
+	askReasonAzure = "A program asked for an Azure token while this key was locked. This Mac asked by itself, not an agent, so there is no reason from one."
 )
 
 // useAsk is one request the agent made because a locked key was used.
@@ -146,7 +148,12 @@ func (a *KeyAgent) runAsk(ask *useAsk, m *KeyMeta, who *anchor, from []proc) {
 	}
 	a.logf("key %s is locked and was used by %s: asking for an unlock for it", m.Name, who.label)
 	reason := askReason
-	if m.Cloud() != "" {
+	switch m.Cloud() {
+	case wire.CloudAzure:
+		reason = askReasonAzure
+	case wire.CloudDigitalOcean:
+		reason = askReasonDO
+	case wire.CloudAWS:
 		reason = askReasonCloud
 	}
 	id, unlocked, err := a.begin(m.Name, dur, reason, nil, who, from)

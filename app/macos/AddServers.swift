@@ -23,7 +23,7 @@ struct ImportCandidate: Decodable, Identifiable {
     var importable: Bool { (problem ?? "").isEmpty && (jump ?? "").isEmpty && (key ?? "").isEmpty }
     var why: String {
         if let k = key, !k.isEmpty { return "already in SecondKey, key \(k)" }
-        if let j = jump, !j.isEmpty { return "behind a jump host: not imported yet" }
+        if let j = jump, !j.isEmpty { return "uses a jump host, which is not supported yet" }
         return problem ?? ""
     }
     var target: String {
@@ -73,6 +73,8 @@ final class AddState: ObservableObject {
     @Published var source = Source.hand
     // Checking the chosen entries with ssh before the keys step, and what that changed.
     @Published var checking = false
+    // The keys are being made, after the administrator dialog: no second run beside it.
+    @Published var working = false
     @Published var checkNotes: [String] = []
     @Published var loading = false
     @Published var loaded = false
@@ -167,9 +169,9 @@ final class AddState: ObservableObject {
             let was = candidates[i]
             if !got.importable {
                 chosen.remove(got.alias)
-                checkNotes.append("\(got.alias) left out: \(got.why)")
+                checkNotes.append("\(got.alias) skipped: \(got.why)")
             } else if was.address != got.address || was.port != got.port || was.user != got.user {
-                checkNotes.append("\(got.alias): ssh connects as \(got.target), not \(was.target) as the file reads")
+                checkNotes.append("\(got.alias): ssh connects as \(got.target), not \(was.target) as written in the file")
             }
             candidates[i] = got
         }
@@ -186,22 +188,22 @@ final class AddState: ObservableObject {
         for m in manual where !(m.name + m.address).trimmingCharacters(in: .whitespaces).isEmpty {
             let name = m.name.trimmingCharacters(in: .whitespaces), addr = m.address.trimmingCharacters(in: .whitespaces)
             let user = m.user.trimmingCharacters(in: .whitespaces)
-            guard Check.name(name) else { return .failure(.badInput("Server name \"\(name)\": letters, digits, dot, dash and underscore.")) }
-            guard Check.address(addr) else { return .failure(.badInput("Address of \(name): a host name or an IPv4 address.")) }
+            guard Check.name(name) else { return .failure(.badInput("Server name \"\(name)\" can contain only letters, digits, dots, dashes and underscores.")) }
+            guard Check.address(addr) else { return .failure(.badInput("The address of \(name) must be a host name or an IPv4 address.")) }
             guard let port = Int(m.port.isEmpty ? "22" : m.port), (1...65535).contains(port) else {
-                return .failure(.badInput("Port of \(name): a number from 1 to 65535."))
+                return .failure(.badInput("The port of \(name) must be a number from 1 to 65535."))
             }
-            guard Check.user(user) else { return .failure(.badInput("User of \(name): lower-case letters, digits, dot, dash and underscore.")) }
+            guard Check.user(user) else { return .failure(.badInput("The user of \(name) can contain only lowercase letters, digits, dots, dashes and underscores.")) }
             if let k = known.first(where: { $0.name == name }), k.address != addr || (k.port ?? 22) != port {
-                return .failure(.badInput("SecondKey has a server called \(name) at another address. Pick another name."))
+                return .failure(.badInput("SecondKey already has a server named \(name) at another address. Choose another name."))
             }
             out.append(Pick(name: name, address: addr, port: port, user: user, file: nil, suggest: name.lowercased()))
         }
         var seen = Set<String>()
         for p in out where !seen.insert(p.name).inserted {
-            return .failure(.badInput("\(p.name) is chosen twice."))
+            return .failure(.badInput("\(p.name) is selected twice."))
         }
-        return out.isEmpty ? .failure(.badInput("Choose or type in at least one server.")) : .success(out)
+        return out.isEmpty ? .failure(.badInput("Select or enter at least one server.")) : .success(out)
     }
 
     func proposeKeys(_ picks: [Pick]) {
@@ -240,23 +242,23 @@ final class AddState: ObservableObject {
             address = String(parts.first ?? "")
             if parts.count == 2 {
                 guard let p = Int(parts[1]), (1...65535).contains(p) else {
-                    return .failure(.badInput("The port after the address: a number from 1 to 65535."))
+                    return .failure(.badInput("The port after the address must be a number from 1 to 65535."))
                 }
                 port = p
             }
             guard parts.count <= 2, Check.address(address) else {
-                return .failure(.badInput("The git host's address: a host name such as git.example.com, with :PORT if it is not 22."))
+                return .failure(.badInput("Enter the git host's address, such as git.example.com. Add :PORT if the port is not 22."))
             }
             name = port == 22 ? address : "\(address)-\(port)"
         }
         let key = gitKey.trimmingCharacters(in: .whitespaces)
-        guard Check.name(name) else { return .failure(.badInput("\(name) cannot be a server name in SecondKey.")) }
-        guard Check.name(key) else { return .failure(.badInput("The key's name: letters, digits, dot, dash and underscore.")) }
+        guard Check.name(name) else { return .failure(.badInput("\(name) cannot be used as a server name in SecondKey.")) }
+        guard Check.name(key) else { return .failure(.badInput("A key name can contain letters, digits, dots, dashes and underscores.")) }
         if keys.contains(where: { $0.name == key }) {
-            return .failure(.badInput("There is a key called \(key) already. Give this one another name."))
+            return .failure(.badInput("A key named \(key) already exists. Choose another name."))
         }
         if let k = keys.first(where: { ($0.hosts ?? []).contains { $0.name == name || ($0.address == address && ($0.port ?? 22) == port) } }) {
-            return .failure(.badInput("Key \(k.name) is for \(name) already. Its page puts it on your account there."))
+            return .failure(.badInput("Key \(k.name) is already for \(name). Add it to the account there from the key's page."))
         }
         // Your own entry of that name, if there is one, becomes NAME-old: your old way in.
         let file = candidates.first(where: { $0.alias == name })?.file
@@ -306,7 +308,7 @@ struct AddServersSheet: View {
                 Spacer()
                 // A git host is its own choice in the + menu, so the sheet for one has no switch.
                 if s.phase == .servers && s.source != .git {
-                    Picker("", selection: $s.source) {
+                    Picker("Source", selection: $s.source) {
                         Text("Typed in").tag(AddState.Source.hand)
                         Text("From your ssh config").tag(AddState.Source.config)
                     }
@@ -325,7 +327,12 @@ struct AddServersSheet: View {
                         .fixedSize(horizontal: false, vertical: true).lineLimit(4)
                 }
                 Spacer()
+                if s.working {
+                    ProgressView().controlSize(.small)
+                    Text("Creating the keys…").font(.caption).foregroundStyle(.secondary)
+                }
                 Button(s.phase == .done ? "Close" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .disabled(s.working)
                 switch s.phase {
                 case .servers:
                     if s.checking {
@@ -334,23 +341,28 @@ struct AddServersSheet: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if s.source == .git {
-                        Button("Add the key…") { applyGit() }
+                        Button("Add Key…") { applyGit() }
                             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                            .disabled(s.working)
                     } else {
-                        Button("Next: keys") { toKeys() }
+                        Button("Next: Keys") { toKeys() }
                             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                             .disabled(s.checking)
                     }
                 case .keys:
-                    Button("Back") { s.error = nil; s.phase = .servers }
-                    Button("Add servers…") { apply() }
+                    Button("Back") { s.error = nil; s.phase = .servers }.disabled(s.working)
+                    Button("Add Servers…") { apply() }
                         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .disabled(s.working)
                 default: EmptyView()
                 }
             }
         }
         .padding(20)
-        .frame(width: 780, height: 600)
+        // A git host's first step is two fields: as tall as they are. The lists of the other
+        // steps take what a fixed height gives them.
+        .frame(width: 780, height: s.source == .git && s.phase == .servers ? nil : 600)
+        .fixedSize(horizontal: false, vertical: s.source == .git && s.phase == .servers)
         .onAppear {
             s.presetKey = store.addPresetKey
             s.source = store.addPresetGit ? .git : store.addPresetConfig ? .config : .hand
@@ -381,15 +393,13 @@ struct AddServersSheet: View {
     // key of its own, as git.
     private var gitHost: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A key in this Mac's chip for git push and pull. After you confirm it with your passkey, SecondKey copies its public key "
-                + "and opens the site's page for a new SSH key: you paste it there. From then on git to that host goes through "
-                + "SecondKey. The first time an app uses it, you approve with Touch ID or your phone, and that app can push and pull "
-                + "until the time is up or it quits.")
+            Text("A key on this Mac for git push and pull. Once it is confirmed with a passkey, SecondKey copies its public key "
+                + "and opens the git host's page for a new SSH key, to paste it there.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Git host").foregroundStyle(.secondary)
-                    Picker("", selection: $s.gitSite) {
+                    Picker("Git host", selection: $s.gitSite) {
                         Text("GitHub").tag(AddState.GitSite.github)
                         Text("GitLab").tag(AddState.GitSite.gitlab)
                         Text("Another").tag(AddState.GitSite.other)
@@ -400,16 +410,18 @@ struct AddServersSheet: View {
                     GridRow {
                         Text("Address").foregroundStyle(.secondary)
                         TextField("git.example.com", text: $s.gitAddress).textFieldStyle(.roundedBorder).frame(width: 280)
+                            .accessibilityLabel("Address")
                     }
                 }
                 GridRow {
                     Text("Key").foregroundStyle(.secondary)
                     TextField("github", text: $s.gitKey).textFieldStyle(.roundedBorder).frame(width: 180)
+                        .accessibilityLabel("Key")
                 }
             }
-            Text("An unlock covers every repository your account there can reach: SecondKey cannot see which one git uses. "
-                + "Your old key keeps working until you take it off your account there.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("An unlock covers every repository the account can reach. SecondKey cannot see which one git uses. "
+                + "The old key keeps working until it is removed from the account there.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .onChange(of: s.gitSite) { _, _ in s.proposeGitKey() }
@@ -428,20 +440,19 @@ struct AddServersSheet: View {
                 } else {
                     HStack { ProgressView().controlSize(.small); Text("Reading the ssh config…").foregroundStyle(.secondary) }
                 }
-                Text("ssh works out each entry as it would connect, which looks its host name up; a name that does not "
-                    + "answer, such as one only a VPN knows while it is off, takes a few seconds.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("ssh looks up each host name. A name that does not resolve, such as one behind a VPN that is off, takes a few seconds.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             } else if s.supported == false {
-                UpdateOffer(reason: "Reading your ssh config needs a newer SecondKey than the one installed.")
+                UpdateOffer(reason: "Reading your ssh config requires a newer version of SecondKey.")
                 Spacer()
             } else {
                 HStack {
-                    Text("From \(s.config ?? "~/.ssh/config"), as its text reads; ssh checks the ones you choose when you go on. "
-                        + "Each one's entry is renamed NAME-old, so that ssh NAME goes through SecondKey; NAME-old still reaches it your old way.")
+                    Text("From \(s.config ?? "~/.ssh/config"). ssh checks the selected servers at the next step. "
+                        + "Each entry is renamed NAME-old so that ssh NAME goes through SecondKey. NAME-old still connects as before.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Other file…") { otherFile() }.controlSize(.small)
+                    Button("Other File…") { otherFile() }.controlSize(.small)
                     Button(s.chosen.count == s.candidates.filter(\.importable).count ? "None" : "All") {
                         let all = Set(s.candidates.filter(\.importable).map(\.alias))
                         s.chosen = s.chosen == all ? [] : all
@@ -455,6 +466,7 @@ struct AddServersSheet: View {
                                 get: { s.chosen.contains(c.alias) },
                                 set: { if $0 { s.chosen.insert(c.alias) } else { s.chosen.remove(c.alias) } }))
                                 .labelsHidden().disabled(!c.importable)
+                                .accessibilityLabel(c.importable ? "Add \(c.alias)" : "\(c.alias): \(c.why)")
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(c.alias).fontWeight(.medium).foregroundStyle(c.importable ? .primary : .secondary)
                                 Text(c.target).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
@@ -467,7 +479,7 @@ struct AddServersSheet: View {
                     }
                 }
                 .listStyle(.bordered(alternatesRowBackgrounds: true))
-                Text("\(s.chosen.count) chosen. Typed-in servers can be added too: switch to Typed in.")
+                Text("\(s.chosen.count) selected. To add servers manually as well, switch to Typed in.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -476,7 +488,7 @@ struct AddServersSheet: View {
     // Step 1, by hand.
     private var byHand: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Servers that are not in your ssh config. The key is put on each with your own ssh, logging in as its user.")
+            Text("For servers that are not in your ssh config. The key is added to each server using your own ssh, logged in as its user.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                 GridRow {
@@ -488,20 +500,22 @@ struct AddServersSheet: View {
                 }
                 ForEach($s.manual) { $m in
                     GridRow {
-                        TextField("web1", text: $m.name).frame(width: 170)
-                        TextField("203.0.113.10", text: $m.address).frame(minWidth: 200)
-                        TextField("22", text: $m.port).frame(width: 60)
-                        TextField("root", text: $m.user).frame(width: 110)
+                        TextField("web1", text: $m.name).frame(width: 170).accessibilityLabel("Name")
+                        TextField("203.0.113.10", text: $m.address).frame(minWidth: 200).accessibilityLabel("Address")
+                        TextField("22", text: $m.port).frame(width: 60).accessibilityLabel("Port")
+                        TextField("root", text: $m.user).frame(width: 110).accessibilityLabel("User")
                         Button { s.manual.removeAll { $0.id == m.id } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).disabled(s.manual.count == 1)
+                            .help("Remove this row")
+                            .accessibilityLabel(m.name.isEmpty ? "Remove this row" : "Remove \(m.name)")
                     }
                     .textFieldStyle(.roundedBorder)
                 }
             }
-            Button { s.manual.append(ManualServer()) } label: { Label("Another server", systemImage: "plus") }
+            Button { s.manual.append(ManualServer()) } label: { Label("Add Another Server", systemImage: "plus") }
                 .buttonStyle(.borderless)
             if !s.chosen.isEmpty {
-                Text("Also \(s.chosen.count) chosen from your ssh config.").font(.caption).foregroundStyle(.secondary)
+                Text("Plus \(s.chosen.count) selected from your ssh config.").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
         }
@@ -511,22 +525,21 @@ struct AddServersSheet: View {
     private var keysStep: some View {
         let picks = (try? s.picks(known: known).get()) ?? []
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Which key opens each server. Servers with the same key share it; a key that exists gets the new servers. "
-                + "A key logs in to each server as the user shown with it, so servers with different users can share a key.")
+            Text("Choose a key for each server. Servers can share a key, new or existing, even when their users differ.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text("Propose:").foregroundStyle(.secondary)
-                Button("By name prefix") { for p in picks { s.keyOf[p.name] = p.suggest } }
-                Button("One per server") { for p in picks { s.keyOf[p.name] = p.name.lowercased() } }
-                Menu("All to an existing key") {
+                Button("By Name Prefix") { for p in picks { s.keyOf[p.name] = p.suggest } }
+                Button("One per Server") { for p in picks { s.keyOf[p.name] = p.name.lowercased() } }
+                Menu("All to an Existing Key") {
                     ForEach(store.keys) { k in
                         Button("\(k.name) (as \((k.users ?? []).joined(separator: ", ")))") { for p in picks { s.keyOf[p.name] = k.name } }
                     }
                 }
                 .fixedSize()
                 Spacer()
-                Text("New keys unlock for at most").foregroundStyle(.secondary)
-                Picker("", selection: $s.maxTTL) {
+                Text("New keys unlock for up to").foregroundStyle(.secondary)
+                Picker("Longest unlock of new keys", selection: $s.maxTTL) {
                     ForEach([1800, 3600, 7200, 14400, 28800], id: \.self) { Text(formatDuration($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
@@ -544,6 +557,7 @@ struct AddServersSheet: View {
                         Text("key").font(.caption).foregroundStyle(.secondary)
                         TextField("key", text: Binding(get: { s.keyOf[p.name] ?? "" }, set: { s.keyOf[p.name] = $0 }))
                             .textFieldStyle(.roundedBorder).frame(width: 190)
+                            .accessibilityLabel("Key for \(p.name)")
                         let k = (s.keyOf[p.name] ?? "").trimmingCharacters(in: .whitespaces)
                         Text(store.keys.contains { $0.name == k } ? "existing" : "new")
                             .font(.caption).foregroundStyle(.secondary).frame(width: 50, alignment: .leading)
@@ -553,7 +567,7 @@ struct AddServersSheet: View {
             .listStyle(.bordered(alternatesRowBackgrounds: true))
             if !s.checkNotes.isEmpty {
                 Label(s.checkNotes.joined(separator: "\n"), systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if case .success(let groups) = s.plan(picks, existing: store.keys) {
                 Text(groups.map { "\($0.name) (\($0.new ? "new" : "existing")): \(AddState.opens($0.servers))" }
@@ -568,7 +582,7 @@ struct AddServersSheet: View {
         let next = s.planKeys.first { n in store.keys.first { $0.name == n }?.status != "ready" }
         return VStack(alignment: .leading, spacing: 12) {
             if s.planKeys.count > 1 {
-                Text("Confirm each new key with your passkey. The servers come next, by themselves.")
+                Text("Confirm each new key with a passkey. The servers are set up automatically afterwards.")
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(s.planKeys, id: \.self) { n in
@@ -576,6 +590,7 @@ struct AddServersSheet: View {
                         HStack {
                             Image(systemName: k?.status == "ready" ? "checkmark.circle.fill" : "circle.dotted")
                                 .foregroundStyle(k?.status == "ready" ? .green : .secondary)
+                                .accessibilityLabel(k?.status == "ready" ? "Confirmed" : "Not confirmed yet")
                             Text(n).fontWeight(n == next ? .semibold : .regular)
                             Spacer()
                             Text(keyCode(k?.fingerprint) ?? "…").font(.system(.body, design: .monospaced))
@@ -587,10 +602,10 @@ struct AddServersSheet: View {
             if let next { ConfirmGuide(name: next) }
             HStack {
                 if s.planKeys.count == 1 {
-                    Text("The servers come next, by themselves.").font(.callout).foregroundStyle(.secondary)
+                    Text("The servers are set up automatically afterwards.").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Go on without waiting") { Task { await runInstall() } }
+                Button("Continue Without Waiting") { Task { await runInstall() } }
             }
             Spacer()
         }
@@ -646,7 +661,7 @@ struct AddServersSheet: View {
             })
         })
         let count = groups.reduce(0) { $0 + $1.servers.count }
-        run(plan, groups: groups, prompt: "SecondKey wants to add \(count) servers to its policy, with the keys \(groups.map(\.name).joined(separator: ", ")).")
+        run(plan, groups: groups, prompt: "SecondKey wants to add \(count) servers, with the keys \(groups.map(\.name).joined(separator: ", ")).")
     }
 
     // A git host: one new key, as git, for one server.
@@ -660,16 +675,19 @@ struct AddServersSheet: View {
                 PlanServer(name: server.name, address: server.address, port: server.port, user: "git", rename: server.file != nil, file: server.file),
             ])])
             run(plan, groups: [(key, "git", [server], true)],
-                prompt: "SecondKey wants to add a key for git on \(server.name) to its policy, called \(key).")
+                prompt: "SecondKey wants to add a key for git on \(server.name), called \(key).")
         }
     }
 
     // The plan into the policy through the administrator dialog, then the new keys, then the
     // passkey, then the servers.
     private func run(_ plan: Plan, groups: [(name: String, user: String, servers: [Pick], new: Bool)], prompt: String) {
+        guard !s.working else { return }
+        s.working = true
         do {
             try store.importPlan(plan, path: s.planPath, prompt: prompt)
         } catch {
+            s.working = false
             s.error = error.localizedDescription
             return
         }
@@ -677,6 +695,7 @@ struct AddServersSheet: View {
         s.planServers = groups.flatMap { g in g.servers.map { PlannedServer(name: $0.name, key: g.name, git: g.user == "git") } }
         store.makingKeys(s.planKeys)
         Task {
+            defer { s.working = false }
             await store.refresh()
             let r = await Program.run(["import", "--plan", s.planPath, "--keys"], socket: store.client.path, timeout: 120)
             if !r.ok {
@@ -698,9 +717,9 @@ struct AddServersSheet: View {
         let cmd = ["import", "--plan", s.planPath, "--install"]
         let git = s.planServers.contains(where: \.git)
         s.output = Output(text: git
-                          ? "The public key is on the clipboard, and the site's page for a new SSH key is open in your browser. "
-                            + "Paste the key there and save it. SecondKey waits up to five minutes for the site to accept it."
-                          : "Putting the keys on the servers…", ok: true, running: true, commands: [cmd])
+                          ? "The public key is on the clipboard, and the git host's page for a new SSH key is open in the browser. "
+                            + "Paste the key there and save it. SecondKey waits up to five minutes for the git host to accept it."
+                          : "Adding the keys to the servers…", ok: true, running: true, commands: [cmd])
         let r = await Program.run(cmd, socket: store.client.path, timeout: 900)
         s.output = Output(text: r.output, ok: r.ok, running: false, commands: [cmd])
         s.phase = .done
@@ -719,12 +738,12 @@ struct PlannedServer: Identifiable, Hashable {
     func problem(in text: String) -> String? {
         let mine = text.split(separator: "\n").filter { $0.hasPrefix(name + ": ") }.map { String($0.dropFirst(name.count + 2)) }
         if let l = mine.first(where: { $0.hasPrefix("the line was written, but") }) { return String(l) }
-        if mine.contains(where: { $0.hasPrefix("not done") }) { return "your own ssh could not log in to it" }
+        if mine.contains(where: { $0.hasPrefix("not done") }) { return "your own ssh could not log in" }
         if let l = mine.first(where: { $0.hasPrefix("not on ") }) {
-            return String(l) + ": add its public key to your account there, then Try again"
+            return String(l) + ": add its public key to the account there, then click Try Again"
         }
         if mine.contains(where: { $0.hasPrefix("done;") }) { return nil }
-        if text.contains("key \(key) is not confirmed yet") { return "its key \(key) is not confirmed with your passkey yet" }
+        if text.contains("key \(key) is not confirmed yet") { return "its key \(key) is not confirmed yet" }
         return "not done"
     }
 }
@@ -743,24 +762,24 @@ struct InstallOutcome: View {
                 if out.ok && failed.isEmpty {
                     Label("Done", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
                     Text(servers.allSatisfy(\.git)
-                         ? "The site accepts the key. git to it now goes through SecondKey: the first git command in an app asks you to approve. Take your old key off your account there when this one works."
-                         : "Every server accepts its key. ssh NAME now goes through SecondKey; your old entry is NAME-old.")
+                         ? "The site accepts the key. git now goes through SecondKey, and the first git command in each app requires an approval. Remove the old key from the account there once this one works."
+                         : "Every server accepts its key. ssh NAME now goes through SecondKey. The old entry is NAME-old.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Label(failed.isEmpty ? "Not finished"
-                          : "Not finished: \(failed.count) of \(servers.count == 1 ? "1 server" : "\(servers.count) servers") still \(failed.count == 1 ? "needs" : "need") you",
+                          : "Not finished: \(failed.count) of \(servers.count == 1 ? "1 server" : "\(servers.count) servers") \(failed.count == 1 ? "needs" : "need") attention",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.headline).foregroundStyle(.orange)
                 }
                 if !out.ok || !failed.isEmpty {
                     HStack {
                         Text(servers.allSatisfy(\.git)
-                             ? "Add the public key on the site (the key's page in this app copies it), then try again."
-                             : "A server that needs a password, or that ssh has not seen before, has to be answered in Terminal.")
+                             ? "Add the public key on the git host, then try again. It can be copied on the key's page in this app."
+                             : "A server that asks for a password, or that ssh has not connected to before, needs an answer in Terminal.")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Open in Terminal") { try? Program.openInTerminal(out.commands) }
-                        Button("Try again", action: retry).buttonStyle(.borderedProminent)
+                        Button("Try Again", action: retry).buttonStyle(.borderedProminent)
                     }
                     .padding(10)
                     .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
@@ -775,6 +794,7 @@ struct InstallOutcome: View {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(systemName: why == nil ? "checkmark.circle.fill" : "xmark.circle.fill")
                                     .foregroundStyle(why == nil ? Color.green : .orange)
+                                    .accessibilityLabel(why == nil ? "Done" : "Not done")
                                 Text(s.name).fontWeight(.medium)
                                 Text(why ?? "accepts key \(s.key)").foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -784,11 +804,11 @@ struct InstallOutcome: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: CGFloat(rows.count) * 24)
-                Text("What the commands said").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                Text("Command output").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(servers.allSatisfy(\.git) ? "Waiting for the site to accept the key" : "Putting the keys on the servers").font(.headline)
+                    Text(servers.allSatisfy(\.git) ? "Waiting for the git host to accept the key" : "Adding the keys to the servers").font(.headline)
                 }
             }
             if let out {

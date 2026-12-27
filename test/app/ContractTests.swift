@@ -18,6 +18,10 @@ let fieldsTheAppIgnores: [String: String] = [
     "AgentReply.key_touch_id": "the commands' copy of the key's touch_id",
     // AWS credentials go to the program that asked, never to the app (rule 13).
     "AgentReply.credentials": "a program's AWS credentials; the app is never handed them",
+    // The same for a token for Azure. The app sees a sign-in only by its name, the state.
+    "AgentReply.token": "a program's Azure token; the app is never handed one",
+    // Nor a cloud's answer to a call the local agent made for a program.
+    "AgentReply.answer": "a cloud's answer to a program's call; the app makes no such call",
     // The agent checks the prompt's time itself; the window shows no deadline.
     "TouchIDPrompt.expires": "when the broker's nonce runs out; the agent checks it",
 ]
@@ -156,7 +160,10 @@ func everyFieldRequest() -> AgentRequest {
                  hosts: ["web1", "web2"], scope: "process", publicKey: Data([4, 1, 2]), blob: Data([5, 6]),
                  boxKey: Data([4, 7, 8]), boxBlob: Data([9]), intent: "secondkey unlock v1", nonce: Data([1, 2, 3]),
                  signature: Data([48, 1]), shared: Data([7, 7]), here: true, since: 41, channel: "phone",
-                 accessKey: "AKIAEXAMPLE", secret: Data("made-up".utf8), region: "eu-central-1", role: "arn:aws:iam::111122223333:role/x")
+                 accessKey: "AKIAEXAMPLE", secret: Data("made-up".utf8), region: "eu-central-1", role: "arn:aws:iam::111122223333:role/x",
+                 port: 51234, tenant: "contoso.onmicrosoft.com", state: "made-up-state-0123456789", code: "made-up-code",
+                 resource: "https://management.azure.com/", cloud: "digitalocean",
+                 call: AgentCloudCall(method: "GET", path: "/v2/account", contentType: "application/json", body: Data([123, 125])))
 }
 
 @MainActor

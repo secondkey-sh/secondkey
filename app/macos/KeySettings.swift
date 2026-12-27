@@ -11,12 +11,11 @@ import SwiftUI
 @MainActor
 final class KeySettingsState: ObservableObject {
     enum Sheet: Identifiable {
-        case users, openOnly, untilLocked, remove(String)
+        case users, openOnly, remove(String)
         var id: String {
             switch self {
             case .users: return "users"
             case .openOnly: return "open-only"
-            case .untilLocked: return "until-locked"
             case .remove(let s): return "remove:" + s
             }
         }
@@ -24,7 +23,6 @@ final class KeySettingsState: ObservableObject {
     @Published var sheet: Sheet?
     @Published var users = ""
     @Published var openOnly = false
-    @Published var untilLocked = false
 }
 
 // The lines under a key's servers: who it logs in as, how long it may be unlocked, and who may
@@ -35,62 +33,59 @@ struct KeySettingsLines: View {
     @StateObject private var s = KeySettingsState()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             if !key.noServers {
-                HStack(spacing: 6) {
-                    Label(usersText, systemImage: "person").help("Users it logs in as")
-                    if canChangeUsers {
-                        change {
+                KeyFact(label: "Login users", value: usersText, help: "The users this key logs in as on its servers",
+                        change: canChangeUsers ? {
                             s.users = key.usersDiffer ? "" : (key.users ?? []).joined(separator: ", ")
                             s.sheet = .users
-                        }
-                    }
-                }
+                        } : nil)
             }
-            // A key that stays unlocked has no times of its own to change: the line below says it.
-            if key.untilLocked != true { KeyTimesLine(key: key) }
-            if !key.isSign {
-                HStack(spacing: 6) {
-                    Label(key.untilLocked == true ? "Stays unlocked until you lock it (at most 7 days)" : "Each unlock ends after its time",
-                          systemImage: key.untilLocked == true ? "lock.open.rotation" : "timer")
-                        .help("Whether an unlock an app or a terminal asks for lasts until you lock it, or ends after its time")
-                    change {
-                        s.untilLocked = key.untilLocked == true
-                        s.sheet = .untilLocked
-                    }
-                }
-            }
-            HStack(spacing: 6) {
-                Label(key.openOnly == true ? "Unlocked only from the approval pages" : "The Mac may ask for an unlock",
-                      systemImage: key.openOnly == true ? "iphone" : "laptopcomputer")
-                    .help("Whether this Mac and its programs may ask for an unlock, or only you, on the approval pages")
-                change {
-                    s.openOnly = key.openOnly == true
-                    s.sheet = .openOnly
-                }
+            // One line for how long an unlock lasts: its times, or that it stays until locked.
+            KeyTimesLine(key: key)
+            KeyFact(label: "Requests from", value: key.openOnly == true ? "the approval site only" : "programs on this Mac, and the approval site",
+                    help: "Whether programs on this Mac can request an unlock, or the key is unlocked only on the approval site") {
+                s.openOnly = key.openOnly == true
+                s.sheet = .openOnly
             }
         }
         .sheet(item: $s.sheet) { which in
             switch which {
             case .users: KeyUsersSheet(key: key, s: s)
             case .openOnly: OpenOnlySheet(key: key, s: s)
-            case .untilLocked: UntilLockedSheet(key: key, s: s)
             case .remove(let server): RemoveServerSheet(key: key, server: server)
             }
         }
     }
 
     private var usersText: String {
-        key.usersDiffer ? "users differ by server" : (key.users ?? []).joined(separator: ", ")
+        key.usersDiffer ? "vary by server" : (key.users ?? []).joined(separator: ", ")
     }
 
-    // A key for git hosts or AWS, or one that signs files, has the one user that says what it is for.
+    // A key for git hosts or a cloud, or one that signs files, has the one user that says what it is for.
     private var canChangeUsers: Bool { !key.isGit && !key.noServers }
+}
 
-    private func change(_ action: @escaping () -> Void) -> some View {
-        Button("Change…", action: action)
-            .buttonStyle(.link).controlSize(.small).foregroundStyle(Color.accentColor)
-            .disabled(store.busy.contains(key.name))
+// One thing a key does on all its servers: what it is, how it stands, and Change. The names are
+// in a column, so the values start at one place.
+struct KeyFact: View {
+    @EnvironmentObject var store: Store
+    static var labelWidth: CGFloat { 110 }
+    let label: String
+    let value: String
+    var help = ""
+    var change: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).foregroundStyle(.secondary).frame(width: Self.labelWidth, alignment: .leading)
+            Text(value).lineLimit(1).truncationMode(.tail).help(help)
+            if let change {
+                Button("Change…", action: change)
+                    .buttonStyle(.link).foregroundStyle(Color.accentColor)
+            }
+        }
+        .font(.callout)
     }
 }
 
@@ -110,14 +105,46 @@ struct RemoveServerButton: View {
 
     var body: some View {
         let button = Button { s.sheet = .remove(server) } label: {
-            if labelled { Label("Take it out of \(key.name)…", systemImage: "minus.circle") } else { Image(systemName: "minus.circle") }
+            if labelled { Label("Remove from \(key.name)…", systemImage: "minus.circle") } else { Image(systemName: "minus.circle").accessibilityLabel("Remove \(server) from \(key.name)") }
         }
         Group {
             if labelled { button } else { button.buttonStyle(.borderless).foregroundStyle(.secondary) }
         }
-            .help("Take \(server) out of this key")
+            .help("Remove \(server) from this key")
             .disabled(store.busy.contains(key.name))
             .sheet(item: $s.sheet) { _ in RemoveServerSheet(key: key, server: server) }
+    }
+}
+
+// On a key's list of servers: what is rarely done with one of them, in words, behind one button.
+struct ServerRowMenu: View {
+    @EnvironmentObject var store: Store
+    let key: AgentKey
+    let server: String
+    @StateObject private var remove = KeySettingsState()
+    @StateObject private var move = MoveServerState()
+
+    static func offered(_ key: AgentKey, _ server: String, keys: [AgentKey]) -> Bool {
+        MoveServer.offered(key, server, keys: keys) || RemoveServerButton.offered(key)
+    }
+
+    var body: some View {
+        Menu {
+            if MoveServer.offered(key, server, keys: store.keys) {
+                Button(MoveServer.alone(key) ? "Move to Another Key…" : "Move to Its Own Key…") {
+                    MoveServer.open(move, key: key, server: server, keys: store.keys)
+                }
+            }
+            if RemoveServerButton.offered(key) {
+                Button("Remove from \(key.name)…", role: .destructive) { remove.sheet = .remove(server) }
+            }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("Move \(server) to another key, or remove it from this one")
+        .accessibilityLabel("Actions for \(server)")
+        .disabled(store.busy.contains(key.name))
+        .sheet(item: $remove.sheet) { _ in RemoveServerSheet(key: key, server: server) }
+        .sheet(isPresented: $move.open) { MoveServerSheet(key: key, server: server, s: move) }
     }
 }
 
@@ -131,32 +158,32 @@ struct KeyUsersSheet: View {
         s.users.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init)
     }
     private var problem: String? {
-        if users.isEmpty { return "Name at least one user." }
+        if users.isEmpty { return "Enter at least one user." }
         if let bad = users.first(where: { !Check.user($0) }) {
-            return "\(bad) is not a user name: small letters, digits, dot, dash and underscore."
+            return "\(bad) is not a valid user name. Use lowercase letters, digits, dots, dashes and underscores."
         }
-        if users == ["git"] || users == ["aws"] { return "\(users[0]) alone is for keys for git hosts or AWS." }
+        if users == ["git"] || CloudKind.all.contains(where: { [$0.user] == users }) {
+            return "\(users[0]) on its own is reserved for git host and cloud keys."
+        }
         return nil
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Who \(key.name) logs in as").font(.title2.weight(.semibold))
+            Text("Login users for \(key.name)").font(.title2.weight(.semibold))
             TextField("root, deploy", text: $s.users).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+                .accessibilityLabel("Login users")
             if let p = problem, !s.users.isEmpty {
                 Text(p).font(.callout).foregroundStyle(.orange)
             }
-            Text("The users on its servers, separated by commas. "
-                + (key.usersDiffer ? "A server that has a user of its own keeps it. " : "")
-                + "Afterwards, put the key on its servers again, so they accept it as the new users. "
-                + "The line for a user you take away stays on the servers; the key cannot log in with it, "
-                + "because every unlock names its users.")
+            Text("Separate users with commas. "
+                + (key.usersDiffer ? "A server with its own users keeps them. " : "")
+                + "Install the key on its servers again afterwards, so they accept a new user. "
+                + "A removed user's line stays on the servers, but the key no longer logs in as that user.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Adding a user lets the key do more. The users are in the policy, so changing them asks for an administrator, "
-                + "and every unlock is still approved, with its users shown.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack {
+                AdminNote()
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Change") {
@@ -169,7 +196,8 @@ struct KeyUsersSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 460, height: 300)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)  // as tall as what it holds
     }
 }
 
@@ -181,22 +209,21 @@ struct OpenOnlySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Who may ask to unlock \(key.name)").font(.title2.weight(.semibold))
-            Picker("", selection: $s.openOnly) {
-                Text("This Mac and its programs may ask; you approve each unlock").tag(false)
-                Text("Only you, on the approval pages: the Mac cannot ask").tag(true)
+            Text("Unlock requests for \(key.name)").font(.title2.weight(.semibold))
+            Picker("Unlock requests", selection: $s.openOnly) {
+                Text("Programs on this Mac can request an unlock").tag(false)
+                Text("Unlocked only on the approval site").tag(true)
             }
             .pickerStyle(.radioGroup).labelsHidden()
             Text(s.openOnly
-                 ? "Nothing on the Mac can ask for the key: not an agent, not ssh, git or aws by themselves, not Touch ID. "
-                   + "You open it on the approval pages on your phone, for the servers and the time you choose there."
-                 : "A program that needs the key asks, and you approve on your phone or with Touch ID, which shows the servers, "
-                   + "the users and the time. This lets the Mac ask, which it cannot while the key is opened only from the approval pages.")
+                 ? "Nothing on this Mac can request the key, including AI agents, ssh, git, aws, az, doctl and Touch ID. "
+                   + "It is unlocked on the approval site, for the servers and time chosen there."
+                 : "A program that needs the key requests an unlock. The request shows the servers, users and time, "
+                   + "and is approved on the phone or with Touch ID.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("This is in the policy, so changing it asks for an administrator.")
-                .font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             HStack {
+                AdminNote()
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Change") {
@@ -209,52 +236,8 @@ struct OpenOnlySheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480, height: 290)
-    }
-}
-
-struct UntilLockedSheet: View {
-    @EnvironmentObject var store: Store
-    @Environment(\.dismiss) private var dismiss
-    let key: AgentKey
-    @ObservedObject var s: KeySettingsState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("How long an unlock of \(key.name) lasts").font(.title2.weight(.semibold))
-            Picker("", selection: $s.untilLocked) {
-                Text("Each unlock ends after its time").tag(false)
-                Text("It stays unlocked until you lock it, at most 7 days").tag(true)
-            }
-            .pickerStyle(.radioGroup).labelsHidden()
-            Text(s.untilLocked
-                 ? "When an app or a terminal asks for the key, you approve once, and it stays unlocked for that app or terminal "
-                   + "until you lock it: in this menu, on the approval pages or on your phone. A restart of SecondKey, or the app quitting, "
-                   + "locks it too. An unlock for any program still ends within a day."
-                 : "Each unlock lasts the time you approve, at most the key's longest time, and then the key locks by itself.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if s.untilLocked {
-                Label("Not protected: until you lock it, anything that runs in that app or terminal can use the key without asking you, "
-                      + "for up to 7 days. Use it for keys where that is acceptable.", systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-            }
-            Text("Every unlock is still approved, with its time shown. This is in the policy, so changing it asks for an administrator.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Change") {
-                    let on = s.untilLocked
-                    dismiss()
-                    store.setUntilLocked(key.name, on)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(s.untilLocked == (key.untilLocked == true))
-            }
-        }
-        .padding(20)
-        .frame(width: 480, height: 340)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)  // as tall as what it holds
     }
 }
 
@@ -269,37 +252,39 @@ struct RemoveServerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Take \(server) out of \(key.name)?").font(.title2.weight(.semibold))
+            Text("Remove \(server) from \(key.name)?").font(.title2.weight(.semibold))
             Text(steps).font(.callout).fixedSize(horizontal: false, vertical: true)
             if onServer {
-                Text("If your own ssh cannot log in to \(server), nothing is changed and you are asked again: "
-                    + "if SecondKey is your only way in, taking it out locks you out.")
+                Text("If your own ssh cannot log in to \(server), nothing changes, and the server can then be removed anyway. "
+                    + "If SecondKey is the only way in, removing it locks you out.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             HStack {
+                if !onPages { AdminNote() }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Take it out", role: .destructive) {
+                Button("Remove", role: .destructive) {
                     dismiss()
                     Task { await store.removeServer(key, server, force: false) }
                 }
             }
         }
         .padding(20)
-        .frame(width: 460, height: 240)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)  // as tall as what it holds
     }
 
     private var steps: String {
         let line = key.isGit
-            ? "First SecondKey says where to take the key off your account at \(server). "
-            : "First the key's line comes off \(server), with your own ssh. "
-        let first = onServer ? line : "Nothing of the key is on \(server) yet. "
+            ? "First, SecondKey shows where to remove the key from the account at \(server). "
+            : "First, the key's public key is removed from \(server) using your own ssh. "
+        let first = onServer ? line : "The key is not on \(server) yet. "
         if onPages {
-            return first + "\(server) was added to the key on the approval pages: take it out there, on the key's page, with your passkey."
+            return first + "\(server) was added on the approval site. Remove it there, on the key's page, with a passkey."
         }
-        return first + (onServer ? "Then \(server)" : "\(server)") + " is taken out of the key in the policy, which asks for an administrator. "
-            + "If no other key uses it, it leaves the policy too."
+        return first + (onServer ? "Then \(server)" : "\(server)") + " is removed from the key. "
+            + "If no other key uses \(server), SecondKey forgets it."
     }
 }
 
@@ -309,15 +294,15 @@ extension Store {
         do {
             guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
             try runAsAdmin(["admin", "key", "open-only", name, on ? "on" : "off"],
-                           prompt: on ? "SecondKey wants to let only the approval pages unlock the key \(name)."
-                                      : "SecondKey wants to let this Mac ask to unlock the key \(name).")
+                           prompt: on ? "SecondKey wants to let only the approval site unlock the key \(name)."
+                                      : "SecondKey wants to let this Mac request unlocks of the key \(name).")
         } catch ProvisionError.cancelled {
             return
         } catch {
             note(name, error.localizedDescription, .problem)
             return
         }
-        note(name, on ? "Unlocked only from the approval pages now." : "The Mac may ask for an unlock now.", .done)
+        note(name, on ? "Can now be unlocked only from the approval site." : "Programs on this Mac can now request an unlock.", .done)
         Task { await refresh() }
     }
 
@@ -327,7 +312,7 @@ extension Store {
         do {
             guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
             try runAsAdmin(["admin", "key", "until-locked", name, on ? "on" : "off"],
-                           prompt: on ? "SecondKey wants to let an unlock of the key \(name) stay until you lock it."
+                           prompt: on ? "SecondKey wants to let an unlock of the key \(name) stay until the key is locked."
                                       : "SecondKey wants to make each unlock of the key \(name) end after its time.")
         } catch ProvisionError.cancelled {
             return
@@ -335,7 +320,7 @@ extension Store {
             note(name, error.localizedDescription, .problem)
             return
         }
-        note(name, on ? "Its next unlock stays until you lock it, at most 7 days." : "Each unlock ends after its time now.", .done)
+        note(name, on ? "The next unlock stays until the key is locked, up to 7 days." : "Each unlock now ends after the approved time.", .done)
         Task { await refresh() }
     }
 
@@ -346,7 +331,7 @@ extension Store {
         do {
             guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
             guard !users.isEmpty, users.allSatisfy(Check.user) else {
-                throw ProvisionError.badInput("Users are names of small letters, digits, dot, dash and underscore.")
+                throw ProvisionError.badInput("User names can contain lowercase letters, digits, dots, dashes and underscores.")
             }
             let dropped = key.usersDiffer || (key.users ?? []).contains { !users.contains($0) }
             if dropped && (key.isUnlocked || key.isPending) { await lock(key: name) }
@@ -358,10 +343,12 @@ extension Store {
             note(name, error.localizedDescription, .problem)
             return
         }
+        // A new user works only once the servers have the key's line for it: that stays in view,
+        // with its button, until it is done or closed.
         let added = users.filter { !(key.users ?? []).contains($0) }
-        note(name, "Logs in as \(users.joined(separator: ", ")) now."
-             + (key.status == "ready" && (!added.isEmpty || key.usersDiffer) ? " Put the key on its servers again for the new users." : ""),
-             .done)
+        let again = key.status == "ready" && (!added.isEmpty || key.usersDiffer)
+        note(name, "Logs in as \(users.joined(separator: ", ")) now." + (again ? " Install the key on its servers again for the new users." : ""),
+             again ? .next : .done)
         await refresh()
     }
 
@@ -381,19 +368,19 @@ extension Store {
                 args += ["--via", via]
             }
             busy.insert(name)
-            outputs[name] = Output(text: "Taking this Mac's line off \(server)…", ok: true, running: true, commands: [], kind: .remove)
+            outputs[name] = Output(text: "Removing the public key from \(server)…", ok: true, running: true, commands: [], kind: .server)
             let r = await Program.run(args, socket: client.path)
             busy.remove(name)
             outputs[name] = Output(text: r.output.isEmpty ? (r.ok ? "Done." : "Failed.") : r.output, ok: r.ok, running: false,
-                                   commands: [args], kind: .remove,
-                                   forceLabel: r.ok ? nil : "Take it out anyway", forceServer: r.ok ? nil : server)
+                                   commands: [args], kind: .server,
+                                   forceLabel: r.ok ? nil : "Remove Anyway", forceServer: r.ok ? nil : server)
             if !r.ok {
                 await refresh()
                 return
             }
         }
         if key.added?.contains(server) == true {
-            note(name, "\(server) was added on the approval pages: take it out there, on the key's page, with your passkey.", .problem)
+            note(name, "\(server) was added on the approval site. Remove it there, on the key's page, with a passkey.", .problem)
             await refresh()
             return
         }
@@ -401,7 +388,7 @@ extension Store {
             try runAsAdmin(["admin", "key", "remove-server", name, server],
                            prompt: "SecondKey wants to take the server \(server) out of the key \(name).")
         } catch ProvisionError.cancelled {
-            note(name, "Cancelled. \(server) is still a server of the key" + (key.status == "ready" ? ", and its line may be off it: Put the key on its servers, on the key's page, puts it back." : "."), .problem)
+            note(name, "Cancelled. \(server) is still a server of the key" + (key.status == "ready" ? ", but its public key may be off the server. To add it again, click Install on Servers on the key's page." : "."), .problem)
             await refresh()
             return
         } catch {
@@ -409,7 +396,7 @@ extension Store {
             await refresh()
             return
         }
-        note(name, "\(server) is no longer a server of this key.", .done)
+        note(name, "\(server) was removed from this key.", .done)
         await refresh()
     }
 }

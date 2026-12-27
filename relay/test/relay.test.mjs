@@ -118,7 +118,8 @@ test("each sort that waits is taken back quietly, under the same collapse id, in
     assert.equal(over.headers["apns-push-type"], "alert");
     assert.deepEqual(JSON.parse(over.body), {
       aps: {
-        alert: { title: "SecondKey", body: "Nothing is waiting any more." },
+        // It says what became of what waited, not that nothing does: news of nothing confuses.
+        alert: { title: "SecondKey", body: sort === "key" ? "The new key was confirmed or deleted." : "The request was answered, withdrawn or expired." },
         "interruption-level": "passive",
         "thread-id": "secondkey",
       },

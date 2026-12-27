@@ -85,7 +85,7 @@ func shorterTime(r *Req, seconds int64) (time.Duration, error) {
 		return r.Duration, nil
 	}
 	d := time.Duration(seconds) * time.Second
-	if seconds < 0 || d > r.Duration || !slices.Contains(wire.ShorterTimes(r.Duration), d) {
+	if seconds < 0 || !wire.MayApproveFor(r.Duration, d) {
 		return 0, fmt.Errorf("the time asked (%s) or one of the shorter times offered, never longer", r.Duration)
 	}
 	return d, nil

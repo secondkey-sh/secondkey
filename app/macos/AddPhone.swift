@@ -19,7 +19,7 @@ enum Phone {
     // passkeys it asks a one-minute unlock, during which the local agent makes the phone's copy.
     static func pair(_ name: String) throws {
         guard validName(name) else {
-            throw ProvisionError.badInput("A phone's name is up to 32 letters, digits, dots and dashes, such as ivans-iphone.")
+            throw ProvisionError.badInput("Enter a name of up to 32 letters, digits, dots and dashes, such as my-iphone.")
         }
         try Program.openInTerminal([["admin", "phone", "add", name]], sudo: true, then: [["phone", "ready"]])
     }
@@ -48,58 +48,65 @@ struct AddPhoneSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Add an iPhone").font(.title3.weight(.semibold))
             if store.accepts.isEmpty {
-                Label("This Mac accepts no passkey yet, and a phone is allowed with a passkey you already have. "
-                    + "The first one comes from the set-up: sudo /Library/SecondKey/setup.sh add-phone",
+                Label("Add a passkey first: one is needed to allow an iPhone. "
+                    + "In Terminal: sudo /Library/SecondKey/setup.sh add-phone",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else {
-                Text("Face ID in the SecondKey app on the iPhone then approves an unlock, beside your passkeys. "
-                    + "You need the app on the phone, a passkey you already have, and your Mac password.")
+                Text("Approve unlocks with Face ID in the SecondKey app. "
+                    + "Requires the app on the iPhone, an existing passkey and the administrator password.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Text("Name").foregroundStyle(.secondary)
-                    TextField("iphone", text: $s.name).frame(width: 200).disabled(s.opened)
+                    TextField("iphone", text: $s.name).frame(width: 200).disabled(s.opened).accessibilityLabel("iPhone name")
                     if !name.isEmpty && !Phone.validName(name) {
-                        Text("letters, digits, dots and dashes").font(.caption).foregroundStyle(.orange)
+                        Text("Use letters, digits, dots and dashes").font(.caption).foregroundStyle(.orange)
                     } else if taken {
-                        Text("this Mac accepts a phone of that name already").font(.caption).foregroundStyle(.orange)
+                        Text("An iPhone with this name is already added").font(.caption).foregroundStyle(.orange)
                     }
                 }
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("1. Open Terminal here. It asks for your Mac password and shows the code to scan, in that window. Leave it open.")
-                        Button(s.opened ? "Open Terminal again" : "Open Terminal") { open() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!Phone.validName(name) || taken)
-                        Text("2. On the iPhone, open the SecondKey app and scan the code in the Terminal window. The phone must be able to reach this Mac.")
-                        Text("3. The Terminal window and the app now each show a code of five groups. If they are the same, answer y. If the app shows only three groups, answer n and update the app first.")
-                        Text("4. On the Passkeys page (the code on the right leads there), find the iPhone with that same code and tap Allow with passkey. "
-                            + "The Terminal window then says this Mac accepts the phone.")
-                        Text("5. For each key kept only with your passkeys, the window then asks a one-minute unlock. Approve each with your passkey: "
-                            + "the phone gets its copy of the key, and the key is locked again.")
+                        Step(n: 1) {
+                            Text("Open Terminal and enter the administrator password there. The window shows a code to scan. Leave it open.")
+                            Button(s.opened ? "Open Terminal Again" : "Open Terminal") { open() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!Phone.validName(name) || taken)
+                        }
+                        Step(n: 2) { Text("On your iPhone, open the SecondKey app and scan the code in the Terminal window. The iPhone must be able to reach this Mac.") }
+                        Step(n: 3) {
+                            Text("Terminal and the app each show a five-group code. If the codes match, answer y.")
+                        }
+                        Step(n: 4) {
+                            Text("On the approval site's Passkeys page (scan the code on the right), find the iPhone with the same code and tap Allow with passkey. "
+                                + "Terminal confirms that the iPhone is added.")
+                        }
+                        Step(n: 5) {
+                            Text("For each key kept only with passkeys, Terminal requests a one-minute unlock. "
+                                + "Approve each with a passkey so the iPhone can approve that key from then on.")
+                        }
                     }
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let site = store.site {
                         // Not the code the app scans: that one is in the Terminal window, and
                         // holds the pairing's secret. This one is only the page's address.
                         VStack(spacing: 6) {
                             Text("For step 4").font(.caption.weight(.semibold))
-                            QRCode(text: site + "/passkeys")
-                            Text("The Passkeys page. Scan it with the iPhone's Camera, not in the SecondKey app.")
+                            QRCode(text: site + "/passkeys").accessibilityLabel("QR code for the Passkeys page of the approval site")
+                            Text("The Passkeys page. Scan with the iPhone's Camera, not the SecondKey app.")
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true).frame(width: 150)
-                            Button("Open it on this Mac") { store.openSite() }.controlSize(.small)
+                            Button("Open on This Mac") { store.openSite() }.controlSize(.small)
                         }
                     }
                 }
-                More("Anyone whose face opens that phone can then approve an unlock of any key here, as asked.",
-                     "The phone approves for the time asked or a shorter one, on all the servers asked for. Fewer servers, and anything else, still need a passkey. "
-                     + "The phone cannot approve a key kept only with passkeys until it has its copy, which the Mac can make only while the key is unlocked: "
-                     + "that is what step 5 is for. Skip it, and the phone gets the copy at the key's next unlock approved with a passkey, "
-                     + "or run it later: secondkey phone ready. "
-                     + "The iPhone app is not open source. It is trusted to show the request it signs; this Mac still checks every approval "
-                     + "against the request it made, so the app can refuse an unlock and cannot cause one. "
-                     + "To take a phone away: sudo secondkey admin phone remove NAME")
+                More("Anyone who can unlock that iPhone with Face ID can approve an unlock of any key on this Mac.", points: [
+                    "The iPhone can approve a request as it is, for a shorter time, or for fewer servers. Everything else requires a passkey.",
+                    "If step 5 is skipped, the iPhone can approve a key kept only with passkeys after that key's next unlock with a passkey. "
+                        + "To run the step later: secondkey phone ready",
+                    "The iPhone app is not open source and is trusted to show the request being approved. This Mac checks every approval "
+                        + "against its own request, so the app cannot unlock anything by itself.",
+                    "To remove an iPhone: sudo secondkey admin phone remove NAME",
+                ])
             }
             if let e = s.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)

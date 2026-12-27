@@ -32,7 +32,7 @@ final class FakeAgent: @unchecked Sendable {
         let ok = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard ok == 0, listen(listener, 16) == 0 else { throw Stop(description: "the fake agent cannot listen at \(path)") }
+        guard ok == 0, listen(listener, 128) == 0 else { throw Stop(description: "the fake agent cannot listen at \(path)") }
         let t = Thread { [self] in serve() }
         t.start()
     }
@@ -81,8 +81,15 @@ final class FakeAgent: @unchecked Sendable {
                 return
             }
             guard c >= 0 else { continue }
-            handle(c)
-            close(c)
+            // An answer to a caller that gave up must not end the tests.
+            var one: Int32 = 1
+            setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            // Each connection by itself, as the local agent does: an answer that is held back
+            // (an unlock that waits for an approval) holds up no other.
+            Thread.detachNewThread { [self] in
+                handle(c)
+                close(c)
+            }
         }
     }
 

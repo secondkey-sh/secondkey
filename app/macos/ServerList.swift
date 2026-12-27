@@ -15,14 +15,14 @@ struct KeysPane: View {
             if k.isPending { return 1 }
             return k.status == "ready" || k.status == nil ? 2 : 3
         }
-        return store.serverKeys.sorted { (rank($0), $0.name) < (rank($1), $1.name) }
+        return store.keys.sorted { (rank($0), $0.name) < (rank($1), $1.name) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Keys", about: "Each key opens its servers, and only while it is unlocked for the program that asked.")
-            if store.serverKeys.isEmpty && store.loaded {
-                Text("No key for a server yet. Add servers with +, from your ssh config or typed in; each gets a key.")
+            PageHeader(title: "Keys", about: "All keys on this Mac. A key works only while it is unlocked.")
+            if store.keys.isEmpty && store.loaded {
+                Text("No keys. Click Add to add servers, a git host, a cloud account or a signing key.")
                     .foregroundStyle(.secondary)
             } else {
                 RowList {
@@ -46,8 +46,17 @@ struct KeyRow: View {
     static let actionWidth: CGFloat = 112
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            row
+            KeyNote(key: key.name, problemsOnly: true)
+        }
+        .padding(.horizontal, Look.inset).padding(.vertical, 9)
+        .opens("Open key \(key.name)") { store.selection = key.name }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
-            KeyIcon(key: key).font(.title3)
+            KeyTile(key: key)
             VStack(alignment: .leading, spacing: 2) {
                 Text(key.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(state).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
@@ -64,19 +73,21 @@ struct KeyRow: View {
             .frame(width: Self.opensWidth, alignment: .leading)
             // The same width with or without a button, so the columns line up.
             HStack(spacing: 0) { action }.frame(width: Self.actionWidth, alignment: .trailing)
+            // The row opens on a click anywhere; for VoiceOver the arrow is the button that does it.
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                .accessibilityRemoveTraits(.isImage).accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Open key \(key.name)")
+                .accessibilityAction { store.selection = key.name }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .contentShape(Rectangle())
-        .onTapGesture { store.selection = key.name }
     }
 
-    // Unlocked: Lock. Waiting: Withdraw. New: Confirm…. Locked and ready: Connect. Each fills the column, so
-    // the buttons are one size down the list.
+    // Unlocked: Lock. Waiting: Withdraw. New: Confirm…. Locked and ready: Unlock…. Each fills the
+    // column, so the buttons are one size down the list. Connect and Sign files are on the pages
+    // of their kind and on the key's own page.
     @ViewBuilder private var action: some View {
         if key.isUnlocked {
             Button { Task { await store.lock(key: key.name) } } label: {
-                Label("Lock", systemImage: "lock.fill").frame(maxWidth: .infinity)
+                Label(Words.lockKey, systemImage: "lock.fill").frame(maxWidth: .infinity)
             }
             .tint(.orange)
             .help(Words.lockKeyHelp)
@@ -87,17 +98,15 @@ struct KeyRow: View {
         } else if key.status == "unconfirmed" {
             // The key's page leads through confirming it with a passkey in Safari.
             Button { store.selection = key.name } label: { Text("Confirm…").frame(maxWidth: .infinity) }
-                .help("Opens the key's page, which leads you through confirming it with your passkey")
-        } else if key.status == "ready" && key.isSign {
-            SignFilesButton(key: key, fill: true)
-        } else if key.status == "ready" {
-            ConnectButton(key: key, fill: true)
+                .help("Open the key's page to confirm it with a passkey")
+        } else {
+            UnlockButton(key: key)
         }
     }
 
     private var state: String {
         let unlocks = key.allUnlocks
-        if unlocks.count == 1 { return "Unlocked · \(roughLeft(store.secondsLeft(key))) left" }
+        if unlocks.count == 1, !key.staysUntilLocked(store.secondsLeft(key)) { return "Unlocked · \(roughLeft(store.secondsLeft(key))) left" }
         return stateWords(key, left: store.secondsLeft(key), detail: false)
     }
 
@@ -111,15 +120,17 @@ struct KeyRow: View {
     private var serversText: String {
         if key.isCloud { return key.cloudWords }
         if key.isSign { return "Signs files" }
+        if key.isGit { return gitSiteName(key.hosts?.first?.address) }
         let names = key.hostNames
         if names.count <= 2 { return names.joined(separator: ", ") }
         return "\(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
     private var usersText: String {
-        if key.isCloud { return key.cloud?.isStored == true ? "for the aws command" : "no access key stored yet" }
+        if let c = key.cloudKind { return key.cloud?.isStored == true ? "for the \(c.command) command" : "no \(c.kept) stored yet" }
         if key.isSign { return "as " + key.signNamespaces.joined(separator: ", ") }
-        if key.usersDiffer { return "each as its own user" }
+        if key.isGit { return key.hosts?.first.flatMap { key.accounts?[$0.name] }.map { "account " + $0 } ?? "for git" }
+        if key.usersDiffer { return "users vary by server" }
         let u = key.users ?? []
         return u.isEmpty ? "" : "as " + u.joined(separator: ", ")
     }
@@ -145,11 +156,37 @@ struct ServerRecord: Decodable, Identifiable {
     // held_at is the address to say yes to.
     var held: String?
     var held_at: String?
+    // The account at a cloud it is, when it is one and no server. An older secondkey does not
+    // say, so the rule of internal/wire/cloud.go is applied here: the cloud's one user, and a
+    // name that is an account there.
+    var account: String?
+    var cloudKind: CloudKind? { CloudKind.of(users: users, servers: [name]) ?? (account == nil ? nil : CloudKind.ofServer(name) ?? .aws) }
+    var isAccount: Bool { cloudKind != nil }
     var id: String { name }
 }
 
+extension ServerRecord {
+    private enum Keys: String, CodingKey { case name, address, port, keys, users, generated, entries, held, held_at, account }
+
+    // Go writes a list it never filled as null: read as empty.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(name: try c.decode(String.self, forKey: .name),
+                  address: try c.decodeIfPresent(String.self, forKey: .address) ?? "",
+                  port: try c.decodeIfPresent(Int.self, forKey: .port) ?? 0,
+                  keys: try c.decodeIfPresent([String].self, forKey: .keys) ?? [],
+                  users: try c.decodeIfPresent([String].self, forKey: .users) ?? [],
+                  generated: try c.decodeIfPresent(Int.self, forKey: .generated) ?? 0,
+                  entries: try c.decodeIfPresent([ServerEntry].self, forKey: .entries),
+                  held: try c.decodeIfPresent(String.self, forKey: .held),
+                  held_at: try c.decodeIfPresent(String.self, forKey: .held_at),
+                  account: try c.decodeIfPresent(String.self, forKey: .account))
+    }
+}
+
 private struct ServerList: Decodable {
-    let servers: [ServerRecord]
+    // nil from a Mac with no servers yet: Go writes an empty list it never filled as null.
+    let servers: [ServerRecord]?
     let others: [ImportCandidate]?
     let ssh_config: String?
 }
@@ -175,7 +212,7 @@ final class ServersState: ObservableObject {
         }
         supported = true
         error = nil
-        servers = list.servers
+        servers = list.servers ?? []
         others = list.others ?? []
         generatedFile = list.ssh_config ?? ""
     }
@@ -249,26 +286,33 @@ struct ServersPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Servers", about: "Every server SecondKey opens, and the keys that open it.") {
+            PageHeader(title: "Servers", about: "Servers reached through SecondKey, and the keys for each.") {
                 if s.loading { ProgressView().controlSize(.small) }
                 Button { Task { await s.load(socket: store.client.path) } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Read the ssh configs again")
+                    .help("Reload your ssh configs")
+                    .accessibilityLabel("Reload your ssh configs")
+                if !servers.isEmpty {
+                    Button { store.addServers() } label: { Label("Add…", systemImage: "plus") }
+                }
             }
             if s.supported == false {
-                UpdateOffer(reason: "Where each server is written down needs a newer SecondKey than the one installed.")
+                UpdateOffer(reason: "Showing where each server is configured requires a newer version of SecondKey.")
                 fallback
             } else if let e = s.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
             }
+            if servers.isEmpty && s.others.isEmpty && s.supported != false && s.error == nil && !s.loading && store.loaded {
+                EmptyKind(text: "No servers.", add: "Add Servers…") { store.addServers() }
+            }
             if !servers.isEmpty {
-                let shown = ServerFilter.apply(servers, query: store.serverQuery, show: show, order: order, keys: store.keys)
+                let shown = ServerFilter.apply(servers, query: query, show: show, order: order, keys: store.keys)
                 finder(shown: shown.count)
                 if shown.isEmpty {
                     HStack(spacing: 10) {
-                        Text(show == .all ? "No server matches \u{201C}\(store.serverQuery)\u{201D}." : "No server here matches.")
+                        Text(show == .all ? "No server matches \u{201C}\(query)\u{201D}." : "No servers match this filter.")
                             .foregroundStyle(.secondary)
-                        Button("Show all") {
-                            store.serverQuery = ""
+                        Button("Show All") {
+                            store.query = ""
                             show = .all
                         }
                     }
@@ -281,52 +325,47 @@ struct ServersPane: View {
                     }
                 }
             }
+            // What the search finds that is no server: keys, git hosts, pages.
+            if !query.isEmpty { SearchResults(rest: true) }
             if !s.others.isEmpty {
                 HStack(spacing: 10) {
-                    Image(systemName: "tray.and.arrow.down").foregroundStyle(.secondary)
-                    Text("\(s.others.count) more in your ssh config are not in SecondKey.")
+                    Image(systemName: "tray.and.arrow.down").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("\(s.others.count) more in your ssh config can be added to SecondKey.")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button { store.addServers(fromConfig: true) } label: { Label("Add from your ssh config…", systemImage: "plus") }
+                    Button { store.addServers(fromConfig: true) } label: { Label("Add from ssh Config…", systemImage: "plus") }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator.opacity(0.6)))
+                .padding(.horizontal, Look.inset).padding(.vertical, 9)
+                .card()
             }
         }
         .task { await s.load(socket: store.client.path) }
     }
 
-    // The search, what to show and the order, on one line above the list, with how many of
-    // all the servers are shown when that is not all of them.
+    // What is typed in the window's search field, the one search there is: here it narrows
+    // the list by name, address, key or user.
+    private var query: String { store.query.trimmingCharacters(in: .whitespaces) }
+
+    // What to show and the order, on one line above the list, with how many of all the servers
+    // are shown when that is not all of them. The search is the window's own, in the toolbar.
     private func finder(shown: Int) -> some View {
         let all = servers
         let attention = all.filter { ServerWritten.warning($0) != nil }.count
         let open = all.filter { ServerFilter.isOpen($0, store.keys) }.count
         return HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search by name, address, key or user", text: $store.serverQuery)
-                    .textFieldStyle(.plain)
-                if !store.serverQuery.isEmpty {
-                    Button { store.serverQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
-                        .help("Clear the search")
-                }
+            // None at all is said under this line, in words.
+            if shown != all.count && shown > 0 {
+                Text(query.isEmpty ? "\(shown) of \(all.count)" : "\(shown) of \(all.count) match \u{201C}\(query)\u{201D}")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.middle)
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.separator.opacity(0.6)))
-            if shown != all.count {
-                Text("\(shown) of \(all.count)").font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize()
-            }
+            Spacer(minLength: 8)
             Picker("Show", selection: $show) {
                 Text("All servers (\(all.count))").tag(ServerShow.all)
                 Text("Need attention (\(attention))").tag(ServerShow.attention)
                 Text("Open now (\(open))").tag(ServerShow.open)
             }
             .fixedSize()
-            .help("Need attention: an entry of yours mixes with SecondKey's or goes around it, or the server is not in SecondKey's ssh_config yet. Open now: a key that opens it is unlocked for it.")
+            .help("Need attention: your own ssh entry conflicts with or bypasses SecondKey, or the server is not in SecondKey's ssh_config yet. Open now: a key for the server is unlocked.")
             Picker("Order by", selection: $order) {
                 ForEach(ServerOrder.allCases) { Text($0.words).tag($0) }
             }
@@ -334,26 +373,28 @@ struct ServersPane: View {
         }
     }
 
-    // Git hosts are on the Git page: nobody logs in to them. What a key signs files as is no
-    // server at all, and is on that key's page.
+    // Only what one logs in to. Git hosts are on the Git page and AWS accounts on the Cloud
+    // page: nobody logs in to them. What a key signs files as is no server at all.
     private var servers: [ServerRecord] {
-        let none = Set(store.keys.filter { $0.isGit || $0.isSign }.map(\.name))
-        return s.servers.filter { srv in srv.keys.isEmpty || !srv.keys.allSatisfy(none.contains) }
+        let none = Set(store.keys.filter { $0.isGit || $0.noServers }.map(\.name))
+        return s.servers.filter { srv in !srv.isAccount && (srv.keys.isEmpty || !srv.keys.allSatisfy(none.contains)) }
     }
 
     // With an older secondkey: the servers from the keys, without where they are written.
     private var fallback: some View {
         RowList {
-            ForEach(store.serverKeys.filter { !$0.isSign }) { k in
+            ForEach(store.serverKeys) { k in
                 ForEach(k.hosts ?? [], id: \.self) { h in
                     ServerLine(name: h.name, address: serverAddress(h.address, h.port)) {
                         Text("key \(k.name)").font(.caption).foregroundStyle(.secondary)
                         if k.status == "ready" { ConnectButton(key: k, servers: [h.name]).controlSize(.small) }
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            .accessibilityRemoveTraits(.isImage).accessibilityAddTraits(.isButton)
+                            .accessibilityLabel("Open server \(h.name)")
+                            .accessibilityAction { store.selection = Pane.server(h.name) }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.selection = Pane.server(h.name) }
+                    .padding(.horizontal, Look.inset).padding(.vertical, 8)
+                    .opens("Open server \(h.name)") { store.selection = Pane.server(h.name) }
                 }
             }
         }
@@ -371,7 +412,7 @@ struct ServerCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: placeIcon(server.name)).foregroundStyle(.secondary).frame(width: 18)
+            IconTile(systemName: placeIcon(server.name))
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(serverAddress(server.address, server.port))
@@ -380,7 +421,7 @@ struct ServerCard: View {
                 if let w = ServerWritten.warning(server) {
                     Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
                         .lineLimit(1).truncationMode(.tail)
-                        .help("The server's page shows where it is written down")
+                        .help("The server's page shows where it is configured")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,18 +433,22 @@ struct ServerCard: View {
                             .help("Open key \(k)")
                     }
                 }
-                Text("as " + server.users.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(server.cloudKind.map { "for the \($0.command) command" } ?? "as " + server.users.joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .font(.callout)
             .frame(width: KeyRow.opensWidth, alignment: .leading)
-            HStack(spacing: 0) { ServerConnectButton(server: server.name, keyNames: server.keys, fill: true) }
+            // No Connect for an account at a cloud: there is nothing to log in to.
+            HStack(spacing: 0) { if !server.isAccount { ServerConnectButton(server: server.name, keyNames: server.keys, fill: true) } }
                 .frame(width: KeyRow.actionWidth, alignment: .trailing)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                .accessibilityRemoveTraits(.isImage).accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Open server \(server.name)")
+                .accessibilityAction { store.selection = Pane.server(server.name) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, Look.inset).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { store.selection = Pane.server(server.name) }
+        .opens("Open server \(server.name)") { store.selection = Pane.server(server.name) }
     }
 }
 
@@ -429,18 +474,18 @@ struct ServerPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: placeIcon(server)).font(.title).foregroundStyle(.secondary)
+                IconTile(systemName: placeIcon(server), size: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(server).font(.title.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(server).font(.system(size: 26, weight: .bold)).lineLimit(1).truncationMode(.middle)
                     Text(address).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                if !keys.isEmpty { ServerConnectButton(server: server, keyNames: keys.map(\.name)).controlSize(.large) }
+                if keys.contains(where: { !$0.noServers }) { ServerConnectButton(server: server, keyNames: keys.map(\.name)).controlSize(.large) }
             }
             if keys.isEmpty {
-                Text("No key on this Mac opens \(server) now.").foregroundStyle(.secondary)
+                Text("No key on this Mac logs in to \(server).").foregroundStyle(.secondary)
             } else {
-                Panel(title: keys.count == 1 ? "The key that opens it" : "The keys that open it") {
+                Panel(title: keys.count == 1 ? "Key" : "Keys") {
                     ForEach(Array(keys.enumerated()), id: \.element.name) { i, k in
                         if i > 0 { Divider() }
                         ServerKeyRow(key: k, server: server)
@@ -448,7 +493,7 @@ struct ServerPane: View {
                 }
             }
             if let r = record {
-                Panel(title: "Where it is written down") {
+                Panel(title: "Configuration") {
                     if let w = ServerWritten.warning(r) {
                         Label(w, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
                     }
@@ -473,43 +518,44 @@ struct ServerKeyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
-                KeyIcon(key: key).font(.title3)
+                KeyTile(key: key)
                 VStack(alignment: .leading, spacing: 2) {
                     Button(key.name) { store.selection = key.name }
                         .buttonStyle(.link).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        .help("Open key \(key.name): how long it unlocks, who may ask, its other servers")
+                        .help("Open \(key.name) to see its unlock settings and other servers")
                     Text(stateWords(key, left: store.secondsLeft(key), detail: false))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(key.isCloud ? "for the aws command" : "as " + key.usersOn(server).joined(separator: ", "))
+                    Text(key.cloudKind.map { "for the \($0.command) command" } ?? "as " + key.usersOn(server).joined(separator: ", "))
                     if let acc = key.accounts?[server] {
                         Text("account \(acc)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            .help("What \(server) said when this Mac logged in with the key")
+                            .help("The account \(server) reported when this Mac logged in with the key")
                     }
                 }
                 .font(.callout)
                 .frame(width: KeyRow.opensWidth, alignment: .leading)
             }
-            Text(othersWords).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(othersWords).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let why = notOffered {
-                Text(why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
+                Text(why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if !key.noServers {
                 HStack(spacing: 8) {
                     if MoveServer.offered(key, server, keys: store.keys) { MoveServerButton(key: key, server: server, labelled: true) }
                     if RemoveServerButton.offered(key) { RemoveServerButton(key: key, server: server, labelled: true) }
                     if others.isEmpty && RotateKeyButton.offered(key) { RotateKeyButton(key: key, server: server) }
                 }
             }
-            if let n = store.notes[key.name] { NoteBanner(note: n) { store.notes[key.name] = nil } }
-            if let out = store.outputs[key.name], out.kind == .remove { OutputBox(key: key.name, out: out) }
+            KeyNote(key: key.name)
+            if let out = store.outputs[key.name], out.kind != .servers { OutputBox(key: key.name, out: out) }
         }
         .disabled(store.busy.contains(key.name))
     }
 
     private var othersWords: String {
-        if others.isEmpty { return "It is the only server of \(key.name): Rotate gives it a new key, and on another key \(key.name) is deleted." }
+        if let c = key.cloudKind { return "\(key.name) is for this \(c.word) only. Manage its \(c.kept) and unlock time on the key's page." }
+        if others.isEmpty { return "This is the only server of \(key.name). Rotate replaces the key. Moving the server to another key deletes \(key.name)." }
         let list = others.count <= 3 ? others.joined(separator: ", ") : "\(others[0]), \(others[1]) and \(others.count - 2) more"
         return "\(key.name) also opens \(list)."
     }
@@ -517,9 +563,9 @@ struct ServerKeyRow: View {
     // Why nothing can change here for this server, in words; nil when something can.
     private var notOffered: String? {
         if key.isCloud { return nil }
-        if key.byLabel == true { return "\(key.name) names its servers by label in the policy: change that in the policy file." }
+        if key.byLabel == true { return "\(key.name) selects its servers by label, so they cannot be changed here." }
         if key.added?.contains(server) == true {
-            return "\(server) was added to \(key.name) on the approval pages: take it out there, with your passkey."
+            return "\(server) was added to \(key.name) on the approval site. Remove it there with a passkey."
         }
         return nil
     }
@@ -544,14 +590,14 @@ struct RotateKeyButton: View {
             .confirmationDialog("Replace the key \(key.name) with a new one?", isPresented: $ask.value, titleVisibility: .visible) {
                 Button("Rotate") {
                     Task {
-                        await store.removeAction(key.name, ["key", "rotate", key.name], doing: "Checking your own access, then making a new key…",
-                                                 forceLabel: "Rotate anyway")
+                        await store.removeAction(key.name, ["key", "rotate", key.name], doing: "Checking ssh access, then making a new key…",
+                                                 forceLabel: "Rotate Anyway")
                     }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("The old key stops working at once. You confirm the new one with your passkey, then put it on \(server) with your own ssh, "
-                    + "which is checked first." + (key.needsAdmin == true ? " This asks for an administrator." : ""))
+                Text("The old key stops working immediately. The new key is then confirmed with a passkey and added to \(server) with your own ssh. "
+                    + "ssh access is checked first." + (key.needsAdmin == true ? " Requires an administrator password." : ""))
             }
     }
 }
@@ -570,19 +616,19 @@ struct ServerUseName: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Until you say yes, ssh \(server.name) goes where it did before, not through SecondKey. If you did not add this server, leave it: somebody else may have changed what the broker says.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("ssh \(server.name) still connects where it did before, not through SecondKey. If you did not add this server, leave it as it is. Someone else may have added it.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Use this name for \(at)…") { asking = true }.disabled(working || at.isEmpty)
+                Button("Use This Name for \(at)…") { asking = true }.disabled(working || at.isEmpty)
                 if working { ProgressView().controlSize(.small) }
             }
             if let failed { Text(failed).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
         }
-        .confirmationDialog("Send \(server.name) to \(at)?", isPresented: $asking) {
+        .confirmationDialog("Use \(server.name) for \(at)?", isPresented: $asking) {
             Button("Use the Name") { Task { await use() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("On this Mac \(server.held ?? "the name means another place"). From then on ssh, git and other programs go to \(at) when they are told \(server.name).")
+            Text("On this Mac \(server.held ?? "the name means another place"). After this, ssh, git and other programs connect to \(at) when they use the name \(server.name).")
         }
     }
 
@@ -608,23 +654,27 @@ struct ServerWritten: View {
         let entries = server.entries ?? []
         // Entries of the person's own that mix with SecondKey's or go around it.
         let warnings = entries.filter { $0.clash == true || $0.alias != server.name + "-old" }
+        // Nothing logs in to an account at a cloud: no ssh config has it, and none should.
+        if server.isAccount { return nil }
         if server.held != nil { return "its name is already taken here" }
         if server.generated == 0 { return "not in SecondKey's ssh_config yet" }
         let clash = warnings.filter { $0.clash == true }.count, around = warnings.count - clash
-        if clash > 0 { return "your own entry of the same name mixes with SecondKey's" }
-        if around > 0 { return around == 1 ? "1 other way in goes around SecondKey" : "\(around) other ways in go around SecondKey" }
+        if clash > 0 { return "your own ssh entry has the same name as SecondKey's" }
+        if around > 0 { return around == 1 ? "1 other ssh entry bypasses SecondKey" : "\(around) other ssh entries bypass SecondKey" }
         return nil
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            record("building.columns", "In the broker's policy", nil, .secondary)
-            if server.generated > 0 {
-                record("doc.text", "\(short(generatedFile)):\(server.generated)", "SecondKey's own, rewritten as keys change", .secondary)
+            record("building.columns", "In SecondKey's list of servers", nil, .secondary)
+            if let c = server.cloudKind {
+                record("cloud", "Not in any ssh config", "\(c.word.hasPrefix("A") ? "an" : "a") \(c.word) has no login: \(c.how)", .secondary)
+            } else if server.generated > 0 {
+                record("doc.text", "\(short(generatedFile)):\(server.generated)", "managed by SecondKey, updated when keys change", .secondary)
             } else if let why = server.held {
                 record("hand.raised", "Left out of SecondKey's ssh_config", why.replacingOccurrences(of: NSHomeDirectory() + "/", with: "~/"), .orange)
             } else {
-                record("doc.text", "Not in SecondKey's ssh_config yet", "it is written when the key is confirmed", .orange)
+                record("doc.text", "Not in SecondKey's ssh_config yet", "added when the key is confirmed", .orange)
             }
             ForEach(entries, id: \.self) { e in entry(e) }
         }
@@ -632,21 +682,21 @@ struct ServerWritten: View {
 
     @ViewBuilder private func entry(_ e: ServerEntry) -> some View {
         if server.held != nil, e.alias == server.name {
-            record("person", "\(short(e.file)):\(e.line) as \(e.alias)", "where the name goes now", .secondary)
+            record("person", "\(short(e.file)):\(e.line) as \(e.alias)", "where this name connects now", .secondary)
         } else if e.clash == true {
             record("exclamationmark.triangle", "\(short(e.file)):\(e.line) as \(e.alias)",
-                   "the same name as SecondKey's entry, so the two mix: rename it \(e.alias)-old", .orange)
+                   "same name as SecondKey's entry, so the two conflict: rename it to \(e.alias)-old", .orange)
         } else if e.alias == server.name + "-old" {
-            record("person", "\(short(e.file)):\(e.line) as \(e.alias)", "your old way in", .secondary)
+            record("person", "\(short(e.file)):\(e.line) as \(e.alias)", "the old way in", .secondary)
         } else {
             record("arrow.triangle.branch", "\(short(e.file)):\(e.line) as \(e.alias)",
-                   "another name for this server, which goes around SecondKey", .orange)
+                   "another name for this server that bypasses SecondKey", .orange)
         }
     }
 
     private func record(_ icon: String, _ text: String, _ note: String?, _ tint: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: icon).foregroundStyle(tint).frame(width: 16)
+            Image(systemName: icon).foregroundStyle(tint).frame(width: 16).accessibilityHidden(true)
             Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
         }

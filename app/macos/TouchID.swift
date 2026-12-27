@@ -96,9 +96,13 @@ enum TouchID {
 @MainActor
 final class TouchIDWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
+    // The touch the window waits for, to end it when the window closes.
+    private(set) var attempt: TouchIDAttempt?
 
     convenience init(store: Store, prompt: TouchIDPrompt) {
-        self.init(content: TouchIDPromptView(prompt: prompt).environmentObject(store))
+        let attempt = TouchIDAttempt()
+        self.init(content: TouchIDPromptView(prompt: prompt, attempt: attempt).environmentObject(store))
+        self.attempt = attempt
     }
 
     init(content: some View) {
@@ -133,7 +137,12 @@ final class TouchIDWindow: NSWindowController, NSWindowDelegate {
 #endif
     }
 
-    func windowWillClose(_ notification: Notification) { onClose?() }
+    // A closed window may be kept for a moment, and its view with it: the wait for a finger ends
+    // here, so that no touch approves a request whose window is gone.
+    func windowWillClose(_ notification: Notification) {
+        attempt?.la.invalidate()
+        onClose?()
+    }
 }
 
 // The touch being waited for: a new context for each try. An object, not @State (see
@@ -186,9 +195,9 @@ struct TouchIDPromptView: View {
     let first: TouchIDPrompt
     @StateObject private var attempt: TouchIDAttempt
 
-    init(prompt: TouchIDPrompt, picked: TouchIDPrompt? = nil) {
+    init(prompt: TouchIDPrompt, picked: TouchIDPrompt? = nil, attempt: TouchIDAttempt? = nil) {
         first = prompt
-        let a = TouchIDAttempt()
+        let a = attempt ?? TouchIDAttempt()
         a.prompt = picked
         _attempt = StateObject(wrappedValue: a)
     }
@@ -202,9 +211,14 @@ struct TouchIDPromptView: View {
     private var tint: Color { other ? .purple : .accentColor }
     // The servers a request names, or none when it is for all of the key's.
     private var servers: [String] { prompt.servers ?? [] }
-    private var awsAccounts: [String]? {
-        guard prompt.users == "aws", !servers.isEmpty, servers.allSatisfy(isAWSAccount) else { return nil }
-        return servers.map { String($0.dropFirst(4)) }
+    // The accounts at a cloud a request is for: from the signed users and servers, as the
+    // approval pages read them. A request that names no servers is for all of the key's, which
+    // this Mac knows for its own keys.
+    private var cloudAccounts: (kind: CloudKind, accounts: [String])? {
+        var names = servers
+        if names.isEmpty, !other, let k = store.keys.first(where: { $0.name == prompt.key }), k.isCloud { names = k.hostNames }
+        guard let kind = CloudKind.of(users: [prompt.users], servers: names) else { return nil }
+        return (kind, names.compactMap(kind.account))
     }
 
     // What a key that signs files is asked to sign as: from the signed users and servers, as
@@ -268,7 +282,7 @@ struct TouchIDPromptView: View {
         VStack(spacing: 3) {
             Image(systemName: macSymbol(other ? prompt.mac : nil))
                 .font(.system(size: 44, weight: .light)).symbolRenderingMode(.hierarchical)
-                .foregroundStyle(tint).frame(height: 50)
+                .foregroundStyle(tint).frame(height: 50).accessibilityHidden(true)
             Text(prompt.mac ?? "This Mac").font(.callout.weight(.semibold)).foregroundStyle(tint)
             Text("wants to unlock \(prompt.key)").font(.title3.weight(.semibold))
             Text(prompt.for).font(.callout).foregroundStyle(.secondary)
@@ -276,22 +290,31 @@ struct TouchIDPromptView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     // An unlock that is not tied to a program opens the key to all of them: said apart from the
     // line under the name, as the approval page does, so it is not taken for one program's.
     private var anyProgram: some View {
-        Label("**Any program** on \(prompt.mac.map { "the Mac \($0)" } ?? "this Mac") can use the key, not only the one that asked.",
+        Label("**Any program** on \(prompt.mac.map { "the Mac \($0)" } ?? "this Mac") can use the key, not only the one that requested it.",
               systemImage: "exclamationmark.triangle")
             .font(.callout).foregroundStyle(.orange)
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
     }
 
+    // A time in words. Seven days is the time a key stays unlocked until it is locked, here and
+    // on another Mac, and no other request is for longer than a day: said as the key's page
+    // says it, so that it is not read as one more length of time.
+    static func timeWords(_ duration: String) -> String {
+        let seconds = parseGoDuration(duration) ?? 0
+        return seconds == Day.untilLocked ? "Until locked, up to 7 days" : formatDuration(seconds)
+    }
+
     // The time, as a chip among the facts when there is no choice.
     @ViewBuilder private var time: some View {
         if times.count <= 1 {
-            Chip(icon: "clock", text: formatDuration(parseGoDuration(prompt.duration) ?? 0), bold: true)
+            Chip(icon: "clock", text: Self.timeWords(prompt.duration), bold: true)
         }
     }
 
@@ -303,11 +326,12 @@ struct TouchIDPromptView: View {
             ForEach(times, id: \.self) { t in
                 let on = (attempt.fetching ?? prompt.duration) == t
                 Button { pick(t) } label: {
-                    Chip(icon: on ? "clock" : nil, text: formatDuration(parseGoDuration(t) ?? 0), bold: on, tint: on ? tint : nil)
+                    Chip(icon: on ? "clock" : nil, text: Self.timeWords(t), bold: on, tint: on ? tint : nil)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.touchIDSigning || attempt.fetching != nil)
-                .help(t == times.first ? "The time asked for" : "Approve for less time than was asked")
+                .help(t == times.first ? "The requested time" : "Approve for a shorter time")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .frame(maxWidth: .infinity)
@@ -330,22 +354,21 @@ struct TouchIDPromptView: View {
             attempt.stale = false
         } else {
             attempt.stale = true
-            store.touchIDError = "Could not get the approval for \(formatDuration(parseGoDuration(t) ?? 0)): \(err ?? "the local agent sent another time"). Click Try again for \(formatDuration(parseGoDuration(prompt.duration) ?? 0)), or pick a time."
+            store.touchIDError = "Could not prepare an approval for \(formatDuration(parseGoDuration(t) ?? 0)): \(err ?? "SecondKey returned a different time"). Click Try Again for \(formatDuration(parseGoDuration(prompt.duration) ?? 0)), or pick another time."
         }
         attempt.again()
     }
 
     @ViewBuilder private var facts: some View {
-        if let accounts = awsAccounts {
-            // A key for AWS accounts: what the signed users and servers mean, in words.
+        if let cloud = cloudAccounts {
+            // A key for accounts at a cloud: what the signed users and servers mean, in words.
             Flow {
                 time
-                ForEach(accounts, id: \.self) { Chip(icon: "cloud", text: "AWS account \($0)", bold: true) }
+                ForEach(TouchIDPromptView.cloudChips(cloud.kind, cloud.accounts), id: \.self) { Chip(icon: "cloud", text: $0, bold: true) }
             }
-            Text("Credentials for the aws command, for everything the access key may do there.")
+            Text(TouchIDPromptView.cloudGives(cloud.kind))
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Label("A program can keep a copy of the credentials. The copy works until the time is up, and at least 15 minutes, even if you lock sooner.",
-                  systemImage: "exclamationmark.triangle")
+            Label(TouchIDPromptView.cloudCopies(cloud.kind), systemImage: "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.orange)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
@@ -366,7 +389,7 @@ struct TouchIDPromptView: View {
                 if servers.isEmpty { Chip(icon: "arrow.triangle.branch", text: "all of the key's git hosts") }
                 ForEach(servers, id: \.self) { Chip(icon: "arrow.triangle.branch", text: $0) }
             }
-            Text("Push and pull, to every repository your account there can reach.")
+            Text("Push and pull access to every repository the account can reach.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
         } else {
             Flow {
@@ -386,6 +409,25 @@ struct TouchIDPromptView: View {
         }
     }
 
+    // The accounts of a request, one chip each: "AWS account 111122223333". An id too long for
+    // one chip with the cloud's words has the cloud first and then "Team 6666…", so that the
+    // id, which is what is approved, is never cut short.
+    static func cloudChips(_ kind: CloudKind, _ accounts: [String]) -> [String] {
+        guard accounts.contains(where: { $0.count > 20 }) else { return accounts.map { kind.word + " " + $0 } }
+        let word = kind.word.split(separator: " ").last.map(String.init) ?? "account"
+        return [kind.name] + accounts.map { word.prefix(1).uppercased() + word.dropFirst() + " " + $0 }
+    }
+
+    // What an approval for a cloud gives, and what a lock does not take back (rule 13).
+    static func cloudGives(_ kind: CloudKind) -> String {
+        kind == .digitalOcean
+            ? "DigitalOcean API for this team: everything the API token may do there."
+            : kind == .azure
+            ? "Azure tokens for the az command, for everything the signed-in person may do in this tenant."
+            : "Credentials for the aws command, for everything the access key may do there."
+    }
+    static func cloudCopies(_ kind: CloudKind) -> String { Caveat.of(kind) }
+
     // Up to this many servers each get a chip; more go in a list.
     static let chipsUpTo = 6
 
@@ -399,7 +441,7 @@ struct TouchIDPromptView: View {
 
     private func reason(_ r: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("THE AGENT SAYS · NOT CHECKED BY ANYONE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text("REASON GIVEN · NOT VERIFIED").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             Text("“\(r)”").italic().lineLimit(5).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -413,9 +455,9 @@ struct TouchIDPromptView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.touchIDSigning ? "Approving…" : attempt.listening ? "Touch ID to approve"
                      : attempt.fetching.map { "Asking for \(formatDuration(parseGoDuration($0) ?? 0))…" }
-                     ?? (attempt.stopped ? "Touch ID stopped waiting" : attempt.stale ? "Not waiting for a finger" : "Getting ready…"))
+                     ?? (attempt.stopped ? "Touch ID timed out" : attempt.stale ? "Touch ID is paused" : "Getting ready…"))
                     .font(.headline)
-                Text(attempt.stopped || attempt.stale ? "Click Try again to use it" : "Place your finger on the sensor")
+                Text(attempt.stopped || attempt.stale ? "Click Try Again" : "Place a finger on the sensor")
                     .font(.caption).foregroundStyle(.secondary)
                     .opacity((attempt.listening || attempt.stopped || attempt.stale) && !store.touchIDSigning ? 1 : 0)
             }
@@ -431,7 +473,7 @@ struct TouchIDPromptView: View {
             }
             Spacer()
             if store.touchIDError != nil || attempt.stopped || attempt.stale {
-                Button("Try again") {
+                Button("Try Again") {
                     store.touchIDError = nil
                     // After a failed fetch the shown text is fetched anew before a finger counts.
                     if attempt.stale { pick(prompt.duration) } else { attempt.again() }
@@ -439,7 +481,7 @@ struct TouchIDPromptView: View {
                 .disabled(attempt.fetching != nil)
                 .keyboardShortcut(.defaultAction)
             }
-            Button(prompt.mac.map { "Leave for \($0) or your phone" } ?? "Leave for your phone") { store.leaveTouchID() }
+            Button(prompt.mac.map { "Leave for \($0) or the Phone" } ?? "Leave for the Phone") { store.leaveTouchID() }
                 .keyboardShortcut(.cancelAction)
         }
     }
@@ -484,11 +526,26 @@ struct Chip: View {
         .background(Capsule().fill(tint.map { $0.opacity(0.15) } ?? Color(nsColor: .controlBackgroundColor)))
         .overlay(Capsule().strokeBorder(tint ?? Color.primary.opacity(0.1), lineWidth: tint == nil ? 1 : 1.5))
         .help(text)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 }
 
-// Chips in rows, each row centred, wrapping as text does.
+extension Chip {
+    // What the picture says, in a word, for whoever hears the chip and does not see it.
+    fileprivate var spoken: String {
+        switch icon {
+        case "person": return "User " + text
+        case "clock": return "For " + text
+        default: return text
+        }
+    }
+}
+
+// Chips in rows, each row centred, wrapping as text does. leading: rows start at the left,
+// as a sentence with links in it does.
 struct Flow: SwiftUI.Layout {
+    var leading = false
     private let spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -502,7 +559,7 @@ struct Flow: SwiftUI.Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in rows(subviews, width: bounds.width) {
-            var x = bounds.minX + (bounds.width - row.width) / 2
+            var x = bounds.minX + (leading ? 0 : (bounds.width - row.width) / 2)
             for (i, size) in zip(row.items, row.sizes) {
                 subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
                 x += size.width + spacing

@@ -230,6 +230,46 @@ func (c *Core) activityLocked(s *session, in *wire.UIRequest) (int, any) {
 	return 200, out
 }
 
+// agentActivity is a Mac's own history, for `secondkey activity` and its app: the stories of
+// the agent that asks and of no other, newest first, of one key when it names one, as many
+// whole ones as fit. A read, as the phone's is: it changes nothing and is not written down.
+func (c *Core) agentActivity(agent, key string) (int, any) {
+	if key != "" && !wire.ValidName(key) {
+		return 400, errBody("a key is named by letters, digits, dots, dashes and underscores")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stories, err := c.storiesLocked()
+	if err != nil {
+		return 500, errBody("audit log: %v", err)
+	}
+	out := wire.AgentActivity{Stories: []wire.PhoneStory{}, Keys: []string{}}
+	for _, st := range stories {
+		if st.Agent == agent && wire.ValidName(st.Key) && !slices.Contains(out.Keys, st.Key) && len(out.Keys) < maxStories {
+			out.Keys = append(out.Keys, st.Key)
+		}
+	}
+	slices.Sort(out.Keys)
+	fit := newFitter(wire.MaxAgentActivity, jsonSize(out))
+	for i := len(stories) - 1; i >= 0; i-- {
+		st := stories[i]
+		if st.Agent != agent || (key != "" && st.Key != key) {
+			continue
+		}
+		ps := phoneStory(st)
+		take, full := fit.take(jsonSize(ps))
+		if take && len(out.Stories) < maxStories {
+			out.Stories = append(out.Stories, ps)
+			continue
+		}
+		out.More = true
+		if full || len(out.Stories) >= maxStories {
+			break
+		}
+	}
+	return 200, out
+}
+
 // fitter takes whole stories into an answer while they fit. One that would take a quarter of
 // the answer by itself is left out, rather than stand in front of every older one.
 type fitter struct{ max, left int }

@@ -117,14 +117,14 @@ struct TouchIDTrialView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Touch ID trial").font(.title3.weight(.semibold))
-            Text("A made-up request: no key is used and nothing is approved. Touch the sensor when the fingerprint below asks.")
+            Text("A sample request. No key is used and nothing is approved. Touch the sensor when the fingerprint appears.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
                 TouchIDGlyph(la: t.la, size: t.size, made: { t.host = $0 }).id(t.number)
                     .border(Color.red.opacity(0.4))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.said).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text("Deny refuses it. Closing this leaves it waiting for your phone.")
+                    Text("Deny rejects the request. Closing this window leaves it waiting for the phone.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -143,8 +143,8 @@ struct TouchIDTrialView: View {
                 .onChange(of: t.size) { t.again() }
                 Spacer()
                 Button("Reopen in 5 s") { TouchIDTrial.reopenLater() }
-                    .help("Switch to another app before it comes back, as when a request arrives while you work")
-                Button("Listen again") { t.again() }.keyboardShortcut(.defaultAction)
+                    .help("Switch to another app before the window returns, as when a request arrives during other work")
+                Button("Try Again") { t.again() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)

@@ -403,11 +403,11 @@ func refusedText(home string, r *Refusal) string {
 		}
 		return "the approval was signed by a passkey this Mac does not accept, so the key stays locked. If the passkey is yours, run at the Mac: " + add + "  and compare its code with the phone. If it is not, somebody else approved this unlock: look at the Passkeys page"
 	case wire.RefusedNoProof:
-		return "the broker said the unlock was approved but sent no passkey signature, and this Mac unlocks only on a signature it can check. Upgrade the broker to the version of this agent, then ask again"
+		return "the approval service said the unlock was approved but sent no passkey signature, and this Mac unlocks only on a signature it can check. Upgrade the approval service to the version on this Mac, then ask again"
 	case wire.RefusedSignature:
-		return "the passkey signature the broker sent does not check, so the key stays locked (" + r.Why + "). If the approval page moved to a new address, the passkeys on this Mac's list no longer fit it: see `secondkey trust list`"
+		return "the passkey signature this Mac was sent does not check, so the key stays locked (" + r.Why + "). If the approval site moved to a new address, the passkeys on this Mac's list no longer fit it: see `secondkey trust list`"
 	case wire.RefusedMore:
-		return r.Why + ", so the key stays locked. Ask again. If it happens again, something is wrong at the broker: look at Activity on the approval page"
+		return r.Why + ", so the key stays locked. Ask again. If it happens again, something is wrong at the approval service: look at Activity on the approval site"
 	case wire.RefusedStale:
 		return "the unlock was started from the phone too long ago, or this Mac's clock is wrong, so the key stays locked. Check the Mac's clock and start the unlock again"
 	case wire.RefusedRecipient:

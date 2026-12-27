@@ -40,6 +40,13 @@ export SECONDKEY_AGENT_SOCK=$W/run/agent.sock
 # address only on this machine.
 STS_PORT=${SK_STS_PORT:-8467}
 export SECONDKEY_TEST_AWS_STS=http://127.0.0.1:$STS_PORT
+# What stands in for Microsoft's sign-in in the section on Azure keys (fake_entra.py), taken the
+# same way.
+ENTRA_PORT=${SK_ENTRA_PORT:-8469}
+export SECONDKEY_TEST_AZURE_LOGIN=http://127.0.0.1:$ENTRA_PORT
+# And for DigitalOcean's API in the section on DigitalOcean keys (fake_do.py).
+DO_PORT=${SK_DO_PORT:-8470}
+export SECONDKEY_TEST_DIGITALOCEAN_API=http://127.0.0.1:$DO_PORT
 # What stands in for the relay and for Apple in the section on the iPhone: the relay's own code,
 # run here in Node (relay/test/serve.mjs), which writes each notification it would have sent to a
 # file. Without Node the relay is off and no phone is woken. The real relay is never called.
@@ -266,7 +273,7 @@ refused "and the policy names it no more"                  grep -q open_only "$W
 works   "admin key until-locked lets an unlock for one app stay until it is locked" "$SK" admin key until-locked fleet on
 says    "key until-locked shows it"                        "stays until you lock it" "$SK" key until-locked fleet
 says    "key times says the key's own times wait until it is off" "until-locked fleet off" "$SK" key times fleet
-says    "an unlock for any program is still a day at most" "any program may use lasts at most 24h" "$SK" unlock fleet --scope any --for 48h
+says    "an unlock for any program is a week at most for such a key" "allows at most 168h" "$SK" unlock fleet --scope any --for 200h
 says    "key until-locked asks for an administrator to change it" "admin key until-locked fleet off" "$SK" key until-locked fleet off
 works   "admin key until-locked makes each unlock end on time again" "$SK" admin key until-locked fleet off
 refused "and the policy names until_locked no more"        grep -q until_locked "$W/policy.toml"
@@ -286,7 +293,7 @@ if [ -z "${TK_NOBOX:-}" ]; then
   says    "the Passkeys page says the passkey holds a copy"  "holds a copy for fleet" page /passkeys
 else
   says    "a passkey that cannot hold a password cannot take the half" "cannot hold a password" tk handover fleet
-  says    "the first page says the password is in two halves" "The Mac keeps one. The other is kept by the broker" page /
+  says    "the first page says the password is in two halves" "The Mac keeps one. The other is kept by the approval service" page /
 fi
 refused "a second create does not replace the key"         "$SK" key create fleet
 
@@ -388,8 +395,8 @@ works   "scp works"                                        scp -F "$W/home/ssh_c
 works   "the file arrived"                                 cmp "$W/policy.toml" "$W/copied"
 says    "the agent offers exactly this key"                "$FP" identities
 says    "status shows the time left"                       "unlocked for another" "$SK" status
-says    "the first page shows the key unlocked, with one button" "Lock now<span" page /
-says    "an old link to the Grants page still lands"       "Lock now<span" page /grants
+says    "the first page shows the key unlocked, with one button" "Lock Now<span" page /
+says    "an old link to the Grants page still lands"       "Lock Now<span" page /grants
 until_ok 5 grep -q key_signature "$W/state/audit.log"
 says    "the audit log has the logins, with the host"      '"host":"box"' grep key_signature "$W/state/audit.log"
 says    "the audit log records the release of the secret"  "secret_released" cat "$W/state/audit.log"
@@ -561,7 +568,7 @@ section "Logins that no unlock accounts for"
 TKBIN="'$BIN/testkey' --url '$URL' --key '$W/testkey.json'"
 if until_ok 20 grep -q '"log_read"' "$W/state/state.json"; then ok "the agent read the servers' own logs while the key was unlocked"; else bad "no server log was read"; tail -3 "$W/agent.log"; fi
 says    "the Servers page says when"                       "log read" page /hosts
-refused "the logins made while unlocked raised nothing"    sh -c "$TKBIN get / | grep -q 'Needs your attention'"
+refused "the logins made while unlocked raised nothing"    sh -c "$TKBIN get / | grep -q '>Alerts</h2>'"
 # Something that kept the password uses the key while it is locked. The server's log shows it.
 FUT=$(date -u -v+5M +%Y-%m-%dT%H:%M:%S+0000)
 printf '%s box sshd[1]: Accepted publickey for %s from 127.0.0.1 port 5 ssh2: ECDSA %s\n' "$FUT" "$ME" "$FP" >> "$W/sshd/auth.$SSHD_PORT.log"
@@ -571,11 +578,11 @@ if until_ok 20 sh -c "$TKBIN get / | grep -q 'while it was locked'"; then ok "at
 says    "it is in the audit log"                           "login_without_unlock" cat "$W/state/audit.log"
 FID=$(tk get / | sed -n 's/.*card alert" data-card data-id="\([0-9a-f]*\)".*/\1/p' | head -1)
 works   "the approver dismisses it with a passkey"         tk dismiss "$FID"
-refused "it is no longer shown"                            sh -c "$TKBIN get / | grep -q 'Needs your attention'"
+refused "it is no longer shown"                            sh -c "$TKBIN get / | grep -q '>Alerts</h2>'"
 "$SK" lock fleet >/dev/null
 
 section "Notifications to the home-screen app"
-says    "the Passkeys page offers them, with the site's push key" 'data-push-key="B' page /passkeys
+says    "the Notifications page offers them, with the site's push key" 'data-push-key="B' page /notifications
 says    "the service worker that shows them is served"     "showNotification" curl -fs "$URL/sw.js"
 says    "a device is added only for a push service of a known browser" "not a push service" tk addpush '{"endpoint":"https://127.0.0.1/x","keys":{"p256dh":"BAAA","auth":"x"}}'
 
@@ -590,7 +597,7 @@ works   "the link enrols a second passkey"                 tk2 enrol "$LINK2"
 refused "the code does not work twice"                     tk --code-file "$W/code" addpasskey
 works   "the second passkey signs in"                      tk2 get /
 if [ -z "${TK_NOBOX:-}" ]; then
-  says    "it has no copy of the half yet, and is offered one" "Let this passkey hold a copy" tk2 get /
+  says    "it has no copy of the half yet, and is offered one" "Let This Passkey Hold a Copy" tk2 get /
   works   "it asks for a copy"                             tk2 hold fleet
   unlock fleet --for 1m --reason "a copy for the second passkey" || exit 1
   tk approve "$ID" >/dev/null; wait "$REQ_PID"
@@ -625,7 +632,7 @@ section "An agent that stops, or starts again"
 # unlocks made here decide what the page shows.
 OPEN=$("$SK" admin grants --json | python3 -c "import json,sys; print(next((g['id'] for g in json.load(sys.stdin) if g.get('open')), ''))")
 [ -n "$OPEN" ] && tk revoke "$OPEN" >/dev/null
-shown_unlocked() { page / | grep -q 'Lock now<span'; }
+shown_unlocked() { page / | grep -q 'Lock Now<span'; }
 shown_locked() { ! shown_unlocked; }
 unlock fleet --for 2m --reason "held when the agent stops" || exit 1
 tk approve "$ID" >/dev/null; wait "$REQ_PID"
@@ -718,7 +725,7 @@ says    "the Activity page says who locked it"             "revoked by a tap on 
 says    "and then sees it locked"                          "fleet on mac: ready, this phone can approve it on box,box2 as $ME; locked" tp keys fleet
 if [ "$RELAY" != off ]; then
   # Once nothing waits, the app's notification is replaced, quietly, under the same collapse id.
-  if until_ok 10 grep -qF '"body":"Nothing is waiting any more.","collapse":"request","level":"passive"' "$W/apple.jsonl"; then ok "once no unlock waits, the relay quietly takes the phone's notification back"
+  if until_ok 10 grep -qF '"body":"The request was answered, withdrawn or expired.","collapse":"request","level":"passive"' "$W/apple.jsonl"; then ok "once no unlock waits, the relay quietly takes the phone's notification back"
   else bad "the notification of the unlock was not taken back"; tail -3 "$W/apple.jsonl" "$W/serve.log"; fi
   # A new key that waits to be confirmed is announced too, once a minute at most: the minute
   # since fleet was made must be over, or this one would not be.
@@ -733,7 +740,7 @@ if [ "$RELAY" != off ]; then
   else ok "in the relay's fixed words, with nothing of the key"; fi
   works "the key is deleted"                               "$SK" key delete notekey
   works "and taken out of the policy"                      "$SK" admin key remove notekey
-  if until_ok 10 grep -qF '"body":"Nothing is waiting any more.","collapse":"key","level":"passive"' "$W/apple.jsonl"; then ok "once no key waits, the new key's notification is taken back too"
+  if until_ok 10 grep -qF '"body":"The new key was confirmed or deleted.","collapse":"key","level":"passive"' "$W/apple.jsonl"; then ok "once no key waits, the new key's notification is taken back too"
   else bad "the notification of the new key was not taken back"; tail -3 "$W/apple.jsonl" "$W/serve.log"; fi
   # A login with the key while it was locked, in the server's own log, found at the next unlock.
   FUT=$(date -u -v+5M +%Y-%m-%dT%H:%M:%S+0000)
@@ -749,7 +756,7 @@ if [ "$RELAY" != off ]; then
   FID=$(tk get / | sed -n 's/.*card alert" data-card data-id="\([0-9a-f]*\)".*/\1/p' | head -1)
   works "the approver dismisses it with a passkey"         tk dismiss "$FID"
   refused "then the phone's list no longer counts it"      sh -c "'$BIN/testphone' --phone '$W/testphone.json' list | grep -q 'without an unlock'"
-  refused "news is not taken back"                         grep -qF '"body":"Nothing is waiting any more.","collapse":"finding"' "$W/apple.jsonl"
+  refused "news is not taken back"                         grep -qF '"collapse":"finding","level":"passive"' "$W/apple.jsonl"
   "$SK" lock fleet >/dev/null
   # A phone that cannot reach the Mac's own address, as one with no Tailscale: every call of
   # tpr goes to the relay, which runs here in Node, and the address it has for the Mac is dead.
@@ -1198,6 +1205,142 @@ works   "an access key of that account is stored under it" sh -c "printf 'AKIAOT
 says    "key list says whose AWS said it is"               "keeps the access key AKIAOTHERACCOUNT0000 of arn:aws:iam::999900001111:user/tester" "$SK" key list
 works   "it is deleted again"                              "$SK" key delete awsapp
 works   "and taken out of the policy"                      "$SK" admin key remove awsapp
+
+section "A key for an Azure tenant"
+# fake_entra.py stands in for Microsoft. In $W/azbin, open stands in for the browser: it follows
+# the sign-in link back to this Mac, as a browser does once a person has signed in. az stands in
+# for the Azure CLI: it asks the address it is given for a token, as az does, and prints the answer.
+AZ_TENANT=11111111-2222-3333-4444-555555555555 AZ_OTHER=99999999-0000-0000-0000-000000000000
+python3 ./fake_entra.py "$ENTRA_PORT" "$W/entra.log" & PIDS+=($!)
+until_ok 5 nc -z 127.0.0.1 "$ENTRA_PORT" || echo "the stand-in for Microsoft did not start"
+mkdir -p "$W/azbin"
+printf '#!/bin/sh\nexec /usr/bin/curl -s -L -o /dev/null "$1"\n' >"$W/azbin/open"
+cat >"$W/azbin/az" <<'AZ'
+#!/bin/sh
+if [ "$1" = login ]; then printf '{"subscriptions":[{"id":"s"}]}' >"$AZURE_CONFIG_DIR/azureProfile.json"; exit 0; fi
+/usr/bin/curl -s -H "X-IDENTITY-HEADER: $IDENTITY_HEADER" "$IDENTITY_ENDPOINT?api-version=2019-08-01&resource=https%3A%2F%2Fmanagement.core.windows.net%2F"
+AZ
+chmod +x "$W/azbin/open" "$W/azbin/az"
+azure() { env PATH="$W/azbin:$PATH" "$SK" "$@"; }
+works   "a key for an Azure tenant goes in the policy"     "$SK" admin key add azkey --azure "$AZ_TENANT"
+says    "the user of a key for Azure does not change"      "for Azure tenant" "$SK" key users azkey root
+says    "by root neither"                                  "for an Azure tenant" "$SK" admin key users azkey root
+refused "a tenant id that is none is not taken"            "$SK" admin key add azkey2 --azure 1234
+says    "it is listed as for the tenant"                   "for Azure tenant $AZ_TENANT" "$SK" key list
+says    "a sign-in in another tenant is not taken for it"  "not for Azure tenant $AZ_OTHER" azure azure add azkey --tenant other.example
+azure azure add azkey >"$W/azure-add.out" 2>&1 & ADD=$!
+until_ok 10 sh -c "'$SK' key list | grep -q '^key azkey  waiting'"
+works   "the approver confirms the key"                    tk confirm azkey
+if wait "$ADD"; then ok "the sign-in is stored under it"; else bad "the sign-in was not stored"; sed 's/^/          /' "$W/azure-add.out"; fi
+says    "the person signed in at Microsoft, as the Azure CLI" "authorize organizations 04b07795-8ddb-461a-bbee-02f9e1bf7b46" cat "$W/entra.log"
+says    "the person is told whose sign-in it is"           "Signed in as tester@example.com, in Azure tenant $AZ_TENANT" cat "$W/azure-add.out"
+says    "and how to run az"                                "secondkey az" cat "$W/azure-add.out"
+says    "and what it does not do"                          "a copy" cat "$W/azure-add.out"
+refused "the sign-in is in no file of the agent's or the person's" grep -rqF -- "a-sign-in-" "$AH" "$W/home"
+says    "key list says what the key keeps"                 "keeps the sign-in of tester@example.com" "$SK" key list
+refused "the key is not offered to ssh"                    sh -c "SSH_AUTH_SOCK='$SECONDKEY_AGENT_SOCK' ssh-add -l | grep -q azkey"
+refused "ssh's configuration does not name the tenant"     grep -q "azure-$AZ_TENANT" "$W/home/ssh_config"
+says    "the first page says what it opens"                "Opens Azure tenant $AZ_TENANT" page /
+unlock azkey --for 20m --reason "list the resource groups"
+says    "the request on the phone is for Azure tokens"     "<b>Azure tokens</b> for tenant <b>$AZ_TENANT</b>" page /
+works   "the approver approves with the passkey"           tk approve "$ID"
+wait "$REQ_PID"
+says    "unlocked, az gets a token that ends by itself"    '"access_token":"a-token-3-for-https://management.core.windows.net/"' azure az group list
+refused "and never the sign-in itself"                     grep -qF -- "a-sign-in-" "$W/out"
+says    "az keeps a folder of its own for the key"         '"subscriptions"' cat "$W/home/azure/azkey/azureProfile.json"
+says    "asked again, the program gets the same token"     '"access_token":"a-token-3-for-' azure azure run azkey -- az group list
+prints  "and Microsoft is asked once for the unlock"       "1" grep -c '^refresh' "$W/entra.log"
+says    "in the tenant the sign-in was stored for"         "refresh $AZ_TENANT https://management.core.windows.net//.default" cat "$W/entra.log"
+until_ok 5 grep -q "\"host\":\"azure-$AZ_TENANT\"" "$W/state/audit.log"
+says    "the audit log says a token was given, for which tenant" "\"host\":\"azure-$AZ_TENANT\"" cat "$W/state/audit.log"
+works   "the key is locked"                                "$SK" lock azkey
+azure az group list >"$W/az1.out" 2>&1 & A1=$!
+ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+says    "locked, az asks for an unlock by itself"          "A program asked for an Azure token" "$SK" admin pending
+works   "the approver denies it"                           tk deny "$ID"
+wait "$A1"
+refused "and nothing is handed out"                        grep -q access_token "$W/az1.out"
+says    "az is told why, in SecondKey's words"             "SecondKey: " cat "$W/az1.out"
+prints  "Microsoft was not asked again"                    "1" grep -c '^refresh' "$W/entra.log"
+works   "the sign-in is forgotten on request"              "$SK" azure remove azkey
+says    "and the key says it keeps none"                   "keeps no sign-in yet" "$SK" key list
+says    "with none kept there is nothing to hand out"      "keeps no sign-in" azure az group list
+works   "the key is deleted with no server to visit"       "$SK" key delete azkey
+works   "and taken out of the policy"                      "$SK" admin key remove azkey
+
+section "A key for a DigitalOcean team"
+# fake_do.py stands in for DigitalOcean. In $W/dobin, doctl stands in for the real one: it calls
+# the address it is given with the token it is given, as doctl does, and prints the answer.
+DO_TEAM=22222222-3333-4444-5555-666666666666 DO_OTHER=99999999-0000-0000-0000-000000000000
+DO_TOKEN=dop_v1_$(printf 'ab%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+DO_TOKEN2=dop_v1_$(printf 'cd%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+python3 ./fake_do.py "$DO_PORT" "$W/do.log" & PIDS+=($!)
+until_ok 5 nc -z 127.0.0.1 "$DO_PORT" || echo "the stand-in for DigitalOcean did not start"
+mkdir -p "$W/dobin"
+cat >"$W/dobin/doctl" <<'DOCTL'
+#!/bin/sh
+echo "token given: $DIGITALOCEAN_ACCESS_TOKEN"
+if [ "$1" = create ]; then
+  exec /usr/bin/curl -s -X POST -H "Authorization: Bearer $DIGITALOCEAN_ACCESS_TOKEN" -H "Content-Type: application/json" -d '{"name":"web2"}' "$DIGITALOCEAN_API_URL/v2/droplets"
+fi
+exec /usr/bin/curl -s -H "Authorization: Bearer $DIGITALOCEAN_ACCESS_TOKEN" "$DIGITALOCEAN_API_URL/v2/droplets?page=1"
+DOCTL
+chmod +x "$W/dobin/doctl"
+ocean() { env PATH="$W/dobin:$PATH" "$SK" "$@"; }
+works   "a key for a DigitalOcean team goes in the policy" "$SK" admin key add dokey --digitalocean "$DO_TEAM"
+says    "the user of a key for DigitalOcean does not change" "for DigitalOcean team" "$SK" key users dokey root
+says    "by root neither"                                  "for a DigitalOcean team" "$SK" admin key users dokey root
+refused "a team id that is none is not taken"              "$SK" admin key add dokey2 --digitalocean 1234
+says    "it is listed as for the team"                     "for DigitalOcean team $DO_TEAM" "$SK" key list
+refused "a token of another team is not taken for it"      sh -c "printf '%s\n' '$DO_TOKEN2' | '$SK' digitalocean add dokey"
+refused "nor one that DigitalOcean does not know"          sh -c "printf 'dop_v1_%064d\n' 0 | '$SK' digitalocean add dokey"
+printf '%s\n' "$DO_TOKEN" | "$SK" digitalocean add dokey >"$W/do-add.out" 2>&1 & ADD=$!
+until_ok 10 sh -c "'$SK' key list | grep -q '^key dokey  waiting'"
+works   "the approver confirms the key"                    tk confirm dokey
+if wait "$ADD"; then ok "the token is stored under it"; else bad "the token was not stored"; sed 's/^/          /' "$W/do-add.out"; fi
+says    "the person is told whose token it is"             "This API token is tester@example.com, team Testers (DigitalOcean team $DO_TEAM)" cat "$W/do-add.out"
+says    "and how to run doctl"                             "secondkey doctl" cat "$W/do-add.out"
+says    "and what it does not do"                          "secrets of their own" cat "$W/do-add.out"
+refused "the token is in no file of the agent's or the person's" grep -rqF -- "abababababab" "$AH" "$W/home"
+says    "key list says what the key keeps"                 "keeps an API token of tester@example.com, team Testers" "$SK" key list
+refused "the key is not offered to ssh"                    sh -c "SSH_AUTH_SOCK='$SECONDKEY_AGENT_SOCK' ssh-add -l | grep -q dokey"
+refused "ssh's configuration does not name the team"       grep -q "digitalocean-$DO_TEAM" "$W/home/ssh_config"
+says    "the first page says what it opens"                "Opens DigitalOcean team $DO_TEAM" page /
+unlock dokey --for 20m --reason "list the droplets"
+says    "the request on the phone is for DigitalOcean's API" "<b>DigitalOcean API</b> for team <b>$DO_TEAM</b>" page /
+says    "and says the program gets no token"               "The program gets no token" page /
+works   "the approver approves with the passkey"           tk approve "$ID"
+wait "$REQ_PID"
+says    "unlocked, doctl's call is answered by DigitalOcean" '"droplets": [{"id": 7, "name": "web"}]' ocean doctl compute droplet list
+refused "and doctl was never given the token"              grep -qF -- "abababababab" "$W/out"
+says    "the local agent made the call, with the token"    "GET /v2/droplets?page=1 known" cat "$W/do.log"
+says    "a call that changes something goes through with its body" '"name": "web2"' ocean digitalocean run dokey -- doctl create
+says    "as the program sent it"                           'POST /v2/droplets known {"name":"web2"}' cat "$W/do.log"
+# With SK_REAL_DOCTL=/path/to/doctl the real program is tried too; it is not installed by this script.
+if [ -n "${SK_REAL_DOCTL:-}" ]; then
+  mkdir -p "$W/realdo"; ln -sf "$SK_REAL_DOCTL" "$W/realdo/doctl"
+  says  "the real doctl lists the droplets through it"    '"name": "web"' env PATH="$W/realdo:$PATH" "$SK" doctl compute droplet list --output json
+  says  "and asked DigitalOcean as doctl does"            "GET /v2/droplets?page=1&per_page=200 known" cat "$W/do.log"
+  refused "doctl wrote the token nowhere"                 grep -rqF -- "abababababab" "$W/home"
+fi
+until_ok 5 grep -q "\"host\":\"digitalocean-$DO_TEAM\"" "$W/state/audit.log"
+says    "the audit log says the key was in use, for which team" "\"host\":\"digitalocean-$DO_TEAM\"" cat "$W/state/audit.log"
+prints  "once for the unlock, not once a call"             "1" grep -c "\"host\":\"digitalocean-$DO_TEAM\"" "$W/state/audit.log"
+works   "the key is locked"                                "$SK" lock dokey
+CALLS=$(grep -c . "$W/do.log")
+ocean doctl compute droplet list >"$W/do1.out" 2>&1 & A1=$!
+ID=; for _ in $(seq 50); do ID=$(pending_id); [ -n "$ID" ] && break; sleep 0.2; done
+says    "locked, doctl asks for an unlock by itself"       "A program called DigitalOcean's API" "$SK" admin pending
+works   "the approver denies it"                           tk deny "$ID"
+wait "$A1"
+refused "and nothing comes back"                           grep -q droplets "$W/do1.out"
+says    "doctl is told why, in SecondKey's words"          "SecondKey: " cat "$W/do1.out"
+prints  "after the lock DigitalOcean was not called again" "$CALLS" grep -c . "$W/do.log"
+works   "the token is forgotten on request"                "$SK" digitalocean remove dokey
+says    "and the key says it keeps none"                   "keeps no API token yet" "$SK" key list
+says    "with none kept no call is made"                   "keeps no DigitalOcean API token" ocean doctl compute droplet list
+works   "the key is deleted with no server to visit"       "$SK" key delete dokey
+works   "and taken out of the policy"                      "$SK" admin key remove dokey
 
 section "A key that signs files"
 works   "a key that signs files goes in the policy"        "$SK" admin key add relkey --sign e2e-release

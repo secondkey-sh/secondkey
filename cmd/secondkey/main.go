@@ -88,6 +88,15 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
   secondkey aws add [NAME]                         a key for an AWS account: keeps an IAM user's access key
                                                    encrypted to the chip; the aws command gets credentials
                                                    only while the key is unlocked (secondkey aws help)
+  secondkey azure add [NAME]                       a key for an Azure tenant: keeps your sign-in to Microsoft
+                                                   encrypted to the chip (secondkey azure help)
+  secondkey az ARGUMENTS...                        the az command, with tokens from SecondKey only while
+                                                   that key is unlocked; azure run -- COMMAND for other tools
+  secondkey digitalocean add [NAME]                a key for a DigitalOcean team: keeps an API token encrypted
+                                                   to the chip (secondkey digitalocean help)
+  secondkey doctl ARGUMENTS...                     the doctl command: the local agent makes its calls with the
+                                                   token, only while that key is unlocked; the command never
+                                                   gets the token; digitalocean run -- COMMAND for other tools
   secondkey sign add NAME --as NAMESPACE           a key that signs files and logs in nowhere
   secondkey sign file NAME FILE...                 sign files with it, as ssh-keygen -Y sign does: writes
                                                    FILE.sig, after you approve an unlock (secondkey sign help)
@@ -114,6 +123,9 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
                                                    test of each way
   secondkey notify telegram-chat < TOKEN-FILE      the chat id of whoever wrote to a Telegram bot,
                                                    for admin notify set telegram
+  secondkey activity [--key NAME] [--json]         what this Mac asked for and how each request ended,
+                                                   newest first, as the approval service recorded it;
+                                                   other Macs' requests are on the approval site
   secondkey approve-for list | add URL NAME | remove URL
                                                    let this Mac's Touch ID approve for a Mac that has
                                                    another broker
@@ -219,10 +231,20 @@ func main() {
 		err = cmdGit(args)
 	case "aws":
 		err = cmdAWS(args)
+	case "azure":
+		err = cmdAzure(args)
+	case "az":
+		err = cmdAz(args)
+	case "digitalocean":
+		err = cmdDigitalOcean(args)
+	case "doctl":
+		err = cmdDoctl(args)
 	case "sign":
 		err = cmdSign(args)
 	case "notify":
 		err = cmdNotify(args)
+	case "activity":
+		err = cmdActivity(args)
 	case "import":
 		err = cmdImport(args)
 	case "servers":
@@ -397,6 +419,8 @@ func cmdAdmin(args []string) error {
 	maxTTL := fs.Duration("max-ttl", 2*time.Hour, "key add, key times: the longest one unlock may last")
 	defaultTTL := fs.Duration("default-ttl", 0, "key add, key times: how long an unlock lasts when nobody asks for a time (key times: 0 takes it out)")
 	awsAccount := fs.String("aws", "", "key add: the key is for this AWS account (its twelve-digit number), not for servers")
+	azureTenant := fs.String("azure", "", "key add: the key is for this Azure tenant (its id), not for servers")
+	doTeam := fs.String("digitalocean", "", "key add: the key is for this DigitalOcean team (its id), not for servers")
 	signAs := fs.String("sign", "", "key add: the key signs files in this ssh-keygen namespace (secondkey-release), and logs in nowhere")
 	agentName := fs.String("agent", "", "key add, agent allow-from: the agent (needed only if the policy has several)")
 	planHash := fs.String("sha256", "", "key import: the plan's hash; a file with anything else in it is refused")
@@ -523,7 +547,7 @@ func cmdAdmin(args []string) error {
 			}
 		}
 		if sent == 0 {
-			return errors.New("no notification channel is configured: see [broker] notify in docs/spec-v1.md, or turn on notifications on the Passkeys page of SecondKey on your Home Screen")
+			return errors.New("no notification channel is configured: see [broker] notify in docs/spec-v1.md, or turn on notifications on the Notifications page of SecondKey on your Home Screen")
 		}
 	case "check-policy":
 		_, warn, err := policy.Load(p.policy)
@@ -640,8 +664,8 @@ func cmdAdmin(args []string) error {
 			if !wire.ValidSignNamespace(*signAs) {
 				return fmt.Errorf("--sign: %q is not a namespace this takes: letters, digits, dots, dashes and underscores, at most 59", *signAs)
 			}
-			if *servers != "" || *awsAccount != "" {
-				return errors.New("a key is for servers, for an AWS account or for signing files, and only one of them: give --servers, --aws or --sign")
+			if *servers != "" || *awsAccount != "" || *azureTenant != "" || *doTeam != "" {
+				return errors.New("a key is for servers, for a cloud account or for signing files, and only one of them: give --servers, --aws, --azure, --digitalocean or --sign")
 			}
 			ttl := *maxTTL
 			if !flagSet(fs, "max-ttl") {
@@ -656,6 +680,52 @@ func cmdAdmin(args []string) error {
 				return fmt.Errorf("the key is in the policy file, but the signer did not reload it: %w", err)
 			}
 			fmt.Printf("key %s added to the policy, to sign files as %s. Next, as yourself (not root): secondkey sign add %s --as %s\n", pos[1], *signAs, pos[1], *signAs)
+			return nil
+		}
+		if len(pos) == 2 && pos[0] == "add" && *doTeam != "" {
+			// A key for a DigitalOcean team: its one "server" is the team, its one user is digitalocean.
+			if !wire.ValidDigitalOceanTeam(*doTeam) {
+				return fmt.Errorf("--digitalocean: %q is not a team's id; it is small letters and digits in five groups, as secondkey digitalocean add shows it", *doTeam)
+			}
+			if *servers != "" || *awsAccount != "" || *azureTenant != "" {
+				return errors.New("a key is for servers or for one cloud account, and only one of them: give --servers, --aws, --azure or --digitalocean")
+			}
+			ttl := *maxTTL
+			if !flagSet(fs, "max-ttl") {
+				ttl = time.Hour
+			}
+			nk := policy.NewKey{Name: pos[1], Agent: *agentName, Users: []string{wire.DigitalOceanUser}, MaxTTL: ttl, DefaultTTL: *defaultTTL,
+				Servers: []policy.NewServer{{Name: wire.DigitalOceanServer(*doTeam), Address: wire.DigitalOceanAddress, Port: wire.DigitalOceanPort}}}
+			if err := policy.AddKey(p.policy, nk); err != nil {
+				return err
+			}
+			if err := rpc("reload", nil, nil); err != nil {
+				return fmt.Errorf("the key is in the policy file, but the signer did not reload it: %w", err)
+			}
+			fmt.Printf("key %s added to the policy, for DigitalOcean team %s. Next, as yourself (not root): secondkey digitalocean add %s\n", pos[1], *doTeam, pos[1])
+			return nil
+		}
+		if len(pos) == 2 && pos[0] == "add" && *azureTenant != "" {
+			// A key for an Azure tenant: its one "server" is the tenant, its one user is azure.
+			if !wire.ValidAzureTenant(*azureTenant) {
+				return fmt.Errorf("--azure: %q is not a tenant's id; it is small letters and digits in five groups, as secondkey azure add shows it", *azureTenant)
+			}
+			if *servers != "" || *awsAccount != "" {
+				return errors.New("a key is for servers, for an AWS account or for an Azure tenant, and only one of them: give --servers, --aws or --azure")
+			}
+			ttl := *maxTTL
+			if !flagSet(fs, "max-ttl") {
+				ttl = time.Hour
+			}
+			nk := policy.NewKey{Name: pos[1], Agent: *agentName, Users: []string{wire.AzureUser}, MaxTTL: ttl, DefaultTTL: *defaultTTL,
+				Servers: []policy.NewServer{{Name: wire.AzureServer(*azureTenant), Address: wire.AzureAddress, Port: wire.AzurePort}}}
+			if err := policy.AddKey(p.policy, nk); err != nil {
+				return err
+			}
+			if err := rpc("reload", nil, nil); err != nil {
+				return fmt.Errorf("the key is in the policy file, but the signer did not reload it: %w", err)
+			}
+			fmt.Printf("key %s added to the policy, for Azure tenant %s. Next, as yourself (not root): secondkey azure add %s\n", pos[1], *azureTenant, pos[1])
 			return nil
 		}
 		if len(pos) == 2 && pos[0] == "add" && *awsAccount != "" {
@@ -1349,7 +1419,7 @@ func printAgentKey(k client.AgentKey) {
 		state = "locked; request " + k.Pending + " is waiting for approval"
 	}
 	if k.Cloud != nil {
-		say("key %s  %s, for AWS account %s", k.Name, state, k.Cloud.Account)
+		say("key %s  %s, for %s %s", k.Name, state, wire.CloudWord(k.Cloud.Cloud), k.Cloud.Account)
 	} else if ns := k.Signs(); ns != nil {
 		say("key %s  %s, signs files as %s", k.Name, state, strings.Join(ns, ", "))
 	} else {
@@ -1376,6 +1446,14 @@ func printAgentKey(k client.AgentKey) {
 	}
 	// What this Mac keeps under a key for a cloud account, from its own record.
 	switch {
+	case k.Cloud != nil && k.Cloud.Cloud == wire.CloudDigitalOcean && k.Cloud.Stored:
+		say("    keeps an API token of %s\n", k.Cloud.Identity)
+	case k.Cloud != nil && k.Cloud.Cloud == wire.CloudDigitalOcean && k.Status != "missing":
+		say("    keeps no API token yet; give it one: secondkey digitalocean add %s\n", k.Name)
+	case k.Cloud != nil && k.Cloud.Cloud == wire.CloudAzure && k.Cloud.Stored:
+		say("    keeps the sign-in of %s\n", k.Cloud.Identity)
+	case k.Cloud != nil && k.Cloud.Cloud == wire.CloudAzure && k.Status != "missing":
+		say("    keeps no sign-in yet; sign in: secondkey azure signin %s\n", k.Name)
 	case k.Cloud != nil && k.Cloud.Stored && k.Cloud.Role != "":
 		say("    keeps the access key %s of %s, and acts as the role %s\n", k.Cloud.KeyID, k.Cloud.Identity, k.Cloud.Role)
 	case k.Cloud != nil && k.Cloud.Stored:
@@ -1467,6 +1545,20 @@ func cmdKey(args []string) error {
 		if keys, err := f.Sync(); err == nil {
 			if i := slices.IndexFunc(keys, func(k client.AgentKey) bool { return k.Name == name && k.Cloud != nil }); i >= 0 {
 				// Nothing of a key for a cloud account goes anywhere: its public key is of no use.
+				if keys[i].Cloud.Cloud == wire.CloudDigitalOcean {
+					if args[0] == "rotate" {
+						fmt.Fprintf(os.Stderr, "The API token the old key kept opened only with the old key, and is gone from this Mac.\n")
+					}
+					fmt.Fprintf(os.Stderr, "Then give it an API token: secondkey digitalocean add %s\n", name)
+					return nil
+				}
+				if keys[i].Cloud.Cloud == wire.CloudAzure {
+					if args[0] == "rotate" {
+						fmt.Fprintf(os.Stderr, "The sign-in the old key kept opened only with the old key, and is gone from this Mac.\n")
+					}
+					fmt.Fprintf(os.Stderr, "Then sign in to Microsoft: secondkey azure signin %s\n", name)
+					return nil
+				}
 				if args[0] == "rotate" {
 					fmt.Fprintf(os.Stderr, "The access key the old key kept opened only with the old key, and is gone from this Mac.\n")
 				}
@@ -1495,6 +1587,18 @@ func cmdKey(args []string) error {
 		i := slices.IndexFunc(keys, func(k client.AgentKey) bool { return k.Name == name })
 		if i < 0 || keys[i].PublicKey == "" {
 			return fmt.Errorf("this Mac has no key %q; see secondkey key list", name)
+		}
+		if c := keys[i].Cloud; c != nil && c.Cloud == wire.CloudDigitalOcean && c.Stored {
+			fmt.Printf("key %s is for DigitalOcean team %s and keeps an API token of %s. Whether DigitalOcean still takes it shows at its next unlock: nothing is asked of DigitalOcean while the key is locked.\n", name, c.Account, c.Identity)
+			return nil
+		} else if c != nil && c.Cloud == wire.CloudDigitalOcean {
+			return fmt.Errorf("key %s is for DigitalOcean team %s and keeps no API token yet; give it one: secondkey digitalocean add %s", name, c.Account, name)
+		}
+		if c := keys[i].Cloud; c != nil && c.Cloud == wire.CloudAzure && c.Stored {
+			fmt.Printf("key %s is for Azure tenant %s and keeps the sign-in of %s. Whether Microsoft still takes it shows at its next unlock: nothing is asked of Microsoft while the key is locked.\n", name, c.Account, c.Identity)
+			return nil
+		} else if c != nil && c.Cloud == wire.CloudAzure {
+			return fmt.Errorf("key %s is for Azure tenant %s and keeps no sign-in yet; sign in: secondkey azure signin %s", name, c.Account, name)
 		}
 		if c := keys[i].Cloud; c != nil && c.Stored {
 			fmt.Printf("key %s is for AWS account %s and keeps the access key %s of %s. Whether AWS still takes it shows at its next unlock: nothing is asked of AWS while the key is locked.\n", name, c.Account, c.KeyID, c.Identity)

@@ -80,6 +80,8 @@ enum Program {
                     lock.lock(); data.append(d); lock.unlock()
                 }
                 do { try p.run() } catch {
+                    // Nothing will be read: without this the handler, and what it holds, stays.
+                    pipe.fileHandleForReading.readabilityHandler = nil
                     cont.resume(returning: (false, error.localizedDescription))
                     return
                 }
@@ -103,12 +105,18 @@ enum Program {
 
     // Runs `secondkey ARGS` as you with its output and its errors apart: the output whole at the
     // end (JSON), the errors line by line as they come (progress).
-    static func runSplit(_ args: [String], socket: String, timeout: TimeInterval,
+    // endAtQuit: the command waits for a person (a sign-in in the browser) and is ended when
+    // the app quits, since nothing would hear its answer.
+    static func runSplit(_ args: [String], socket: String, timeout: TimeInterval, endAtQuit: Bool = false,
                          onErrLine: @escaping @Sendable (String) -> Void) async -> (ok: Bool, out: String, err: String) {
         guard FileManager.default.isExecutableFile(atPath: installed) else {
             return (false, "", ProvisionError.notInstalled.localizedDescription)
         }
-        return await withCheckedContinuation { cont in
+        // When the task that waits is cancelled the command is ended: a sign-in that waits for
+        // the browser would else run on for minutes after its sheet closed.
+        let running = RunningCommand()
+        return await withTaskCancellationHandler {
+          await withCheckedContinuation { cont in
             DispatchQueue.global().async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: installed)
@@ -141,9 +149,13 @@ enum Program {
                     lines.forEach(onErrLine)
                 }
                 do { try p.run() } catch {
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
                     cont.resume(returning: (false, "", error.localizedDescription))
                     return
                 }
+                running.started(p)
+                if endAtQuit { RunningCommand.endAtQuit(running) }
                 let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
                 p.waitUntilExit()
@@ -159,6 +171,9 @@ enum Program {
                 let errText = e.split(separator: "\n").filter { !$0.hasPrefix("progress ") }.joined(separator: "\n")
                 cont.resume(returning: (p.terminationStatus == 0, o, errText))
             }
+          }
+        } onCancel: {
+            running.stop()
         }
     }
 
@@ -182,7 +197,7 @@ enum ProvisionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notInstalled:
-            return "SecondKey is not installed in /Library/SecondKey. Run packaging/macos/setup.sh first."
+            return "SecondKey is not installed in /Library/SecondKey. Install it first."
         case .unsafeProgram(let p):
             return "\(p) is not owned by root alone, so the app will not run it as root. Reinstall SecondKey."
         case .badInput(let s): return s
@@ -214,6 +229,13 @@ extension Store {
         try asRoot(program, Program.adminScript(args, prompt: prompt, program: program))
     }
 
+    // Two steps of one action behind one dialog, so that a person is asked once: the second
+    // runs only if the first worked.
+    @discardableResult
+    func runAsAdmin(steps: [[String]], prompt: String, program: String = Program.installed) throws -> String {
+        try asRoot(program, Program.adminScript(steps: steps, prompt: prompt, program: program))
+    }
+
     // Writes an import plan to path and has `secondkey admin key import` add it to the policy, as an
     // administrator. The file is the person's, and any program of theirs can write another in its
     // place while the password is typed, so the command carries the hash of what was written here,
@@ -223,7 +245,7 @@ extension Store {
         do {
             try runAsAdmin(forThisAgent(["admin", "key", "import", path, "--sha256", sum]), prompt: prompt)
         } catch ProvisionError.failed(let said) where said.contains("not defined: -sha256") {
-            throw ProvisionError.failed("The SecondKey installed in /Library/SecondKey is older than this app, and nothing was changed. Install the new version first.")
+            throw ProvisionError.failed("The installed SecondKey is older than this app. Nothing was changed. Install the new version first.")
         }
     }
 
@@ -242,14 +264,22 @@ extension Store {
 extension Program {
     // The AppleScript that runs the program as root, once every word has passed the check.
     static func adminScript(_ args: [String], prompt: String, program: String = installed) throws -> String {
-        let all = [program] + args
-        for a in all where !Check.whole(a, "^[A-Za-z0-9._=:,/ -]+$") {
+        try adminScript(steps: [args], prompt: prompt, program: program)
+    }
+
+    // The same for several runs of the one program, each after the one before it worked. The
+    // words between them are this app's own; every word of a step passes the same check.
+    static func adminScript(steps: [[String]], prompt: String, program: String = installed) throws -> String {
+        guard !steps.isEmpty, steps.allSatisfy({ !$0.isEmpty }) else {
+            throw ProvisionError.badInput("The app will not run an empty command.")
+        }
+        for a in [program] + steps.flatMap({ $0 }) where !Check.whole(a, "^[A-Za-z0-9._=:,/ -]+$") {
             throw ProvisionError.badInput("The app will not run a command with \"\(a)\" in it.")
         }
         guard Check.whole(prompt, "^[A-Za-z0-9._=:,/ '-]+$") else {
             throw ProvisionError.badInput("The app will not show that text in the administrator dialog.")
         }
-        let shell = all.map { "'\($0)'" }.joined(separator: " ") + " 2>&1"
+        let shell = steps.map { ([program] + $0).map { "'\($0)'" }.joined(separator: " ") + " 2>&1" }.joined(separator: " && ")
         return "do shell script \"\(shell)\" with prompt \"\(prompt)\" with administrator privileges"
     }
 
@@ -279,7 +309,7 @@ extension Store {
         defer { busy.remove(name) }
         let r = await Program.run(["key", "create", name], socket: client.path, timeout: 60)
         if r.ok {
-            note(name, "Made in this Mac's Secure Enclave. Now confirm it with your passkey.", .done)
+            note(name, "Made in this Mac's Secure Enclave. Now confirm it with a passkey.", .done)
         } else {
             note(name, r.output, .problem)
         }
@@ -292,7 +322,7 @@ extension Store {
     func runOnServers(_ name: String, install: Bool, only: String? = nil) async {
         busy.insert(name)
         defer { busy.remove(name) }
-        outputs[name] = Output(text: install ? "Putting the key on its servers…" : "Asking its servers…", ok: true, running: true, commands: [])
+        outputs[name] = Output(text: install ? "Adding the key to its servers…" : "Checking its servers…", ok: true, running: true, commands: [])
         var commands: [[String]] = []
         if install, let k = keys.first(where: { $0.name == name }) {
             for h in k.hosts ?? [] where only == nil || h.name == only {
@@ -321,9 +351,11 @@ extension Store {
     // administrator: the installed `secondkey agent-admin`, which asks the local agent for that
     // one thing. step is one of three words of this app's own.
     func agentAdmin(_ step: String, _ name: String) throws {
+        // What the key keeps, in the dialog's words: an access key, or a sign-in.
+        let kept = keys.first { $0.name == name }?.cloudKind?.kept ?? CloudKind.aws.kept
         let prompts = ["delete": "SecondKey wants to delete the key \(name) from this Mac. It cannot be undone.",
                        "rotate": "SecondKey wants to replace the key \(name) with a new one. The old one is gone for good.",
-                       "forget-access-key": "SecondKey wants to forget the access key that \(name) keeps on this Mac."]
+                       "forget-access-key": "SecondKey wants to forget the \(kept) that \(name) keeps on this Mac."]
         guard let prompt = prompts[step] else { throw ProvisionError.badInput("\(step) is not an administrator's step.") }
         guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
         try runAsAdmin(["agent-admin", step, name], prompt: prompt)
@@ -333,7 +365,7 @@ extension Store {
     // when the agent says it is for one. nil when it is done, else what went wrong.
     func orAsAdmin(_ request: AgentRequest, _ step: String) async -> String? {
         let c = client
-        switch await Task.detached(operation: { Result { try c.call(request) } }).value {
+        switch await offPool({ Result { try c.call(request) } }) {
         case .failure(let e): return e.localizedDescription
         case .success(let rep):
             guard let said = rep.error, !said.isEmpty else { return nil }
@@ -347,7 +379,10 @@ extension Store {
     // line off, or checks access, with your own ssh first, and refuses when that ssh cannot
     // log in to a server, since SecondKey may be your only way in. For a key in use the command
     // stops before its last step (--prepare), which the administrator dialog then does.
-    func removeAction(_ name: String, _ args: [String], doing: String, forceLabel: String?, then: (() async -> Void)? = nil) async {
+    // alsoSettings, for a delete: the key leaves SecondKey's settings too, behind the same
+    // administrator dialog when the delete itself needs one.
+    func removeAction(_ name: String, _ args: [String], doing: String, forceLabel: String?, alsoSettings: Bool = false,
+                      then: (() async -> Void)? = nil) async {
         if args.starts(with: ["key", "rotate"]) { makingKeys([name]) }
         busy.insert(name)
         defer { busy.remove(name) }
@@ -360,16 +395,39 @@ extension Store {
                                commands: [args], kind: .remove,
                                force: refusedForAccess ? args + ["--force"] : nil,
                                forceLabel: refusedForAccess ? forceLabel : nil)
+        if r.ok, step == "delete", alsoSettings {
+            do {
+                guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
+                try runAsAdmin(steps: [["agent-admin", "delete", name], ["admin", "key", "remove", name]],
+                               prompt: "SecondKey wants to delete the key \(name) from this Mac and remove its settings. It cannot be undone.")
+            } catch {
+                await refresh()
+                // The first step may have worked and the second not: say which it is.
+                let gone = keys.first { $0.name == name }.map { $0.status == "missing" } ?? true
+                let said: String
+                if case ProvisionError.cancelled = error { said = Store.notFinished(key, "delete", error) }
+                else if gone { said = error.localizedDescription + " The key \(name) was deleted, but its settings are still here. Remove them with Remove Key… on its page." }
+                else { said = Store.notFinished(key, "delete", error) }
+                outputs[name] = Output(text: (r.output.isEmpty ? "" : r.output + "\n\n") + said, ok: false, running: false, commands: [], kind: .remove)
+                return
+            }
+            outputs[name] = nil
+            selection = keys.first { $0.name != name }?.name ?? Pane.passkeys
+            await refresh()
+            return
+        }
         if r.ok, let step {
             do {
                 try agentAdmin(step, name)
-                outputs[name]?.text = (r.output.isEmpty ? "" : r.output + "\n\n") + (step == "delete" ? "Deleted from this Mac and the broker." : "Replaced with a new key.")
+                outputs[name]?.text = (r.output.isEmpty ? "" : r.output + "\n\n") + (step == "delete" ? "The key was deleted." : "Replaced with a new key.")
             } catch {
                 outputs[name] = Output(text: (r.output.isEmpty ? "" : r.output + "\n\n") + Store.notFinished(key, step, error), ok: false, running: false, commands: [], kind: .remove)
                 await refresh()
                 return
             }
         }
+        // A key not in use is deleted with no administrator; its settings still take one.
+        if r.ok, step == nil, alsoSettings { removeFromPolicy(name) }
         if r.ok, let then { await then() }
         await refresh()
     }
@@ -381,8 +439,8 @@ extension Store {
         if case ProvisionError.cancelled = error { said = "Cancelled." }
         guard let key else { return said }
         if step == "delete" && key.status != "unconfirmed" && !key.noServers && !key.isGit {
-            return said + " The key \(key.name) is not deleted, but its line is already off its servers, so it opens nothing there. "
-                + "Delete it again to finish, or put it back with Put the key on its servers."
+            return said + " The key \(key.name) is not deleted, but it is already off its servers and cannot log in there. "
+                + "Delete it again to finish, or click Install on Servers to restore it."
         }
         return said + " The key \(key.name) is as it was."
     }
@@ -392,7 +450,7 @@ extension Store {
         do {
             guard Check.name(name) else { throw ProvisionError.badInput("\(name) is not a key name.") }
             try runAsAdmin(["admin", "key", "remove", name],
-                           prompt: "SecondKey wants to remove the key \(name) from its policy.")
+                           prompt: "SecondKey wants to remove the key \(name) and its settings.")
         } catch {
             note(name, error.localizedDescription, .problem)
             return
@@ -450,7 +508,8 @@ enum SSHConfig {
 }
 
 struct Output: Equatable {
-    enum Kind { case servers, remove }
+    // server: taking one server out of the key or moving it, shown with the key's servers.
+    enum Kind { case servers, remove, server }
     var text: String
     var ok: Bool
     var running: Bool
@@ -511,8 +570,8 @@ struct OutputBox: View {
             .background(.background, in: RoundedRectangle(cornerRadius: 6))
             if !out.running, out.force != nil || out.forceServer != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Your own ssh could not log in to a server. If SecondKey is your only way into it, going on locks you out. "
-                        + "Add a key of your own there first, or use Terminal if the server needs a password.",
+                    Label("Your own ssh could not log in to a server. If SecondKey is the only way in, continuing locks you out. "
+                        + "Add your own key there first, or use Terminal if the server asks for a password.",
                         systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
                     HStack {
@@ -522,21 +581,21 @@ struct OutputBox: View {
                                 store.note(key, error.localizedDescription, .problem)
                             }
                         }
-                        Button(out.forceLabel ?? "Go on anyway", role: .destructive) {
+                        Button(out.forceLabel ?? "Continue Anyway", role: .destructive) {
                             if let server = out.forceServer, let to = out.forceMoveTo, let k = store.keys.first(where: { $0.name == key }) {
                                 Task { await store.moveServer(k, server, to: to, force: true) }
                             } else if let server = out.forceServer, let k = store.keys.first(where: { $0.name == key }) {
                                 Task { await store.removeServer(k, server, force: true) }
                             } else if let f = out.force {
-                                Task { await store.removeAction(key, f, doing: "Going on…", forceLabel: nil) }
+                                Task { await store.removeAction(key, f, doing: "Continuing…", forceLabel: nil) }
                             }
                         }
                     }
                 }
             } else if !out.running && !out.ok && !out.commands.isEmpty {
                 HStack {
-                    Text("A server that needs a password, or that ssh has not seen before, has to be answered in Terminal.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("A server that asks for a password, or that ssh has not connected to before, needs an answer in Terminal.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Open in Terminal") {
                         do { try Program.openInTerminal(out.commands) } catch {
@@ -559,48 +618,32 @@ struct KeyActions: View {
     var body: some View {
         Panel(title: key.status == "missing" ? "Remove" : "Replace or remove") {
             if key.status == "missing" {
-                Text("The key is only in the policy: nothing of it is in the chip or on a server. Removing it asks for an administrator.")
+                Text("This key was never created on this Mac and is on no server.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
+                    AdminNote()
                     Spacer()
-                    Button("Remove from the policy…", role: .destructive) { ask.what = .policy }
+                    Button("Remove Key…", role: .destructive) { ask.what = .policy }
                 }
             } else if store.removalGuarded == nil {
                 ProgressView().controlSize(.small)
             } else if store.removalGuarded == false {
-                UpdateOffer(reason: "The SecondKey installed in /Library/SecondKey is older than this app: its delete does not take "
-                    + "the key off the servers or check that you keep a way in. Install the new version first.")
+                UpdateOffer(reason: "The installed SecondKey is older than this app and cannot safely delete or replace keys. "
+                    + "Install the new version first.")
             } else {
-                Text(key.isCloud
-                     ? "Nothing of this key is on a server. Deleting or rotating it removes the access key it keeps from this Mac. "
-                       + "The access key still works at AWS until you delete it in the IAM console."
-                     : key.isSign
-                     ? "Nothing of this key is on a server. Deleting or rotating it ends the key: nothing new can be signed with it. "
-                       + "What it signed still checks wherever its line is kept, until that line is taken out. After Rotate, "
-                       + "whoever checks the signatures needs the new key's line."
-                     : key.isGit
-                     ? "SecondKey cannot take the key off your account at the git host: it says where to do it yourself. "
-                       + "Until you do, the site still accepts the key, though only this Mac's chip can use it."
-                     : "Each of these logs in to the key's servers with your own ssh first. If it cannot, it stops, "
-                       + "so that you do not lock yourself out of a server only SecondKey opens.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // What each action does, and what it leaves elsewhere, is said in its question.
                 HStack {
                     if key.status == "ready" && key.isGit {
-                        Button("Where to remove it") {
+                        Button("Where to Remove It") {
                             Task {
                                 await store.removeAction(key.name, ["key", "uninstall", key.name],
-                                                         doing: "Finding where the key is on your account…", forceLabel: nil)
+                                                         doing: "Finding the key on the account…", forceLabel: nil)
                             }
                         }
-                        .help("Says where to take the key off your account, and whether the site still accepts it")
+                        .help("Shows where to remove the key from the account, and whether the git host still accepts it")
                     } else if key.status == "ready" && !key.noServers {
-                        Button("Take it off the servers") {
-                            Task {
-                                await store.removeAction(key.name, ["key", "uninstall", key.name],
-                                                         doing: "Taking this Mac's line off its servers…", forceLabel: nil)
-                            }
-                        }
-                        .help("Removes this Mac's line for the key; other people's lines stay")
+                        Button("Remove from Servers…") { ask.what = .uninstall }
+                        .help("Removes this key from its servers. Other keys on the servers stay")
                     }
                     Spacer()
                     Button("Rotate…") { ask.what = .rotate }
@@ -615,17 +658,24 @@ struct KeyActions: View {
                             titleVisibility: .visible) {
             switch ask.what {
             case .delete:
-                Button("Delete, and remove it from the policy", role: .destructive) { delete(fromPolicy: true) }
-                Button("Delete the key only", role: .destructive) { delete(fromPolicy: false) }
+                Button("Delete Key and Its Settings", role: .destructive) { delete(fromPolicy: true) }
+                Button("Delete Key Only", role: .destructive) { delete(fromPolicy: false) }
             case .rotate:
                 Button("Rotate") {
                     Task {
-                        await store.removeAction(key.name, ["key", "rotate", key.name], doing: "Checking your own access, then making a new key…",
-                                                 forceLabel: "Rotate anyway")
+                        await store.removeAction(key.name, ["key", "rotate", key.name], doing: "Checking ssh access, then making a new key…",
+                                                 forceLabel: "Rotate Anyway")
                     }
                 }
             case .policy:
-                Button("Remove from the policy", role: .destructive) { store.removeFromPolicy(key.name) }
+                Button("Remove", role: .destructive) { store.removeFromPolicy(key.name) }
+            case .uninstall:
+                Button("Remove from Servers", role: .destructive) {
+                    Task {
+                        await store.removeAction(key.name, ["key", "uninstall", key.name],
+                                                 doing: "Removing the key from its servers…", forceLabel: nil)
+                    }
+                }
             case nil: EmptyView()
             }
             Button("Cancel", role: .cancel) {}
@@ -634,38 +684,55 @@ struct KeyActions: View {
         }
     }
 
-    private var servers: String { key.hostNames.joined(separator: ", ") }
 
-    // A key in use is deleted or replaced only for an administrator; one not confirmed yet is not.
-    private var adminFor: String { key.needsAdmin == true ? " This asks for an administrator." : "" }
-    private var policyToo: String {
-        key.needsAdmin == true ? "This asks for an administrator, and so does removing it from the policy as well."
-            : "Removing it from the policy as well asks for an administrator."
-    }
 
     private var title: String {
         switch ask.what {
         case .delete: return "Delete the key \(key.name)?"
         case .rotate: return "Replace the key \(key.name) with a new one?"
-        case .policy: return "Remove \(key.name) from the policy?"
+        case .policy: return "Remove \(key.name)?"
+        case .uninstall: return "Remove \(key.name) from its servers?"
         case nil: return ""
         }
     }
 
-    private var message: String {
-        switch ask.what {
+    private var message: String { KeyActions.message(ask.what, key: key) }
+
+    // What a key leaves behind elsewhere when it goes from this Mac, by what it is for.
+    static func left(_ key: AgentKey) -> String {
+        key.isAzure ? "Its stored sign-in is removed from this Mac. Microsoft accepts the sign-in until it ends or is signed out. "
+            : key.isDigitalOcean ? "Its stored API token is removed from this Mac. The token still works at DigitalOcean until it is deleted in the control panel. "
+            : key.isCloud ? "Its stored access key is removed from this Mac. The access key still works at AWS until it is deleted in the IAM console. "
+            : key.isGit ? "SecondKey cannot remove the key from the account at the git host. The git host accepts it until it is removed there, though only this Mac can use it. "
+            : ""
+    }
+
+    // The question before each action: what it does, and what it does not undo.
+    static func message(_ what: AskState.What?, key: AgentKey) -> String {
+        let servers = key.hostNames.joined(separator: ", ")
+        let adminFor = key.needsAdmin == true ? " " + AdminNote.words : ""
+        let policyToo = key.needsAdmin == true ? AdminNote.words : "Deleting its settings as well requires an administrator password."
+        let elsewhere = key.isCloud || key.isGit
+        switch what {
         case .delete where key.isSign:
-            return "The key is deleted from the chip and the broker; it cannot be undone. What it signed still checks wherever its line is kept. " + policyToo
+            return "The key is deleted permanently. Existing signatures still verify wherever its public key is trusted. " + policyToo
         case .rotate where key.isSign:
-            return "The old key stops working at once, and nothing new can be signed with it. You confirm the new one with your passkey, "
-                + "then give its line to whoever checks the signatures." + adminFor
+            return "The old key stops working immediately and can sign nothing new. The new key is then confirmed with a passkey, "
+                + "and its public key goes to whoever verifies the signatures." + adminFor
+        case .delete where elsewhere:
+            return "The key is deleted permanently. " + left(key) + policyToo
+        case .rotate where elsewhere:
+            return "The old key stops working immediately. " + left(key) + "The new key is then confirmed with a passkey." + adminFor
         case .delete:
-            return "Its line comes off \(servers) first, with your own ssh. Then the key is deleted from the chip and the broker; it cannot be undone. " + policyToo
+            return "The key is first removed from \(servers) using your own ssh, then deleted permanently. "
+                + "If your own ssh cannot log in, it stops. " + policyToo
         case .rotate:
-            return "The old key stops working at once. You confirm the new one with your passkey, then put it on \(servers) with your own ssh, "
-                + "which is checked first." + adminFor
+            return "The old key stops working immediately. The new key is then confirmed with a passkey and added to \(servers) with your own ssh. "
+                + "ssh access is checked first." + adminFor
         case .policy:
-            return "Nothing of the key is in the chip or on a server. This asks for an administrator."
+            return "This key was never created on this Mac and is on no server. " + AdminNote.words
+        case .uninstall:
+            return "The key's line is removed from \(servers) using your own ssh. Other keys on the servers stay, and this key stays on this Mac."
         case nil: return ""
         }
     }
@@ -673,15 +740,64 @@ struct KeyActions: View {
     private func delete(fromPolicy: Bool) {
         let name = key.name
         Task {
-            await store.removeAction(name, ["key", "delete", name], doing: "Taking the key's line off its servers, then deleting it…",
-                                     forceLabel: "Delete anyway") {
-                if fromPolicy { await MainActor.run { store.removeFromPolicy(name) } }
-            }
+            await store.removeAction(name, ["key", "delete", name], doing: "Removing the key from its servers, then deleting it…",
+                                     forceLabel: "Delete Anyway", alsoSettings: fromPolicy)
         }
     }
 }
 
 final class AskState: ObservableObject {
-    enum What { case delete, rotate, policy }
+    enum What { case delete, rotate, policy, uninstall }
     @Published var what: What?
+}
+
+// A command that runs for a task which may be cancelled: ended when it is, also if that comes
+// before the command has started.
+final class RunningCommand: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var stopped = false
+
+    func started(_ p: Process) {
+        lock.lock()
+        process = p
+        let end = stopped
+        lock.unlock()
+        if end, p.isRunning { p.terminate() }
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        let p = process
+        lock.unlock()
+        if let p, p.isRunning { p.terminate() }
+    }
+
+    // The commands to end when the app quits: only ones this app started and that wait for a
+    // person. Held weakly, so one that ended is gone from here with its task.
+    private static let quitLock = NSLock()
+    private static var atQuit: [() -> RunningCommand?] = []
+    private static var watching = false
+
+    static func endAtQuit(_ c: RunningCommand) {
+        quitLock.lock()
+        atQuit = atQuit.filter { $0() != nil } + [{ [weak c] in c }]
+        let first = !watching
+        watching = true
+        quitLock.unlock()
+        guard first else { return }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            stopAtQuit()
+        }
+    }
+
+    // What quitting does; apart so that a test can do it without quitting.
+    static func stopAtQuit() {
+        quitLock.lock()
+        let all = atQuit.compactMap { $0() }
+        atQuit = []
+        quitLock.unlock()
+        all.forEach { $0.stop() }
+    }
 }

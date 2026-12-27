@@ -33,7 +33,7 @@ func asService(a *KeyAgent) {
 // kernel would give is made up.
 func callAs(t *testing.T, a *KeyAgent, uid uint32, in *AgentRequest) *AgentReply {
 	t.Helper()
-	side := a.connFor(uid, os.Getpid())
+	side := a.connFor(uid, os.Getpid(), peerToken{})
 	if side == nil {
 		return nil
 	}
@@ -146,7 +146,7 @@ func TestAnAgentRunFromHomeAsksNoAdministrator(t *testing.T) {
 	a, b, _ := testAgent(t)
 	a.allowed = map[uint32]bool{uint32(os.Getuid()): true}
 	brokerCalls(b, "ready")
-	if a.connFor(0, os.Getpid()) != nil {
+	if a.connFor(0, os.Getpid(), peerToken{}) != nil {
 		t.Error("root got in, though nothing here is left to it")
 	}
 	if rep := callAs(t, a, uint32(os.Getuid()), &AgentRequest{Op: "key.delete", Key: "fleet"}); rep.Status != "deleted" {
@@ -165,7 +165,7 @@ func TestRootGetsNothingFromTheAgentButTheseThreeOperations(t *testing.T) {
 			t.Errorf("%s for root: %+v", op, rep)
 		}
 	}
-	side := a.connFor(0, os.Getpid())
+	side := a.connFor(0, os.Getpid(), peerToken{})
 	if keys, err := side.List(); err == nil || keys != nil {
 		t.Error("root is shown the keys")
 	}
@@ -176,7 +176,7 @@ func TestRootGetsNothingFromTheAgentButTheseThreeOperations(t *testing.T) {
 	if _, err := side.SignWithFlags(own, []byte("x"), 0); err != errAdminConn {
 		t.Errorf("root asked for a signature: %v", err)
 	}
-	if a.connFor(personUID+1, os.Getpid()) != nil {
+	if a.connFor(personUID+1, os.Getpid(), peerToken{}) != nil {
 		t.Error("another account got in")
 	}
 }

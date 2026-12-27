@@ -40,7 +40,8 @@ func openOnlyText(name string, on bool) string {
 func untilLockedText(name string, on bool) string {
 	if on {
 		return "key " + name + ": an unlock a program asks for stays until you lock it, for at most " + shortDuration(wire.UntilLockedLongest) +
-			", for that app or terminal session only; an unlock for any program still ends within " + shortDuration(wire.AnyProgramLongest)
+			", for that app or terminal session only; an unlock for any program ends within " + shortDuration(wire.AnyProgramLongest) +
+			" unless it is asked for longer (`secondkey unlock " + name + " --scope any --for 168h`, or Unlock… in the app)"
 	}
 	return "key " + name + ": each unlock ends after its time"
 }
@@ -238,7 +239,8 @@ func keyUntilLocked(f *client.Front, args []string) error {
 	_, _ = f.Sync()
 	if on {
 		fmt.Printf("The next unlock of %s is the first that stays; one already unlocked keeps its time. "+
-			"Anything that runs in the app or terminal it is unlocked for can use the key until you lock it: secondkey lock %s\n", name, name)
+			"Anything that runs in the app or terminal it is unlocked for can use the key until you lock it: secondkey lock %s\n"+
+			"For every program it stays only when asked: secondkey unlock %s --scope any --for 168h\n", name, name, name)
 	} else if k.Unlocked {
 		fmt.Printf("%s stays unlocked for the time already approved. To lock it now: secondkey lock %s\n", name, name)
 	}
@@ -250,7 +252,7 @@ func keyUntilLocked(f *client.Front, args []string) error {
 func fixedUsersErr(k *client.AgentKey) error {
 	switch {
 	case k.Cloud != nil:
-		return fmt.Errorf("key %s is for AWS account %s: its one user is %s, and that does not change", k.Name, k.Cloud.Account, wire.AWSUser)
+		return fmt.Errorf("key %s is for %s %s: its one user is %s, and that does not change", k.Name, wire.CloudWord(k.Cloud.Cloud), k.Cloud.Account, wire.CloudUser(k.Cloud.Cloud))
 	case k.Signs() != nil:
 		return fmt.Errorf("key %s signs files: its one user is %s, and that does not change", k.Name, wire.SignUser)
 	case wire.GitUsers(k.Users):
@@ -586,7 +588,7 @@ func moveRefusal(fk, tk *client.AgentKey, from, server, to string, toGiven bool)
 	case fk.Signs() != nil:
 		return fmt.Errorf("key %s signs files, and %s is what it signs as, not a server. A new key for it: secondkey sign add NAME --as NAMESPACE", from, server)
 	case fk.Cloud != nil || wire.GitUsers(fk.Users):
-		return fmt.Errorf("key %s is for git hosts or an AWS account, which keep their key. To replace it: secondkey key rotate %s", from, from)
+		return fmt.Errorf("key %s is for git hosts or a cloud account, which keep their key. To replace it: secondkey key rotate %s", from, from)
 	case len(fk.Hosts) == 1 && tk == nil:
 		return fmt.Errorf("%s is the only server of key %s. To give it a new key, replace the key itself: secondkey key rotate %s. "+
 			"To put it on a key you have, and delete %s: --to KEY", server, from, from, from)
@@ -601,7 +603,7 @@ func moveRefusal(fk, tk *client.AgentKey, from, server, to string, toGiven bool)
 	case !toGiven:
 		return fmt.Errorf("there is already a key called %s. To move %s to it: --to %s; for a new key, give it another name with --to", to, server, to)
 	case tk.Cloud != nil || tk.Signs() != nil || wire.GitUsers(tk.Users):
-		return fmt.Errorf("key %s is for git hosts, an AWS account or signing files, and takes no servers; name another key with --to", to)
+		return fmt.Errorf("key %s is for git hosts, a cloud account or signing files, and takes no servers; name another key with --to", to)
 	case tk.ByLabel:
 		return fmt.Errorf("key %s names its servers by label in the policy; give %s that label in the policy file by hand", to, server)
 	case hasServer(tk, server):

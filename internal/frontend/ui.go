@@ -46,6 +46,8 @@ func newUI(socket string, cfg *settings) *ui {
 		"plural":     plural,
 		"shorter":    shorter,
 		"upto":       upto,
+		"openUsual":  openUsual,
+		"longUnlock": longUnlock,
 		"human":      humanText,
 		"code":       wire.KeyCode,
 		"rfc":        func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
@@ -67,6 +69,7 @@ func newUI(socket string, cfg *settings) *ui {
 		"cloudText": wire.CloudOfText,
 		"cloudKey":  wire.CloudOfKey,
 		"cloudRow":  cloudRow,
+		"cloudWord": wire.CloudWord,
 		// A key that signs files, from its user and the names of its servers (wire/signing.go):
 		// signText reads an approval's signed text, signKey a key's, signRow a row of Servers.
 		"signText":       wire.SignOfText,
@@ -97,7 +100,7 @@ func newUI(socket string, cfg *settings) *ui {
 		// against newer pages.
 		"asset": func(name string) string { return "/assets/" + name + "?v=" + assetVersion },
 	}
-	for _, name := range []string{"signin", "enrol", "home", "hosts", "passkeys", "passkey_add", "activity"} {
+	for _, name := range []string{"signin", "enrol", "home", "hosts", "passkeys", "notifications", "passkey_add", "activity"} {
 		u.pages[name] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(files, "templates/layout.html", "templates/"+name+".html"))
 	}
@@ -126,8 +129,8 @@ func usersWords(user string) string {
 // opens says what a key opens: "3 servers as root", or each server with its users where they
 // differ.
 func opens(hosts []wire.HostAddr, users []string) string {
-	if wire.CloudOfKey(users, hosts) != "" {
-		return "AWS account " + accounts(strings.Split(hostNames(hosts), ", "))
+	if cloud := wire.CloudOfKey(users, hosts); cloud != "" {
+		return wire.CloudWord(cloud) + " " + accounts(strings.Split(hostNames(hosts), ", "))
 	}
 	if wire.SignOfKey(users, hosts) {
 		return "signing files as " + namespaces(strings.Split(hostNames(hosts), ", "))
@@ -191,6 +194,12 @@ func storyBrief(s wire.Story) string {
 			names, noun = namespaces(s.Limited), "name"
 		case wire.CloudOfText(s.User, s.Hosts) != "":
 			names, noun = accounts(s.Limited), "account"
+			switch wire.CloudOfText(s.User, s.Hosts) {
+			case wire.CloudAzure:
+				noun = "tenant"
+			case wire.CloudDigitalOcean:
+				noun = "team"
+			}
 		}
 		if len(s.Limited) > 3 {
 			names = strconv.Itoa(len(s.Limited))
@@ -223,6 +232,10 @@ func onlyFor(s wire.Story) string {
 	switch {
 	case wire.SignOfText(s.User, s.Hosts):
 		return fmt.Sprintf("Approved to sign as %s only, of %s asked", namespaces(s.Limited), plural(len(s.Hosts), "name"))
+	case wire.CloudOfText(s.User, s.Hosts) == wire.CloudDigitalOcean:
+		return fmt.Sprintf("Approved for DigitalOcean team %s only, of %s asked", accounts(s.Limited), plural(len(s.Hosts), "team"))
+	case wire.CloudOfText(s.User, s.Hosts) == wire.CloudAzure:
+		return fmt.Sprintf("Approved for Azure tenant %s only, of %s asked", accounts(s.Limited), plural(len(s.Hosts), "tenant"))
 	case wire.CloudOfText(s.User, s.Hosts) != "":
 		return fmt.Sprintf("Approved for AWS account %s only, of %s asked", accounts(s.Limited), plural(len(s.Hosts), "account"))
 	}
@@ -301,22 +314,33 @@ func hostNames(hosts []wire.HostAddr) string {
 	return strings.Join(names, ", ")
 }
 
-// accounts is the account numbers of a cloud key's servers, for a person.
+// accounts is the account numbers, or the tenants' ids, of a cloud key's servers, for a person.
 func accounts(servers []string) string {
 	out := make([]string, 0, len(servers))
 	for _, s := range servers {
-		if a := wire.AWSAccount(s); a != "" {
+		if a := wire.CloudAccount(s); a != "" {
 			out = append(out, a)
 		}
 	}
 	return strings.Join(out, ", ")
 }
 
-// cloudRow says whether a row of the Servers page is an account at a cloud: its name is one,
-// and every key that opens it does so as a cloud's user.
-func cloudRow(name string, as []wire.UIHostAs) bool {
-	return wire.AWSAccount(name) != "" && len(as) > 0 &&
-		!slices.ContainsFunc(as, func(a wire.UIHostAs) bool { return a.User != wire.AWSUser })
+// cloudRow says which cloud a row of the Servers page is an account at, or "": its name is an
+// account's, and every key that opens it does so as that cloud's user.
+func cloudRow(name string, as []wire.UIHostAs) string {
+	cloud := wire.CloudAWS
+	switch {
+	case wire.AzureTenant(name) != "":
+		cloud = wire.CloudAzure
+	case wire.DigitalOceanTeam(name) != "":
+		cloud = wire.CloudDigitalOcean
+	case wire.AWSAccount(name) == "":
+		return ""
+	}
+	if len(as) == 0 || slices.ContainsFunc(as, func(a wire.UIHostAs) bool { return a.User != wire.CloudUser(cloud) }) {
+		return ""
+	}
+	return cloud
 }
 
 // namespaces is what a signing key's servers stand for, for a person.
@@ -342,13 +366,13 @@ func refusedWhy(code string) string {
 	case wire.RefusedNoList:
 		return "The Mac has no list of passkeys it accepts yet. At the Mac, run: sudo secondkey trust add"
 	case wire.RefusedNoProof:
-		return "The broker sent the Mac no passkey signature to check."
+		return "The Mac was sent no passkey signature to check."
 	case wire.RefusedUnknown:
 		return "The approval was signed by a passkey the Mac does not accept. If it is yours, run at the Mac: sudo secondkey trust add. If not, somebody else approved this."
 	case wire.RefusedSignature:
-		return "The passkey signature the broker sent did not check. Unless the approval page moved to a new address, treat this as a sign that the broker was tampered with."
+		return "The passkey signature the Mac was sent did not check. Unless the approval site moved to a new address, treat this as a sign that the approval service was tampered with."
 	case wire.RefusedOther:
-		return "The signature was for a different request, key or machine than the one the Mac asked about. Treat this as a sign that the broker was tampered with."
+		return "The signature was for a different request, key or machine than the one the Mac asked about. Treat this as a sign that the approval service was tampered with."
 	case wire.RefusedMore:
 		return "The approval was for longer, or for more servers, than the Mac asked for."
 	case wire.RefusedStale:
@@ -433,6 +457,22 @@ func shorter(requested string) []option {
 // upto lists the durations an approver may open access for under a limit: four at most, the
 // limit and the key's usual time among them. The usual time is picked first; with none, an hour
 // when the limit allows it.
+// openUsual is the time the pages' own unlock starts at: the key's usual time, or for a key
+// that stays unlocked until it is locked, a day. Such an unlock is for any program, so the
+// longest time is there to pick and never picked already.
+func openUsual(untilLocked bool, usualTTL string) string {
+	if untilLocked {
+		return wire.AnyProgramLongest.String()
+	}
+	return usualTTL
+}
+
+// longUnlock says whether an unlock is one that stays until it is locked: longer than any
+// unlock that ends by its time. One of the same key asked or picked shorter does not read so.
+func longUnlock(since, ends time.Time) bool {
+	return ends.Sub(since) > wire.AnyProgramLongest
+}
+
 func upto(maxTTL string, usualTTL ...string) []option {
 	max, err := time.ParseDuration(maxTTL)
 	if err != nil {
@@ -528,6 +568,7 @@ func (u *ui) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", u.page("home", "Home"))
 	mux.HandleFunc("GET /hosts", u.page("hosts", "Servers"))
 	mux.HandleFunc("GET /passkeys", u.page("passkeys", "Passkeys"))
+	mux.HandleFunc("GET /notifications", u.page("notifications", "Notifications"))
 	mux.HandleFunc("GET /passkeys/add/{token}", u.passkeyAdd)
 	mux.HandleFunc("GET /activity", u.page("activity", "Activity"))
 	// The first page replaced these two; links in old notifications still land.
@@ -620,7 +661,7 @@ func (u *ui) call(ctx context.Context, op string, in *wire.UIRequest, out any) (
 	defer cancel()
 	resp, err := signerd.Call(ctx, u.socket, &wire.RPCRequest{Op: "ui", Args: map[string]string{"op": op}, Payload: payload})
 	if err != nil {
-		return 503, "the signer is not reachable"
+		return 503, "The approval service is not responding. Try again in a moment."
 	}
 	if resp.Status >= 400 {
 		var eb wire.ErrorBody
@@ -629,7 +670,7 @@ func (u *ui) call(ctx context.Context, op string, in *wire.UIRequest, out any) (
 	}
 	if out != nil {
 		if err := json.Unmarshal(resp.Body, out); err != nil {
-			return 502, "bad reply from the signer"
+			return 502, "The approval service gave an answer that could not be read."
 		}
 	}
 	return resp.Status, ""
@@ -660,7 +701,8 @@ func (u *ui) page(name, title string) http.HandlerFunc {
 			status, msg = u.call(r.Context(), "hosts", in, &v)
 			data["V"], data["Approver"], data["Pending"], data["State"] = v, v.Approver, v.Pending, v.State
 			data["Summary"] = hostSummary(v.Hosts)
-		case "passkeys":
+		case "passkeys", "notifications":
+			// Notifications is a page of its own, drawn from what the signer says of the passkeys.
 			var v wire.UIPasskeys
 			status, msg = u.call(r.Context(), "passkeys", in, &v)
 			data["V"], data["Approver"], data["Pending"] = v, v.Approver, v.Pending
@@ -689,7 +731,7 @@ func (u *ui) page(name, title string) http.HandlerFunc {
 func hostSummary(hosts []wire.UIHost) map[string]int {
 	out := map[string]int{"total": len(hosts), "installed": 0, "refused": 0, "unreachable": 0, "unchecked": 0}
 	for _, h := range hosts {
-		if cloudRow(h.Name, h.As) || signRow(h.Name, h.As) {
+		if cloudRow(h.Name, h.As) != "" || signRow(h.Name, h.As) {
 			out["total"]-- // an account at a cloud, or what a key signs as, is not a server, and is never checked
 			continue
 		}

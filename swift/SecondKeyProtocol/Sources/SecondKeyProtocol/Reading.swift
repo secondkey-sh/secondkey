@@ -96,6 +96,9 @@ public struct PhoneKey: Decodable, Equatable, Identifiable {
 /// the answer, to wait for a change of it. Keys and names of the wrong shape are left out.
 public struct PhoneKeys: Decodable, Equatable {
     public var keys: [PhoneKey]
+    /// How many keys of the answer are left out: of a shape or a state this version does not
+    /// know. The app says so, where it would otherwise say there are no keys.
+    public var unread: Int
     public var names: [String: String]
     public var have: String
 
@@ -103,7 +106,9 @@ public struct PhoneKeys: Decodable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        keys = (try c.decodeIfPresent([PhoneKey].self, forKey: .keys) ?? []).filter(\.wellFormed)
+        let all = try c.decodeIfPresent([Lossy<PhoneKey>].self, forKey: .keys) ?? []
+        keys = all.compactMap(\.value).filter(\.wellFormed)
+        unread = all.count - keys.count
         names = (try c.decodeIfPresent([String: String].self, forKey: .names) ?? [:]).filter { Shape.name($0.key) && Shape.label($0.value) }
         have = try c.decodeIfPresent(String.self, forKey: .have) ?? ""
     }

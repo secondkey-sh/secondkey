@@ -4,6 +4,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -172,6 +173,12 @@ func Open(home string) (*Client, error) {
 
 // call makes one signed API call. out may be nil.
 func (c *Client) call(method, path string, in, out any) (int, error) {
+	return c.callWithin(0, method, path, in, out)
+}
+
+// callWithin is call that gives up after wait, where a caller cannot wait as long as a held
+// call may take. No wait: the client's own time.
+func (c *Client) callWithin(wait time.Duration, method, path string, in, out any) (int, error) {
 	var body []byte
 	if in != nil {
 		var err error
@@ -191,7 +198,13 @@ func (c *Client) call(method, path string, in, out any) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequest(method, c.Cfg.Broker+path, bytes.NewReader(body))
+	ctx := context.Background()
+	if wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Cfg.Broker+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}

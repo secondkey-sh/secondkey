@@ -182,8 +182,8 @@ type Key struct {
 }
 
 // Longest is the longest one unlock of the key may last: max_ttl, or for a key that stays
-// unlocked until it is locked, wire.UntilLockedLongest. An unlock for any program lasts at most
-// wire.AnyProgramLongest whatever this says (OpenLongest).
+// unlocked until it is locked, wire.UntilLockedLongest. An unlock for any program of a key that
+// does not stay unlocked lasts at most wire.AnyProgramLongest whatever this says (OpenLongest).
 func (k *Key) Longest() time.Duration {
 	if k.UntilLocked {
 		return wire.UntilLockedLongest
@@ -201,8 +201,14 @@ func (k *Key) Usual() time.Duration {
 }
 
 // OpenLongest is the longest unlock for any program, such as one opened on the approval pages:
-// never more than wire.AnyProgramLongest, even for a key that stays unlocked until it is locked.
+// never more than wire.AnyProgramLongest, except for a key that stays unlocked until it is
+// locked, which may do so for any program too when that time is asked for. With no time asked
+// such an unlock still ends within wire.AnyProgramLongest: the widest unlock is never the
+// longest by itself.
 func (k *Key) OpenLongest() time.Duration {
+	if k.UntilLocked {
+		return wire.UntilLockedLongest
+	}
 	return min(k.Longest(), wire.AnyProgramLongest)
 }
 

@@ -124,6 +124,7 @@ func (c *Core) approvalsLocked(approver string) wire.ApprovalList {
 	}
 	sort.Slice(out.Requests, func(i, j int) bool { return out.Requests[i].Request.ID < out.Requests[j].Request.ID })
 	out.Keys = c.macKeysLocked(approver, t)
+	out.Times = wire.ShorterSteps()
 	for _, a := range c.pol.Agents {
 		if n := c.st.Names[a.Name]; n != "" && a.Name != approver {
 			if out.Names == nil {

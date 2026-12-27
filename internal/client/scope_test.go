@@ -400,19 +400,18 @@ func TestAProgramNamedAfterItsVersionIsNamedByItsFolder(t *testing.T) {
 	}
 }
 
-func TestAnUnlockForAnyProgramEndsWithinADayWhateverWasSigned(t *testing.T) {
+func TestAnUnlockEndsWithinSevenDaysWhateverWasSigned(t *testing.T) {
 	week := wire.UntilLockedLongest
-	if got := unlockLeft(week, week, nil); got != wire.AnyProgramLongest {
-		t.Errorf("a week signed for any program lasts %s here, want %s", got, wire.AnyProgramLongest)
+	if got := unlockLeft(week, week); got != week {
+		t.Errorf("a week signed lasts %s here, want a week", got)
 	}
-	app := &anchor{pid: 1, scope: ScopeApp, label: "T3 Code"}
-	if got := unlockLeft(week, week, app); got != week {
-		t.Errorf("a week signed for one app lasts %s here, want a week", got)
+	if got := unlockLeft(30*24*time.Hour, 30*24*time.Hour); got != week {
+		t.Errorf("a month signed lasts %s here, want a week", got)
 	}
-	if got := unlockLeft(time.Hour, week, app); got != time.Hour {
+	if got := unlockLeft(time.Hour, week); got != time.Hour {
 		t.Errorf("the broker's shorter time is not kept: %s", got)
 	}
-	if got := unlockLeft(week, 2*time.Hour, app); got != 2*time.Hour {
+	if got := unlockLeft(week, 2*time.Hour); got != 2*time.Hour {
 		t.Errorf("the signed time is not kept: %s", got)
 	}
 }

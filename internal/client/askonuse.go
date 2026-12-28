@@ -121,7 +121,7 @@ func (a *KeyAgent) askOnUse(m *KeyMeta, from []proc) error {
 	select {
 	case <-ask.done:
 	case <-time.After(askWait):
-		return fmt.Errorf("secondkey: key %s is locked; the request to unlock it for %s still waits for you. Approve it on your phone or with Touch ID, then try again", m.Name, who.label)
+		return fmt.Errorf("secondkey: key %s is locked; the request to unlock it for %s still waits for you. Approve it, then try again", m.Name, who.label)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

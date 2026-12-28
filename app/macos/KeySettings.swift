@@ -219,7 +219,7 @@ struct OpenOnlySheet: View {
                  ? "Nothing on this Mac can request the key, including AI agents, ssh, git, aws, az, doctl and Touch ID. "
                    + "It is unlocked on the approval site, for the servers and time chosen there."
                  : "A program that needs the key requests an unlock. The request shows the servers, users and time, "
-                   + "and is approved on the phone or with Touch ID.")
+                   + "and is approved with a passkey, with Touch ID or in the iPhone app.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack {

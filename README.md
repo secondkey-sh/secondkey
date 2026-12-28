@@ -1,7 +1,8 @@
 # SecondKey
 
-Phone-approved SSH access for AI agents. An AI agent gets to use SSH only while a person has
-approved it with a passkey on their phone, through a small self-hosted broker that the agent
+SSH access for AI agents that a person approves. An AI agent gets to use SSH only while a
+person has approved it: with a passkey on their phone or their Mac, with Touch ID on a Mac, or
+with Face ID in the iPhone app. Approvals go through a small self-hosted broker that the agent
 cannot reach around. The part of the broker that faces the network holds no secret.
 
 There are two ways the agent gets access. Both use the same broker, passkeys, policy file and
@@ -12,8 +13,8 @@ audit log.
 | What the agent machine holds | An SSH key in the Mac's Secure Enclave that cannot be copied, and half of the password the chip needs to use it; the broker keeps the other half | Nothing that lasts: a five-minute certificate while a grant is live |
 | What an approval does | Releases the broker's half to the Mac for a set time | Lets the broker sign certificates for a set time, or for one exact command |
 | Host setup | One line in `authorized_keys` | `sshd` trusts the broker's CA |
-| Works with | Anything that accepts an SSH key: Linux, appliances, Git hosting | Hosts with OpenSSH certificate support |
-| Scope of one approval | Every host the key is installed on | Chosen hosts, or one command run at most once per host |
+| Works with | Anything that accepts an SSH key: Linux, appliances, Git hosting. A key can also keep the credentials of an AWS account, an Azure tenant or a DigitalOcean team, or sign files | Hosts with OpenSSH certificate support |
+| Scope of one approval | All of the key's hosts, or only some of them | Chosen hosts, or one command run at most once per host |
 | Agent machine | A Mac with a Secure Enclave | Any |
 
 > **Status: prototype.** SecondKey has not had a security review. Do not use it on production
@@ -31,10 +32,15 @@ available under the Apache License 2.0. See [License](#license).
 You need:
 
 - A Mac with Apple silicon
-- An iPhone with Face ID and the [ntfy](https://ntfy.sh) app, for approvals
-- [Tailscale](https://tailscale.com) on the Mac and the iPhone, signed in to the same tailnet,
-  with HTTPS certificates turned on
-- A Linux server you can already reach over SSH with your usual key
+- A server you can already reach over SSH with your usual key, a Linux server for example
+- To approve on your phone: an iPhone with Face ID, and [Tailscale](https://tailscale.com) on
+  the Mac and the iPhone, signed in to the same tailnet, with HTTPS certificates turned on.
+  Without them, or with `--local-only`, the set-up is for this Mac only: the approval site on
+  `localhost`, a passkey made in Safari on the Mac, and approvals there with Touch ID. No phone
+  and no Tailscale are needed for that
+- Optional, to be told that a request waits: the [ntfy](https://ntfy.sh) app or Telegram. A
+  phone with the approval site on its Home Screen, and the iPhone app, are notified without
+  either
 
 In Terminal:
 
@@ -45,15 +51,16 @@ sudo /Library/SecondKey/setup.sh
 
 The first command downloads the newest package, checks it is signed with the SecondKey release
 key, and installs it (it asks for your password). Run it again to upgrade. The second sets up
-the broker and the local agent on this Mac, enrols your iPhone's passkey from a QR code, makes
-a first key in the Mac's chip and puts it on your server. Then:
+the broker and the local agent on this Mac, makes your passkey with you (on the iPhone from a
+QR code, or in Safari on the Mac), makes a first key in the Mac's chip and puts it on your
+server. Then:
 
 ```
-secondkey ssh web1                                  # asks your phone, then connects
+secondkey ssh web1                                  # asks you to approve, then connects
 claude mcp add --scope user secondkey -- secondkey mcp   # let Claude Code ask too
 ```
 
-The [quickstart](https://secondkey.secondstack.ai) has every step and what to do when one fails. To
+The [quickstart](https://secondkey.secondstack.ai/quickstart.html) has every step and what to do when one fails. To
 build from source instead, see [Prototype](#prototype).
 
 ## The iPhone app
@@ -62,14 +69,13 @@ The SecondKey iPhone app approves an unlock with Face ID, with no web page and n
 prompt, and works with Tailscale off on the phone. It is one more way to approve, beside your
 passkeys and a Mac's Touch ID.
 
-It is in testing on TestFlight and not in the App Store. To get it:
+It is in the App Store:
+[SecondKey](https://apps.apple.com/us/app/secondkey-secrets-for-agents/id6849417520). A new build
+gets there only after Apple's review, so the app in the store can be a build behind what is
+described here. To use it:
 
-1. Subscribe to
-   [the iPhone app testing issue](https://github.com/secondkey-sh/secondkey/issues/1). The
-   TestFlight link is posted there once Apple has reviewed the build. You send nothing: no
-   email and no Apple ID.
-2. Install SecondKey 0.11.0 or later on the Mac, with a passkey enrolled. The iPhone needs
-   iOS 17 or later.
+1. Install the app. The iPhone needs iOS 17 or later.
+2. Install SecondKey 0.11.0 or later on the Mac, with a passkey enrolled.
 3. Pair: `sudo secondkey admin phone add NAME` on the Mac, scan the code in the app, compare all
    five groups of the codes, and tap **Allow with Passkey** on the Passkeys page.
 4. If you keep keys only with your passkeys, run `secondkey phone ready` on the Mac: it asks a
@@ -108,8 +114,7 @@ site needs the Mac's network or Tailscale on the phone; the app's own calls work
 the app, the site need not be on the phone's Home Screen. The Home Screen way remains for a
 phone without the app, an Android phone for example.
 
-Problems and questions go in a new issue, not in that one, so that it stays quiet for those
-who wait for the link. The app is not open source. What it speaks and signs is: see
+Problems and questions go in a new issue. The app is not open source. What it speaks and signs is: see
 [Approving on an iPhone with Face ID](docs/enclave-keys.md#approving-on-an-iphone-with-face-id).
 
 ## Documentation
@@ -182,9 +187,10 @@ that puts the programs and the set-up script in `/Library/SecondKey` and the men
 `/Applications`; installing a newer one over a running set-up upgrades both in place.
 
 `packaging/macos/setup.sh` installs the broker and the local agent as three services under their
-own hidden accounts, publishes the pages on your tailnet, shows a QR code in the terminal to enrol
-your phone's passkey, has the agent make a first key in the chip, and waits while you confirm it
-with that passkey, on the phone or in Safari on the Mac. `add-phone` enrols another passkey the same way; the Passkeys page can also add one,
+own hidden accounts, publishes the pages on your tailnet (or, for this Mac only, on `localhost`),
+shows a QR code and a link in the terminal to make your passkey, has the agent make a first key
+in the chip, and waits while you confirm it with that passkey, on the phone or in Safari on the
+Mac. For this Mac only it proposes no notification: the menu bar shows a waiting request. `add-passkey` enrols another passkey the same way (`add-phone` is the same command); the Passkeys page can also add one,
 with a code from `sudo secondkey admin approver code NAME` and a passkey signature. To keep the broker on another
 machine instead, `packaging/macos/service.sh` installs only the local agent. A quickstart and set-up
 instructions for an AI agent are in `site/` (published at https://secondkey.secondstack.ai).
@@ -433,7 +439,7 @@ from the Mac's console. A notification's link opens the request it is about.
   certificates share the marker.
 - The **MCP server** (`secondkey mcp`), built on the official Go SDK.
 - **Approving on an iPhone with Face ID** (the broker's and the Mac's side; the app itself is
-  in testing, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
+  in the App Store, see [The iPhone app](#the-iphone-app)): `sudo secondkey admin phone add NAME` shows a code for the SecondKey iPhone
   app to scan. The phone counts once you compared its code at the Mac, a passkey allowed its keys
   on the Passkeys page, and the Mac put them on its own list. It then approves a waiting unlock
   as asked, or for a shorter time, or on fewer of the servers asked, and can deny one, with Face

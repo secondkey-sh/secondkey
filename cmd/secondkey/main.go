@@ -38,7 +38,7 @@ import (
 // version is set when a release is built (packaging/macos/build-pkg.sh).
 var version = "dev"
 
-const usage = `secondkey: phone-approved SSH access for AI agents (prototype)
+const usage = `secondkey: keys for AI agents that work only while you approve (prototype)
 
 On the agent machine:
   secondkey agent-init --broker URL --name NAME    create the enrolment key
@@ -46,7 +46,7 @@ On the agent machine:
                     [--command CMD [--repeat]]     a command runs at most once per host unless --repeat
   secondkey ssh [--for 30m] [--reason TEXT] [ssh options] HOST [COMMAND...]
                                                    ssh; if HOST's key is locked, first asks for an
-                                                   unlock of HOST only and waits for the phone
+                                                   unlock of HOST only and waits for your approval
   secondkey status                                 live grants and pending requests
   secondkey name ["Office Mac" | --clear]          show or set what this Mac is called on your other
                                                    Macs and in its app; its name in the policy stays
@@ -75,16 +75,16 @@ Enclave keys (a long-lived SSH key in this Mac's Secure Enclave, usable only whi
   secondkey key move-server FROM SERVER [--to KEY] [--via H] [--force]
                                                    give SERVER a new key of its own (or KEY): FROM's
                                                    line comes off it with your own ssh, the policy
-                                                   changes (with sudo), you confirm the new key on
-                                                   your phone, its line goes on; run again to go on
+                                                   changes (with sudo), you confirm the new key with
+                                                   a passkey, its line goes on; run again to go on
   secondkey key install NAME [SERVER] [--via H]   put the key on its servers over your own ssh (no
                                                    sudo); --via: reach the server as ssh H, else
                                                    the name ~/.ssh/config gives its address
   secondkey key uninstall NAME [SERVER] [--via H] take this Mac's line for the key off its servers
   secondkey import [--config FILE] [--each]        bring servers from your ssh config into
-                                                   SecondKey: keys, policy, phone, servers
+                                                   SecondKey: keys, policy, passkey, servers
   secondkey git add github|gitlab|ADDRESS[:PORT]   a key for pushing to and pulling from a git host:
-                                                   policy, phone, then you paste it into the site
+                                                   policy, passkey, then you paste it into the site
   secondkey aws add [NAME]                         a key for an AWS account: keeps an IAM user's access key
                                                    encrypted to the chip; the aws command gets credentials
                                                    only while the key is unlocked (secondkey aws help)

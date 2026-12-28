@@ -44,10 +44,10 @@ struct ConfirmGuide: View {
                         .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if let site = store.site {
+                    if let site = store.site, let words = ConfirmGuide.phoneWords(site: site) {
                         VStack(alignment: .leading, spacing: 6) {
                             QRCode(text: site + "/", side: 84)
-                            Text(ConfirmGuide.phoneWords(site: site))
+                            Text(words)
                                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(width: 150, alignment: .leading)
@@ -77,16 +77,24 @@ struct ConfirmGuide: View {
         + "Scan the code Safari shows with the iPhone's camera, then approve with Face ID. "
         + "The iPhone needs Bluetooth and an internet connection, but not Tailscale."
 
-    // The site on localhost is for this Mac alone: the phone cannot open it, Tailscale or not.
-    static func phoneWords(site: String) -> String {
-        if isLocal(site) { return "Or scan this with an iPhone's camera to confirm there." }
-        return "Or scan this with an iPhone's camera to confirm there. The iPhone needs Tailscale for this."
+    // What is said beside the code that leads a phone to the site. The site on localhost is
+    // for this Mac alone: no phone opens it, Tailscale or not, so there is no code and nothing
+    // is said. Elsewhere the site is on the tailnet, which the iPhone must be on.
+    static func phoneWords(site: String) -> String? {
+        if isLocal(site) { return nil }
+        return "Or scan this with an iPhone's camera to confirm there, with Tailscale on."
     }
 
     static func isLocal(_ site: String) -> Bool {
         guard let h = URLComponents(string: site)?.host?.lowercased() else { return false }
         return h == "localhost" || h.hasSuffix(".localhost") || h == "127.0.0.1" || h == "::1" || h == "[::1]"
     }
+}
+
+extension Store {
+    // Whether the approval site is on this Mac only (localhost): no phone opens it, so nothing
+    // here sends a person to one for it.
+    var siteOnThisMac: Bool { site.map(ConfirmGuide.isLocal) ?? false }
 }
 
 @MainActor

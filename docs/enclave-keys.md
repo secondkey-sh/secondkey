@@ -138,8 +138,9 @@ shows the request and one touch approves it, as 1Password does. It is off until 
 row. The app makes two new keys in the Secure Enclave that the chip uses only after Touch
 ID, with the fingers enrolled now, and shows a short code: one signs approvals, the other (the
 box key) opens copies of password halves (see below). It hands both to the local agent, which
-offers them to the broker. Then, on your phone, open the **Passkeys** page: it shows
-"Touch ID on the Mac" with a code. If it is the code the app shows, tap **Allow with Passkey**.
+offers them to the broker. Then open the **Passkeys** page of the approval site, on your phone
+or in Safari on the Mac (**Open Approval Site** in the sheet): it shows
+"Touch ID on the Mac" with a code. If it is the code the app shows, choose **Allow with Passkey**.
 Nothing approves with the key until then.
 
 Your passkey signs a text that names the agent and both whole keys. The signer keeps that
@@ -177,8 +178,8 @@ only for the time asked or one of those shorter times, and a new one takes back 
 so a touch over the old time's text approves nothing. The local agent, at the unlock, refuses a
 text for longer than its request asked, whoever approved. If fetching the new text fails, the
 window says so and waits for no finger until you pick a time again or click **Try Again**.
-**Deny** withdraws the request. **Leave for the Phone**, or closing
-the window, leaves it waiting. macOS stops waiting for a finger after a while, or when the
+**Deny** withdraws the request. **Leave Waiting**, or closing
+the window, leaves it waiting for the approval site or the iPhone app. macOS stops waiting for a finger after a while, or when the
 window loses the keyboard; the window then says so, and waits again on **Try Again** or when
 clicked. The picture of another Mac is a guess from its name, which is all
 this Mac knows of it; the name under it is what counts. The menu and the key's page also have a
@@ -284,8 +285,8 @@ from before it said any is offered eight hours at most, which is all it would ac
 work the same way: a new text from the signer
 for the time picked, which the approving Mac's agent checks against the request the broker
 showed, and which the Mac that asked refuses if it is for longer than it asked. Fewer servers
-is for the phone here too. **Leave for
-\<that Mac\> or your phone** leaves the request waiting; only the Mac that asked can withdraw it.
+is for the phone here too. **Leave Waiting** leaves the request waiting; only the Mac that
+asked can withdraw it.
 
 **The phone waits for this Mac too.** While its app says you are at the approving Mac (see
 "Where you are"), the phone is notified of a request this Mac can approve only if it still waits
@@ -321,7 +322,7 @@ there: add them at that Mac, or in its ssh config first.
 **Keys kept only with your passkeys.** At each change of halves, the Mac that asks locks one
 more copy of the broker's half to the box key of each Mac on its list. So such a key needs your
 phone, or its own Mac's Touch ID, once after the other Mac was added; until then the menu there
-says the request waits for the phone. On an approval the approving Mac's chip works out, under
+says to approve with a passkey once. On an approval the approving Mac's chip works out, under
 the same touch, what its agent needs to make the key of one copy: the copy for the Mac and the
 SSH key the window names. That key opens no other copy. The agent locks it to the request's
 one-time key before it sends it, and the chip's own answer does not leave the Mac. The broker
@@ -383,10 +384,9 @@ approved the first unlock of a key just handed to the passkeys. The Keys tab was
 (package 0.10.1.14, app build 14); whether it read them through the relay on Cloudflare or
 straight to the Mac is not known. Reading the Activity and locking a key with a tap are tested
 here against the software phone and the relay's code in Node; neither has been seen on a real
-iPhone yet, nor through the relay on Cloudflare. The app is not in the App Store. It is in testing on TestFlight, and Apple has not
-yet reviewed a build for testers outside the author's team: the
-[README](../README.md#the-iphone-app) says how to get it when that is done. Until then there is
-no phone to pair but the author's.
+iPhone yet, nor through the relay on Cloudflare. The app is in the
+[App Store](https://apps.apple.com/us/app/secondkey-secrets-for-agents/id6849417520), which can
+be a build behind what is described here: see the [README](../README.md#the-iphone-app).
 
 **The app is not open source.** What it speaks and what it signs are open: the sealed frames
 (`internal/channel`), the calls (`internal/wire/phone.go`), and the Swift package the app is
@@ -804,7 +804,7 @@ settings show and test the same.
   you already have. Then you get a link that works once. The same command then asks you to
   compare the new passkey's code, which is what lets the Mac unlock on its approvals. Removing
   one signs out whoever used it. The console (`sudo secondkey admin approver add NAME`, or
-  `setup.sh add-phone`) remains for the first passkey and for when all are lost.
+  `setup.sh add-passkey`) remains for the first passkey and for when all are lost.
 - **The Notifications page**, a tab of its own on the approval site, lets the site notify the phone
   itself once it is on the Home Screen (Safari, Share, Add to Home Screen). A tap on such a
   notification opens the site's own app, where a link from ntfy opens Safari. Turning it on
@@ -1793,8 +1793,9 @@ over a running set-up replaces the programs and restarts the services.
 
 The script asks a few questions and then:
 
-1. Works out the address your phone will use. With Tailscale running, the pages are published on
-   your tailnet over HTTPS, which passkeys need.
+1. Works out where you approve. With Tailscale running, the pages are published on your tailnet
+   over HTTPS, which a passkey on a phone needs. Without it, or with `--local-only`, they are
+   on `localhost`, for a passkey made in Safari on the Mac.
 2. Creates three hidden accounts (`_secondkey`, `_secondkey_signer`, `_secondkey_web`) and
    installs the programs, owned by root.
 3. Writes the policy: you as the approver, this Mac as the agent, a first key and its hosts.
@@ -1809,15 +1810,17 @@ The script asks a few questions and then:
    the code in Safari on the Mac.
 7. Prints the one line to add to your hosts.
 
-Later: `sudo packaging/macos/setup.sh add-phone` enrols another passkey from the terminal (or use
+Later: `sudo packaging/macos/setup.sh add-passkey` enrols another passkey from the terminal (or use
 the Passkeys page with a code from `sudo secondkey admin approver code NAME`); both end by
 asking you to compare the new passkey's code, which puts it on the Mac's list. `add-key` adds a further key named by you, with its servers, and puts it on them over SSH,
 `remove-key NAME` takes one away again (both through `secondkey admin key add|remove`),
 `notify ntfy|telegram|none` changes
-how the phone is told about a request (ntfy: a new topic to enter in the app, and a test message),
+how you are told that a request waits (ntfy: a new topic to enter in the app, and a test message),
 Without Tailscale the set-up stops at its first step and offers to check again, to work on
-this Mac only (`--local-only`: the approval site on `localhost`, approved with Touch ID), or to
-quit. A Mac-only set-up with no passkey yet moves to the tailnet when it is run again with
+this Mac only (the approval site on `localhost`, approved with Touch ID), or to
+quit. With `--local-only` a new set-up is for this Mac only and asks nothing there, also when
+Tailscale is ready. On this Mac only it proposes `none` for the notifications: the menu bar
+shows a waiting request, and the link in a notification would open on the Mac, not on a phone. A Mac-only set-up with no passkey yet moves to the tailnet when it is run again with
 Tailscale on; once it has passkeys, which are tied to the address, moving needs `purge`.
 `status` shows what is running, `remove` stops it and keeps your keys, `purge` removes everything on the Mac, including `~/.secondkey`, the Tailscale address, the `Include` line in `~/.ssh/config` and the MCP server; the passkey on the phone and the ntfy topic are left to you. The policy is
 `/Library/SecondKey/etc/policy.toml`; after editing it run `sudo secondkey admin reload`.
@@ -2089,7 +2092,8 @@ every build.
   offers to use a passkey from another device and shows a code to scan with the iPhone's camera;
   the iPhone then needs Bluetooth and the internet, not Tailscale (see "Which passkeys can do it"
   for what was and was not tried). A smaller QR code still opens the site on the iPhone, which
-  needs Tailscale for it. The link is built only from this Mac's own site address (http or https)
+  needs Tailscale for it; with the approval site on this Mac only (`localhost`) the guide shows
+  no QR code, since no phone reaches that address. The link is built only from this Mac's own site address (http or https)
   and a key name the app checks, and opens in Safari, or the default browser when there is no
   Safari. For ten minutes after **Open in Safari** the app reads the status every 3 seconds; when
   the key is confirmed the guide says "Confirmed. It can now be unlocked." and the window comes

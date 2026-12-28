@@ -90,3 +90,12 @@ main var { font: 600 0.92em var(--mono); font-style: normal; color: var(--accent
 .foot { display: flex; flex-wrap: wrap; gap: 6px 18px; max-width: 1120px; margin: 0 auto; padding: 24px 24px 40px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
 .foot a { color: var(--muted); text-decoration: none; }
 .foot a:hover { color: var(--fg); }
+
+/* Pictures of the apps: on a light card, so they read in dark too */
+.shot { margin: 8px 0 24px; }
+.shot img { display: block; width: var(--w, 100%); max-width: 100%; height: auto; background: #fff; border: 1px solid var(--border); border-radius: 10px; }
+.shot figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+.shot.phones { display: flex; flex-wrap: wrap; gap: 16px; }
+.shot.phones a { flex: 0 1 280px; min-width: 0; }
+.shot.phones img { width: 100%; border-radius: 22px; }
+.shot.phones figcaption { flex: 1 0 100%; margin-top: 0; }

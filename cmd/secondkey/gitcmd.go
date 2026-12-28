@@ -25,8 +25,8 @@ import (
 const gitUsage = `usage: secondkey git add github|gitlab|ADDRESS[:PORT] [--key NAME]
 
 Makes a key in this Mac's chip for pushing to and pulling from a git host, as git: GitHub,
-GitLab, or a host of your own. The steps: the policy (with sudo, once), the key (confirmed on
-your phone), then you paste its public key into the site's settings, and SecondKey checks the
+GitLab, or a host of your own. The steps: the policy (with sudo, once), the key (confirmed with
+your passkey), then you paste its public key into the site's settings, and SecondKey checks the
 site accepts it. From then on git to that host goes through SecondKey and needs an unlock.
 Your own entry for the host in ~/.ssh/config, if there is one, is renamed NAME-old.`
 

@@ -24,8 +24,8 @@ const signUsage = `usage: secondkey sign add NAME --as NAMESPACE
 
 add makes a key in this Mac's chip that signs files and logs in nowhere. NAMESPACE is what the
 signatures are for, as in ssh-keygen -Y sign -n NAMESPACE: a signature made for one namespace
-does not check for another. The steps: the policy (with sudo, once), the key (confirmed on your
-phone).
+does not check for another. The steps: the policy (with sudo, once), the key (confirmed with your
+passkey).
 
 file signs each FILE and writes FILE.sig beside it, in ssh-keygen's format. A locked key asks
 you to approve an unlock first, for this terminal tab or agent, and waits. It stays unlocked
@@ -246,7 +246,7 @@ func signFiles(f *client.Front, name, as, dur, reason, scope string, files []str
 		return fmt.Errorf("key %s waits for you to confirm it with your passkey on the approval site's first page", k.Name)
 	case k.Covers(server):
 	case k.WaitingHere() != "":
-		return fmt.Errorf("request %s to unlock key %s is already waiting. Approve or deny it on your phone, then run this again", k.WaitingHere(), k.Name)
+		return fmt.Errorf("request %s to unlock key %s is already waiting. Approve or deny it, then run this again", k.WaitingHere(), k.Name)
 	default:
 		if err := unlockToSign(f, k, as, dur, reason, scope, files); err != nil {
 			return err

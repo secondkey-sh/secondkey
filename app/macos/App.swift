@@ -299,7 +299,7 @@ struct MenuOtherRow: View {
                 } else if let p = request.program, !p.isEmpty {
                     Text(p).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(p)
                 }
-                Text(request.ready ? Words.waiting : Words.phoneFirst)
+                Text(request.ready ? Words.waiting : Words.passkeyFirst)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -379,8 +379,8 @@ enum Words {
     // KeyTimes ("Until locked, up to 7 days").
     static let stays = "Stays unlocked"
     // A waiting request that Touch ID cannot take yet: a key kept only with passkeys gets Touch
-    // ID's copy at its next approval on the phone.
-    static let phoneFirst = "Approve on the phone. After that, Touch ID can approve this key."
+    // ID's copy at its next approval with a passkey, on the phone or on this Mac.
+    static let passkeyFirst = "Approve with a passkey once. After that, Touch ID can approve this key."
 }
 
 // The time an unlock has left, in words: "1:59:30 left", or "Stays unlocked" for one that
@@ -561,6 +561,19 @@ struct SidebarLabel: View {
     var badge: Int?
     var alert = false
 
+#if PROBE
+    // DRAWING TOOL ONLY (-D PROBE, .claude/skills/app-ui): a picture drawn offscreen does not
+    // blend the sidebar's glass, which leaves these words nearly black on dark there. The app's
+    // window shows them bright; a picture is given that as fixed colours. No build of the app
+    // has these lines.
+    @Environment(\.colorScheme) private var scheme
+    private var words: Color { scheme == .dark ? Color.white.opacity(0.88) : Color.primary }
+    private var count: Color { scheme == .dark ? Color.white.opacity(0.5) : Color.secondary }
+#else
+    private var words: Color { .primary }
+    private var count: Color { .secondary }
+#endif
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).frame(width: 18).foregroundStyle(lit ? Color.white : Color.accentColor)
@@ -571,13 +584,13 @@ struct SidebarLabel: View {
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(lit ? Color.white : Color(nsColor: .systemOrange)))
             } else if let badge {
-                Text("\(badge)").font(.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : .secondary)
+                Text("\(badge)").font(.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : count)
             } else if alert {
                 Circle().fill(lit ? Color.white : Color(nsColor: .systemOrange)).frame(width: 7, height: 7)
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 6)
-        .foregroundStyle(lit ? Color.white : Color.primary)
+        .foregroundStyle(lit ? Color.white : words)
         .background(lit ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: Look.inner, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -741,10 +754,10 @@ struct KeyPane: View {
             if key.isPending {
                 Panel(title: "Waiting requests") {
                     Text(store.touchIDCan(key)
-                         ? "Approve here with Touch ID, or on the phone."
+                         ? "Approve here with Touch ID, or on the approval site."
                          : store.touchID?.allowed == true
-                         ? Words.phoneFirst
-                         : "Approve on the phone.")
+                         ? Words.passkeyFirst
+                         : "Approve on the approval site.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                     ForEach(key.allWaiting) { w in
                         HStack {
@@ -870,7 +883,7 @@ struct KeyPane: View {
     // unlock is under Details.
     static func lockedWords(_ key: AgentKey, touchIDOn: Bool) -> String {
         var lines: [String] = []
-        if touchIDOn && key.touchId == "next" { lines.append("Touch ID can approve this key after its next approval on the phone.") }
+        if touchIDOn && key.touchId == "next" { lines.append("Touch ID can approve this key after its next approval with a passkey.") }
         if let phones = key.phonesNext, !phones.isEmpty {
             lines.append("\(phones.joined(separator: ", ")) can approve this key after its next approval with a passkey.")
         }
@@ -1475,7 +1488,7 @@ struct AddPasskeySheet: View {
             Text("Add a passkey").font(.title3.weight(.semibold))
             if names.isEmpty {
                 Label("This Mac has no passkeys yet. Add the first one in Terminal: "
-                    + "sudo /Library/SecondKey/setup.sh add-phone",
+                    + "sudo /Library/SecondKey/setup.sh add-passkey",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else {
@@ -1494,7 +1507,11 @@ struct AddPasskeySheet: View {
                             Button(s.opened ? "Open Terminal Again" : "Open Terminal") { open() }
                                 .buttonStyle(.borderedProminent)
                         }
-                        Step(n: 2) { Text("On a device that already has a passkey, open the Passkeys page. Scan the QR code to get there.") }
+                        Step(n: 2) {
+                            Text(store.siteOnThisMac
+                                 ? "Open the Passkeys page of the approval site on this Mac."
+                                 : "On a device that already has a passkey, open the Passkeys page. Scan the QR code to get there.")
+                        }
                         Step(n: 3) { Text("Tap Add a passkey, enter the code from Terminal, and tap Add with Passkey. A one-time link appears, valid for ten minutes.") }
                         Step(n: 4) { Text("Open the link on the new device and create the passkey there.") }
                         Step(n: 5) {
@@ -1504,7 +1521,7 @@ struct AddPasskeySheet: View {
                     }
                     if let site = store.site {
                         VStack(spacing: 6) {
-                            QRCode(text: site + "/passkeys")
+                            if !store.siteOnThisMac { QRCode(text: site + "/passkeys") }
                             Text("Passkeys page").font(.caption).foregroundStyle(.secondary)
                             Button("Open on This Mac") { store.openSite() }.controlSize(.small)
                         }

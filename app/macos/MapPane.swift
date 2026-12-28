@@ -499,7 +499,7 @@ struct PhoneNode: View {
                 HalfLine(text: halves)
             }
         }
-        .help("The passkey stays on the phone or other device, protected by Face ID. "
+        .help("The passkey stays on the device it was made on, protected by Face ID or Touch ID. "
             + "This Mac has only the public key, to check each approval")
         .accessibilityElement(children: .combine)
     }
@@ -718,7 +718,7 @@ struct KeyPopover: View {
             KeyNote(key: key.name)
             if key.status == "ready" || key.isUnlocked || key.isPending {
                 if key.isPending {
-                    Callout(systemImage: "iphone", tint: .blue, text: "\(Words.waiting). Approve or deny the request on the phone.")
+                    Callout(systemImage: "clock", tint: .blue, text: "\(Words.waiting). Approve or deny the request on the approval site.")
                 }
                 HStack {
                     ConnectButton(key: key, prominent: true)

@@ -136,7 +136,7 @@ func trustList(home string) error {
 	for _, p := range list.Passkeys {
 		fmt.Printf("  %-16s %s\n", p.Approver, p.Code)
 	}
-	fmt.Println("Each code should be one the Passkeys page shows on the phone.")
+	fmt.Println("Each code should be one the approval site's Passkeys page shows.")
 	printMacs()
 	printPhones()
 	return nil
@@ -215,7 +215,7 @@ func trustAdd(home, runDir, approver string, unchecked bool) error {
 	answers := os.Stdin
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		if answers, err = os.Open("/dev/tty"); err != nil {
-			return errors.New("adding a passkey needs a person at the terminal to compare its code with the phone; there is no terminal here")
+			return errors.New("adding a passkey needs a person at the terminal to compare its code with the Passkeys page; there is no terminal here")
 		}
 		defer answers.Close()
 	}
@@ -247,9 +247,9 @@ func trustAdd(home, runDir, approver string, unchecked bool) error {
 		}
 		shown++
 		if shown == 1 {
-			fmt.Printf("On the phone, open the approval page (%s) and go to Passkeys. Each passkey has a code there.\nCompare all five groups of it. A page that shows only three is of an older SecondKey: update that one first.\n\n", showName(offered.Origin))
+			fmt.Printf("Open the approval site (%s) and go to Passkeys, on the phone or in Safari on this Mac. Each passkey has a code there.\nCompare all five groups of it. A page that shows only three is of an older SecondKey: update that one first.\n\n", showName(offered.Origin))
 		}
-		fmt.Printf("Passkey of %s, code:\n\n  %s\n\nDoes the phone show the same code for this passkey? [y/N] ", showName(p.Approver), p.Code)
+		fmt.Printf("Passkey of %s, code:\n\n  %s\n\nDoes the Passkeys page show the same code for this passkey? [y/N] ", showName(p.Approver), p.Code)
 		line, _ := in.ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Println("Not added.")
@@ -278,7 +278,7 @@ func trustAdd(home, runDir, approver string, unchecked bool) error {
 	case shown == 0:
 		return errors.New("the broker has no passkey to add. Enrol one first: secondkey admin approver add NAME")
 	case added == 0:
-		return errors.New("no passkey was added. If a code did not match the phone, do not use this broker until you know why")
+		return errors.New("no passkey was added. If a code did not match the Passkeys page, do not use this broker until you know why")
 	}
 	list.RPID, list.Origin = offered.RPID, offered.Origin
 	if err := client.SaveTrust(home, list); err != nil {

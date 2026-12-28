@@ -527,16 +527,16 @@ func NoteLocked(sock, host string, keys []string) {
 		if m.Name == keys[0] && wire.GitUsers(m.Users) {
 			// The local agent asks by itself when git uses it (askonuse.go).
 			fmt.Fprintf(os.Stderr, "secondkey: the key %s is locked. SecondKey asks you to unlock it for this app: "+
-				"approve with Touch ID on this Mac or on your phone. git waits up to two minutes.\n", keys[0])
+				"approve with Touch ID on this Mac, on the approval site or in the iPhone app. git waits up to two minutes.\n", keys[0])
 			return
 		}
 	}
 	if host != "" {
-		fmt.Fprintf(os.Stderr, "secondkey: the key %s is locked. To unlock it for %s and connect, run this and approve on your phone:\n"+
+		fmt.Fprintf(os.Stderr, "secondkey: the key %s is locked. To unlock it for %s and connect, run this and approve:\n"+
 			"  secondkey ssh %s\n", keys[0], host, host)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "secondkey: the key %s is locked. Unlock it first, then approve on your phone:\n"+
+	fmt.Fprintf(os.Stderr, "secondkey: the key %s is locked. Unlock it first: run this, then approve:\n"+
 		"  secondkey unlock %s --for 30m --reason \"what it is for\"\n", keys[0], keys[0])
 }
 

@@ -851,6 +851,17 @@ func logicTests() async {
         expect(Setup.shown(rest, hidden: false), "the optional steps stay until hidden")
         expect(!Setup.shown(rest, hidden: true), "hidden")
         expect(Setup.shown(waits, hidden: true), "a step that is needed brings it back")
+
+        // On this Mac only (the approval site on localhost) no phone is needed: notifications are
+        // a choice there, and the step says where a waiting request shows.
+        let here = Setup.steps(passkeys: 1, keys: [try key("prod", "ready")], touchID: nil, phones: 0, notify: quiet, loginItem: true,
+                               siteOnThisMac: true)
+        expectEqual(here.first { $0.id == "notify" }?.state, .optional)
+        expectEqual(here.first { $0.id == "notify" }?.detail, "The menu bar shows a waiting request. No phone is notified.")
+        expectEqual(Setup.left(here), 0)
+        for step in here + waits + empty where step.id != "iphone" && step.id != "notify" {
+            expect(!step.detail.lowercased().contains("phone"), "\(step.id) speaks of a phone: \(step.detail)")
+        }
     }
 
     await Tests.run("a locked key's line says only which approver cannot take it yet; how a program requests an unlock is by its kind") {
@@ -862,7 +873,7 @@ func logicTests() async {
         expectEqual(KeyPane.lockedWords(prod, touchIDOn: true), "")
         let next = try key(agentKey("prod", ["touch_id": "next", "phones_next": ["iphone"]]))
         expectEqual(KeyPane.lockedWords(next, touchIDOn: true),
-                    "Touch ID can approve this key after its next approval on the phone. "
+                    "Touch ID can approve this key after its next approval with a passkey. "
                     + "iphone can approve this key after its next approval with a passkey.")
         expectEqual(KeyPane.lockedWords(next, touchIDOn: false), "iphone can approve this key after its next approval with a passkey.")
         expectEqual(KeyPane.askWords(prod), "AI agents request an unlock through MCP. Connect requests one for the Terminal window it opens.")

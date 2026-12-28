@@ -352,3 +352,110 @@ tailscale_bin`
 	has(t, string(out), "root: /usr/bin:/bin:/usr/sbin:/sbin\n")
 	has(t, string(out), dir+"/tailscale\n")
 }
+
+// function is the text of one of setup.sh's functions, to run it here with stand-ins around it.
+func function(t *testing.T, name string) string {
+	t.Helper()
+	text := read(t, "setup.sh")
+	start := strings.Index(text, "\n"+name+"() {")
+	if start < 0 {
+		t.Fatalf("setup.sh has no function %s", name)
+	}
+	body := text[start+1:]
+	if first, _, _ := strings.Cut(body, "\n"); strings.HasSuffix(first, "}") {
+		return first + "\n"
+	}
+	end := strings.Index(body, "\n}\n")
+	if end < 0 {
+		t.Fatalf("setup.sh's %s has no end", name)
+	}
+	return body[:end+3]
+}
+
+func bash(t *testing.T, script string) string {
+	t.Helper()
+	out, err := exec.Command("/bin/bash", "-c", "set -u\n"+script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return string(out)
+}
+
+func TestLocalOnlyPicksThisMacAlsoWhenTailscaleIsReady(t *testing.T) {
+	// Nothing may be asked with the flag, whatever Tailscale's state.
+	script := func(state, flag string) string {
+		return function(t, "want_tailnet") + `
+ts_state() { ` + state + `; }
+ask() { echo "asked: $2"; exit 3; }
+warn() { echo "warned: $1"; }
+say() { :; }
+LOCAL_ONLY=` + flag + `
+if want_tailnet; then echo "site: tailnet"; else echo "site: this Mac only"; fi`
+	}
+	ready := "TS=/bin/true NAME=mac.example.ts.net TS_WHY="
+	has(t, bash(t, script(ready, "y")), "site: this Mac only")
+	has(t, bash(t, script(ready, "")), "site: tailnet")
+
+	out := bash(t, script("TS= NAME= TS_WHY=missing", "y"))
+	has(t, out, "site: this Mac only")
+	if strings.Contains(out, "warned") {
+		t.Errorf("--local-only still warns that Tailscale is missing:\n%s", out)
+	}
+}
+
+func TestASetUpOnThisMacOnlyProposesNoNotification(t *testing.T) {
+	// A notification's link leads to the approval site. On localhost no phone opens it, so the
+	// answer on Enter is none there, and ntfy where the site is on the tailnet.
+	script := func(site, flag string) string {
+		return function(t, "site_local") + function(t, "notify_usual") + function(t, "notify_prompt") + `
+say() { echo "$1"; }
+ask() { echo "asked: $2 [$3]"; eval "$1=\$3"; }
+phone() { :; }
+pause() { :; }
+ntfy_topic() { :; }
+ok() { :; }
+die() { echo "died: $1"; exit 1; }
+C_B= C_0=
+PUBLIC=` + site + `
+notify_prompt "` + flag + `"
+echo "line: $NOTIFY_LINE"`
+	}
+	here := bash(t, script("http://localhost:8443", ""))
+	has(t, here, "asked: Notifications: ntfy, telegram, or none [none]")
+	has(t, here, "the menu bar shows a waiting request")
+	has(t, here, "line: \n")
+
+	phone := bash(t, script("https://mac.example.ts.net:8443", ""))
+	has(t, phone, "asked: Notifications: ntfy, telegram, or none [ntfy]")
+	has(t, phone, `line: notify      = ["ntfy"]`)
+	if strings.Contains(phone, "menu bar") {
+		t.Errorf("a set-up for the phone is told of this Mac only:\n%s", phone)
+	}
+
+	// An answer given as a flag stands on this Mac only too.
+	has(t, bash(t, script("http://localhost:8443", "ntfy")), `line: notify      = ["ntfy"]`)
+}
+
+func TestASetUpOnThisMacOnlyAsksNothingOfAPhone(t *testing.T) {
+	// The passkey step on localhost: Safari on this Mac, never the iPhone. The command that
+	// enrols reads the terminal; here it is /usr/bin/true with none.
+	script := func(site string) string {
+		return function(t, "site_local") + function(t, "here") + function(t, "phone") +
+			strings.ReplaceAll(function(t, "add_phone"), "</dev/tty", "") + `
+say() { echo "$1"; }
+bold() { echo "$1"; }
+warn() { :; }
+die() { echo "died: $1"; exit 1; }
+C_B= C_Y= C_0=
+CMD=add-passkey SELF=setup.sh AGENT_HOME=/nowhere SK=/usr/bin/true
+PUBLIC=` + site + `
+add_phone you`
+	}
+	here := bash(t, script("http://localhost:8443"))
+	has(t, here, "On this Mac")
+	has(t, here, "Safari on this Mac")
+	if strings.Contains(here, "iPhone") || strings.Contains(here, "Face ID") {
+		t.Errorf("a set-up with no phone speaks of one:\n%s", here)
+	}
+	has(t, bash(t, script("https://mac.example.ts.net:8443")), "On your iPhone")
+}

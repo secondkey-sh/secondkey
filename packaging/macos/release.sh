@@ -13,7 +13,7 @@
 #    install.sh and the app carry. The release key is one of two:
 #    - a SecondKey key that signs files, in this Mac's chip (SECONDKEY_RELEASE_SIGNER, default
 #      "release"), when its line is in release-signers: you approve one unlock, with Touch ID
-#      or on your phone, and both files are signed under it; then it is locked again;
+#      or another way, and both files are signed under it; then it is locked again;
 #      only once the app installed on this Mac carries that line too, which means a release
 #      has gone out with it;
 #    - a key in a file with a passphrase (SECONDKEY_RELEASE_KEY, default
@@ -123,7 +123,7 @@ if [ "$BUILD" = yes ]; then
   rm -rf "$OUT"
   mkdir -p "$OUT/download"
   cp "$PKG" "$OUT/download/"
-  if [ -n "$CHIP" ]; then echo "Signing $PKG with SecondKey's key $CHIP (approve the unlock with Touch ID or on your phone)..."
+  if [ -n "$CHIP" ]; then echo "Signing $PKG with SecondKey's key $CHIP (approve the unlock with Touch ID, a passkey or the iPhone app)..."
   else echo "Signing $PKG (the key's passphrase is asked for)..."; fi
   sign "$OUT/download/SecondKey-$VERSION.pkg"
   ssh-keygen -Y verify -f "$SIGNERS" -I secondkey-release -n secondkey-release \

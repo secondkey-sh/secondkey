@@ -76,7 +76,7 @@ enum AddElsewhere: String, CaseIterable, Identifiable {
             s.append("It reads your ssh config on \(mac) and installs each new key on its servers with your ssh from there.")
         }
         s.append("sudo asks once for the administrator password on \(mac).")
-        s.append("The key is created on \(mac) and must be confirmed on the phone.")
+        s.append("The key is created on \(mac) and must be confirmed with a passkey.")
         return s
     }
 }
@@ -105,6 +105,9 @@ enum SSHTarget {
         if let s = UserDefaults.standard.string(forKey: key(mac)), valid(s) { return s }
         // A first guess: you, at the address of its approval pages. Often the same Mac.
         if let site = mac.site, let host = URL(string: site)?.host, Check.address(host) {
+#if PROBE
+            if probeMadeUp != nil { return "ann@\(host)" }
+#endif
             return "\(NSUserName())@\(host)"
         }
         return ""

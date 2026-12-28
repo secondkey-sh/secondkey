@@ -1,5 +1,6 @@
-/* The start page: one screen. The docs pages use style.css.
-   Layout: the pitch and the one command side by side, then one diagram that is the whole explanation.
+/* The start page. The docs pages use style.css.
+   Layout: the first screen is the pitch and the one command side by side, then one diagram that
+   is the whole explanation. Under it: what a key is for, how you approve, the app and the parts.
    Colours are the product's own: the approval pages' paper and teal, the icon's yellow, and the
    app's three states of a key (grey locked, blue waiting for you, orange usable now). */
 :root {
@@ -214,6 +215,31 @@ h1 { font-size: clamp(34px, 4vw, 54px); line-height: 1.02; letter-spacing: -0.04
 @media (prefers-reduced-motion: reduce) { .scene *, .scene *::before, .scene *::after { animation: none !important; transition: none !important; } }
 
 .honest { margin: 14px 0 0; color: var(--soft); font-size: 13px; }
+
+/* Under the first screen */
+.more { margin: 56px 0 0; padding-top: 30px; border-top: 1px solid var(--line); }
+.more h2 { margin: 0 0 6px; font-size: 24px; line-height: 1.15; letter-spacing: -0.02em; font-weight: 750; }
+.more code { font: .92em var(--mono); }
+.say { max-width: 44em; margin: 0 0 18px; color: var(--soft); font-size: 16px; }
+.small { max-width: 60em; margin: 14px 0 0; color: var(--soft); font-size: 13.5px; }
+.kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.kinds li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px 14px; }
+.kinds b { display: block; font-size: 15px; margin-bottom: 3px; }
+.kinds span { color: var(--soft); font-size: 14px; line-height: 1.45; }
+.ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; align-items: start; }
+.ways figure { margin: 0; display: flex; flex-direction: column; align-items: center; }
+.ways picture { display: contents; }
+.ways img { display: block; height: auto; max-width: 100%; box-shadow: var(--shadow); }
+.ways .tall { width: 220px; border-radius: 26px; border: 5px solid #0e0f11; background: #0e0f11; box-shadow: 0 0 0 1px var(--alu-line), var(--shadow); }
+.ways .win-shot { width: 300px; margin: 62px 0; border-radius: 12px; border: 1px solid var(--line); }
+.ways figcaption { width: 100%; max-width: 21em; margin-top: 14px; color: var(--soft); font-size: 14px; line-height: 1.45; }
+.ways figcaption b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: start; }
+.frame { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #f6f6f6; box-shadow: var(--shadow); }
+.frame.paper { background: #fff; padding: 10px; }
+.frame img { display: block; width: 100%; height: auto; }
+.start { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin: 44px 0 10px; font-size: 15px; }
+.start .go { padding: 8px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
 .foot { display: flex; flex-wrap: wrap; gap: 6px 18px; width: 100%; max-width: 1200px; margin: 0 auto; padding: 6px 24px 14px; font-size: 13px; color: var(--faint); }
 .foot a { color: var(--soft); text-decoration: none; }
 .foot a:hover { color: var(--ink); }
@@ -222,6 +248,7 @@ h1 { font-size: clamp(34px, 4vw, 54px); line-height: 1.02; letter-spacing: -0.04
 @media (max-width: 980px) {
   .lead { grid-template-columns: minmax(0, 1fr); align-items: start; }
   .foot span { margin-left: 0; }
+  .kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* A phone or a narrow window: the scene redrawn 360 wide, the steps under it */
 @media (max-width: 820px) {
@@ -260,4 +287,14 @@ h1 { font-size: clamp(34px, 4vw, 54px); line-height: 1.02; letter-spacing: -0.04
   .sub { font-size: 16px; }
   .get .row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 8px 8px 12px; } .get .k { display: none; }
   .get code { font-size: 12px; }
+}
+@media (max-width: 820px) {
+  .more { margin-top: 40px; padding-top: 24px; }
+  .ways, .two { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .ways .win-shot { margin: 0; }
+  .ways figcaption { text-align: center; }
+}
+@media (max-width: 560px) {
+  .kinds { grid-template-columns: minmax(0, 1fr); }
+  .more h2 { font-size: 21px; }
 }

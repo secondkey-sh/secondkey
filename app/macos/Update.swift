@@ -12,6 +12,9 @@ import SwiftUI
 enum Update {
     // Where a package is likely to be: the dist folder of a build of this app, and Downloads.
     static func candidates() -> [URL] {
+#if PROBE
+        if probeMadeUp != nil { return [] }
+#endif
         var dirs: [URL] = []
         let bundle = Bundle.main.bundleURL
         if bundle.deletingLastPathComponent().lastPathComponent == "dist" { dirs.append(bundle.deletingLastPathComponent()) }
@@ -35,7 +38,10 @@ enum Update {
     }
 
     static var installedVersion: String? {
-        (try? String(contentsOfFile: "/Library/SecondKey/VERSION", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+#if PROBE
+        if probeMadeUp != nil { return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
+#endif
+        return (try? String(contentsOfFile: "/Library/SecondKey/VERSION", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func choose() -> URL? {

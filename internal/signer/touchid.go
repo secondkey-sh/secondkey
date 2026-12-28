@@ -269,7 +269,7 @@ func (c *Core) touchIDRequestLocked(agent, id string) (*Req, *TouchID, int, erro
 		return nil, nil, 409, errors.New("this key is not confirmed yet")
 	}
 	if _, ok := c.touchIDCopyLocked(ek); !ok {
-		return nil, nil, 409, errors.New("this key's password is kept only with passkeys, and Touch ID gets its copy at the key's next unlock: approve this one on your phone")
+		return nil, nil, 409, errors.New("this key's password is kept only with passkeys, and Touch ID gets its copy at the key's next unlock: approve this one with a passkey")
 	}
 	return r, t, 0, nil
 }
@@ -300,7 +300,7 @@ func (c *Core) touchIDChallenge(agent, id string, body []byte) (int, any) {
 	}
 	if held, _ := c.touchIDCopyLocked(c.st.Keys[r.Key]); held != nil {
 		if n.ephemeral, err = sealbox.P256Ephemeral(held); err != nil {
-			return 500, errBody("the Touch ID copy of key %q is damaged; approve on your phone", r.Key)
+			return 500, errBody("the Touch ID copy of key %q is damaged; approve with a passkey", r.Key)
 		}
 	}
 	c.touchIDNonces[r.ID] = n

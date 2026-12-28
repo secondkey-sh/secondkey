@@ -431,7 +431,11 @@ struct NotifyRoute: View {
             Divider()
             HStack(spacing: 8) {
                 Button("Add iPhone…") { store.showAddPhone = true }
+                // The approval site's own notifications are for a phone with the site on its Home
+                // Screen. On localhost no phone opens the site.
                 Button("Set Up Approval Site…") { m.showQR = true }
+                    .disabled(store.siteOnThisMac)
+                    .help(store.siteOnThisMac ? "The approval site is on this Mac only, so a phone cannot open it. The iPhone app has notifications of its own." : "Notifications from the approval site, for a phone with the site on its Home Screen")
                 Spacer()
                 Button(m.busy.contains("phone") ? "Waiting…" : "Test Phones") { Task { await m.testRemote(store, "phone") } }
                     .disabled(m.busy.contains("phone") || (apps.isEmpty && phones.isEmpty))
@@ -611,9 +615,13 @@ struct SiteNotifySheet: View {
     @ViewBuilder private var stopSteps: some View {
         HStack(alignment: .top, spacing: 14) {
             // For whoever would rather do it on the phone.
-            if let site = store.site { QRCode(text: site + "/notifications").accessibilityLabel("QR code for the Notifications page of the approval site") }
+            if let site = store.site, !store.siteOnThisMac { QRCode(text: site + "/notifications").accessibilityLabel("QR code for the Notifications page of the approval site") }
             VStack(alignment: .leading, spacing: 8) {
-                Step(n: 1) { Text("Open the Notifications page of the approval site: click Open Notifications Page, or scan this code with the phone.") }
+                Step(n: 1) {
+                    Text(store.siteOnThisMac
+                         ? "Open the Notifications page of the approval site: click Open Notifications Page."
+                         : "Open the Notifications page of the approval site: click Open Notifications Page, or scan this code with the phone.")
+                }
                 Step(n: 2) { Text("Find the device by its push service and date.") }
                 Step(n: 3) { Text("Click Stop with Passkey.") }
             }

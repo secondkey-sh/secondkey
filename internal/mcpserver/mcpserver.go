@@ -27,7 +27,7 @@ const instructions = `SecondKey gives you SSH access to this fleet without stand
 How to work:
 1. Call scopes to see which hosts, users and modes you may ask for.
 2. Reading (logs, configs, status) usually needs no approval: call ssh_run and read access is fetched automatically where the policy allows it.
-3. To change something, call request_access. A human approves it on a separate device with a passkey; you cannot approve it yourself and should not ask the user to work around it.
+3. To change something, call request_access. A human approves it themselves, with a passkey, Touch ID or Face ID; you cannot approve it yourself and should not ask the user to work around it.
 4. Ask for the narrowest thing that does the job. Prefer mode "command" with the exact command: the human sees precisely what will run, and it runs at most once on each host. Use mode "session" only for multi-step work that cannot be one command (for example Ansible or an interactive investigation as root).
 5. Give an honest, specific reason. It is shown to the human as your claim.
 6. When work under an approved grant (session or command) is finished, call give_back_access so the access does not linger. Automatic read access needs no such step: it expires by itself within minutes.

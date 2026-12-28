@@ -5,7 +5,10 @@
 //   probe OUT WIDTH HEIGHT FIXTURE|- WAIT light|dark PANE...
 //
 // Nothing is clicked and nothing is asked of the phone. With "-" for the fixture the keys come
-// from the local agent's status, as the app reads them; with a file, from that file.
+// from the local agent's status, as the app reads them; with a file, from that file, and then
+// nothing of this Mac is asked or read at all: no agent's socket, no installed secondkey, no
+// service, no ssh config. What the installed secondkey would say comes from fixture-commands.json
+// beside the fixture. shoot.sh gives such a run an empty home folder of its own as well.
 
 import AppKit
 import SwiftUI
@@ -65,20 +68,32 @@ private func shoot() async {
     let window = CGSize(width: w, height: h)
     NSApp.appearance = NSAppearance(named: args[6] == "dark" ? .darkAqua : .aqua)
 
-    let store = Store()
-    if args[4] != "-" {
+    // With made-up keys each view gets a store of its own, as in the tests: some views change
+    // the store they are drawn from, and the next would show what the one before left.
+    func madeUp() -> Store {
+        let store = Store(client: AgentClient(path: AgentClient.systemSocket))
         let dec = JSONDecoder()
         dec.keyDecodingStrategy = .convertFromSnakeCase
         do {
             store.probe(try dec.decode(AgentReply.self, from: Data(contentsOf: URL(fileURLWithPath: args[4]))))
         } catch { fail("\(args[4]): \(error)") }
+        return store
+    }
+    var live: Store?
+    if args[4] != "-" {
+        // Before any store is made: it reads as soon as it is.
+        guard let answers = probeMadeUpAnswers(beside: args[4]) else { fail("fixture-commands.json beside \(args[4]): not there, or not JSON") }
+        probeMadeUp = answers
     } else {
+        let store = Store()
         // The store reads the agent when it is made; give the answer time to come.
         try? await Task.sleep(for: .seconds(3))
         if store.keys.isEmpty { FileHandle.standardError.write(Data("probe: the local agent gave no keys\(store.problem.map { ": \($0)" } ?? ""); the pictures show that\n".utf8)) }
+        live = store
     }
 
     for name in args[7...] {
+        let store = live ?? madeUp()
         let file = out + "/" + name.replacingOccurrences(of: ":", with: "-") + ".png"
         if let why = await probePane(name, store: store, window: window, wait: wait, draw: { view, size, wait in
             await shot(view, size: size, wait: wait, to: file)

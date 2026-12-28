@@ -21,8 +21,10 @@ enum Setup {
     static let hiddenPref = "setupHidden"
 
     // notify nil: not read yet, so nothing is said of it. loginItem nil: not known (a drawing).
+    // siteOnThisMac: the approval site is on localhost, where no phone is needed: the menu bar
+    // shows a waiting request, so notifications are a choice there and nothing left to do.
     static func steps(passkeys: Int, keys: [AgentKey], touchID: AgentTouchID?, phones: Int, notify: NotifyStatus?,
-                      loginItem: Bool?) -> [SetupStep] {
+                      loginItem: Bool?, siteOnThisMac: Bool = false) -> [SetupStep] {
         var out: [SetupStep] = []
         out.append(passkeys > 0
             ? SetupStep(id: "passkey", title: "Passkey", detail: passkeys == 1 ? "1 passkey approves requests from this Mac." : "\(passkeys) passkeys approve requests from this Mac.", state: .done)
@@ -47,6 +49,9 @@ enum Setup {
             let ways = (n.apps ?? []).count + (n.phones ?? []).count + (n.ntfy ? 1 : 0) + (n.telegram ? 1 : 0)
             out.append(ways > 0
                 ? SetupStep(id: "notify", title: "Notifications", detail: "A waiting request is announced on a phone.", state: .done)
+                : siteOnThisMac
+                ? SetupStep(id: "notify", title: "Notifications", detail: "The menu bar shows a waiting request. No phone is notified.",
+                            state: .optional, button: "Open Notifications")
                 : SetupStep(id: "notify", title: "Notifications", detail: "No phone is notified of a waiting request.",
                             state: .todo, button: "Open Notifications"))
         }
@@ -56,7 +61,7 @@ enum Setup {
             out.append(SetupStep(id: "touchid", title: "Touch ID", detail: "Waiting for a passkey to allow it on the approval site.",
                                  state: .optional, button: "Open Approvers"))
         } else if touchID == nil {
-            out.append(SetupStep(id: "touchid", title: "Touch ID", detail: "Approves requests at this Mac, without the phone.",
+            out.append(SetupStep(id: "touchid", title: "Touch ID", detail: "Approves requests at this Mac with a fingerprint.",
                                  state: .optional, button: "Open Approvers"))
         }
         out.append(phones > 0
@@ -90,7 +95,7 @@ extension Store {
         let login: Bool? = SMAppService.mainApp.status == .enabled
 #endif
         return Setup.steps(passkeys: approvers.filter { $0.kind == .passkey }.count, keys: keys, touchID: touchID,
-                           phones: approvers.filter { $0.kind == .phone }.count, notify: notify, loginItem: login)
+                           phones: approvers.filter { $0.kind == .phone }.count, notify: notify, loginItem: login, siteOnThisMac: siteOnThisMac)
     }
 
     var setupLeft: Int { Setup.left(setupSteps) }

@@ -28,8 +28,8 @@ const importUsage = `usage: secondkey import [--config FILE] [--each]     choose
 
 Brings servers from your ssh config (~/.ssh/config unless --config) into SecondKey. Servers
 are grouped into keys by name prefix and login user; --each gives every server a key of its own.
-The steps: the policy (with sudo, once), the new keys in this Mac's chip (each confirmed on your
-phone), then each server: your entry renamed NAME-old, so that ssh NAME goes through SecondKey,
+The steps: the policy (with sudo, once), the new keys in this Mac's chip (each confirmed with your
+passkey), then each server: your entry renamed NAME-old, so that ssh NAME goes through SecondKey,
 and the key put on the server through NAME-old, with your own ssh.`
 
 func cmdImport(args []string) error {
@@ -403,13 +403,13 @@ func importKeys(f *client.Front, plan *wire.ImportPlan) error {
 		if err := agentErr(rep, err); err != nil {
 			return fmt.Errorf("key %s: %w", pk.Name, err)
 		}
-		fmt.Printf("key %s: made in this Mac's chip; code to compare on your phone: %s\n", pk.Name, wire.KeyCode(rep.Fingerprint))
+		fmt.Printf("key %s: made in this Mac's chip; code to compare on the approval site: %s\n", pk.Name, wire.KeyCode(rep.Fingerprint))
 	}
 	_, _ = f.Sync()
 	return nil
 }
 
-// waitConfirmed waits while the person confirms the plan's new keys on the phone. later is the
+// waitConfirmed waits while the person confirms the plan's new keys with a passkey. later is the
 // command that finishes the work if they stop waiting.
 func waitConfirmed(f *client.Front, plan *wire.ImportPlan, later string) error {
 	for first := true; ; first = false {
@@ -429,8 +429,8 @@ func waitConfirmed(f *client.Front, plan *wire.ImportPlan, later string) error {
 			return nil
 		}
 		if first {
-			fmt.Println("\nConfirm each new key on your phone: open the approval site, check its code, and tap")
-			fmt.Println("Confirm with Passkey.")
+			fmt.Println("\nConfirm each new key with your passkey: open the approval site, check its code, and")
+			fmt.Println("choose Confirm.")
 			for _, k := range waiting {
 				fmt.Printf("  %-24s %s\n", k.Name, wire.KeyCode(k.Fingerprint))
 			}
@@ -461,7 +461,7 @@ func importInstall(f *client.Front, plan *wire.ImportPlan) error {
 			ready = ready || (k.Name == pk.Name && k.Status == "ready" && k.Authorized != "")
 		}
 		if !ready {
-			say("key %s is not confirmed yet; confirm it on your phone, then run this again\n", pk.Name)
+			say("key %s is not confirmed yet; confirm it on the approval site, then run this again\n", pk.Name)
 			failed = append(failed, pk.Name)
 			continue
 		}

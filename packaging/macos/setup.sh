@@ -1,6 +1,6 @@
 #!/bin/bash
 # Guided set-up of SecondKey on one Mac: the broker and the local agent as system services, your
-# phone's passkey, and a first enclave key.
+# passkey, and a first enclave key.
 #
 # Either install the package (packaging/macos/build-pkg.sh makes it) and run
 #   sudo /Library/SecondKey/setup.sh
@@ -15,8 +15,10 @@
 #                                               answers given here are not asked (add-key takes them too)
 #   sudo packaging/macos/setup.sh add-key       another SSH key, named by you, with its servers
 #   sudo packaging/macos/setup.sh remove-key NAME   the key off its servers, out of the chip and the policy
-#   sudo packaging/macos/setup.sh add-phone     a QR code to enrol another passkey
-#   sudo packaging/macos/setup.sh notify [ntfy|telegram|none]   change how the phone is told; tests it
+#   sudo packaging/macos/setup.sh add-passkey   a link (and its QR code) to enrol another passkey;
+#                                               add-phone is the same
+#   sudo packaging/macos/setup.sh notify [ntfy|telegram|none]   change how you are told that a request
+#                                               waits; tests it
 #   sudo packaging/macos/setup.sh status        what is installed and running
 #   sudo packaging/macos/setup.sh service start|stop|restart [signer|web|agent|all]
 #                                               stopping the agent locks every key
@@ -36,7 +38,9 @@
 #
 # Files: /Library/SecondKey (programs, policy, sockets), /var/db/secondkey (agent),
 # /var/db/secondkey-signer (signer), /Library/LaunchDaemons/dev.secondkey.*.plist,
-# /usr/local/bin/secondkey (a link). The phone reaches the pages through Tailscale.
+# /usr/local/bin/secondkey (a link). With Tailscale ready, the approval site is on your tailnet and
+# a passkey on your iPhone approves. Without it, or with --local-only, the site is on localhost and
+# a passkey in Safari on this Mac approves: no phone and no Tailscale are needed.
 set -uo pipefail
 # sudo passes on your PATH and may pass on your HOME. Both lead to files any program of yours can
 # write: a program called sed in a folder of yours, a start-up file for python or curl. Root uses
@@ -84,8 +88,9 @@ say()  { printf '  %s\n' "$1"; }
 ok()   { printf '  %s✓%s %s\n' "$C_G" "$C_0" "$1"; }
 warn() { printf '  %s!%s %s\n' "$C_Y" "$C_0" "$1"; }
 die()  { printf '\n  %s✗ %s%s\n' "$C_R" "$1" "$C_0" >&2; exit 1; }
-# phone: a heading for what the person does on the iPhone
+# phone: a heading for what the person does on the iPhone; here: for what they do on this Mac
 phone() { printf '\n  %s%s▸ On your iPhone%s\n' "$C_B" "$C_Y" "$C_0"; }
+here() { printf '\n  %s%s▸ On this Mac%s\n' "$C_B" "$C_Y" "$C_0"; }
 # ask VAR "question" "default": asks on the terminal, keeps the default on Enter
 ask() {
   local answer
@@ -165,20 +170,34 @@ account() { # NAME "Real name" HOME
 }
 
 public_url() { sed -n 's/^public_url *= *"\(.*\)"/\1/p' "$POLICY" 2>/dev/null | head -1; }
+# site_local: whether the approval site is on this Mac only (localhost), where no phone reaches
+# it: you approve in Safari on this Mac. PUBLIC during the set-up, else the policy's address.
+site_local() {
+  case "${PUBLIC:-$(public_url)}" in http://localhost:*|http://127.0.0.1:*) return 0 ;; esac
+  return 1
+}
 approver_name() { awk '/^\[\[approver\]\]/{f=1;next} f&&/^name/{gsub(/[" ]/,"",$0);sub(/^name=/,"");print;exit}' "$POLICY" 2>/dev/null; }
 
 add_phone() {
   local name=${1:-$(approver_name)}
   [ -n "$name" ] || die "no approver is named in $POLICY"
-  [ "$CMD" = setup ] || bold "Your iPhone's passkey"
-  say "The passkey on your phone is what approves, as $name. Use the phone you carry: it asks"
-  say "for Face ID each time. More phones can be added later: sudo $SELF add-phone"
-  phone
-  say "Scan the QR code below with the Camera app, open the link, and create the passkey."
-  say "The link under the code also opens in Safari on this Mac, if you would rather make it there."
+  [ "$CMD" = setup ] || bold "A passkey"
+  if site_local; then
+    say "The passkey is what approves, as $name. It is made in Safari on this Mac and asks for"
+    say "Touch ID each time. More can be added later: sudo $SELF add-passkey"
+    here
+    say "Open the link under the QR code below in Safari, and create the passkey. The code itself"
+    say "is for a phone, which cannot open this Mac's own address."
+  else
+    say "The passkey on your phone is what approves, as $name. Use the phone you carry: it asks"
+    say "for Face ID each time. More can be added later: sudo $SELF add-passkey"
+    phone
+    say "Scan the QR code below with the Camera app, open the link, and create the passkey."
+    say "The link under the code also opens in Safari on this Mac, if you would rather make it there."
+  fi
   echo
   # The same command puts the passkey on the Mac's own list, once you have compared its code.
-  "$SK" admin approver add "$name" </dev/tty || die "the passkey was not enrolled; run: sudo $SELF add-phone"
+  "$SK" admin approver add "$name" </dev/tty || die "the passkey was not enrolled; run: sudo $SELF add-passkey"
   [ -s "$AGENT_HOME/approvers.json" ] || warn "the Mac does not accept the passkey yet, so no key unlocks. Run: sudo secondkey trust add"
 }
 
@@ -190,19 +209,27 @@ accept_passkeys() {
   say "New in this version: the Mac keeps its own list of the passkeys it unlocks for, so that"
   say "nothing but your passkey can unlock a key, not even the broker. The list is empty, and"
   say "until a passkey is on it no key unlocks."
-  say "On the phone, open $(public_url) and go to Passkeys. Each passkey has a code there."
+  say "Open $(public_url) and go to Passkeys. Each passkey has a code there."
   echo
   "$SK" trust add "${1:-}" </dev/tty || warn "no passkey was accepted, so keys stay locked. When ready: sudo secondkey trust add"
 }
 
-# notify_prompt: asks how the phone is told about a waiting request and sets NOTIFY_LINE (the
+# notify_usual: the answer proposed for notifications. On this Mac only it is none: the link in
+# a notification leads to this Mac's own address, which a phone cannot open.
+notify_usual() { if site_local; then echo none; else echo ntfy; fi; }
+
+# notify_prompt: asks how you are told about a waiting request and sets NOTIFY_LINE (the
 # [broker] line) and NOTIFY_BLOCK (the [notify.*] section). Used by the set-up and by `notify`.
 notify_prompt() {
   local NOTIFY=${1:-} TG_TOKEN TG_CHAT TOPIC
   say "A notification tells you a request is waiting. It carries a link and nothing else."
+  if site_local; then
+    say "On this Mac only, the menu bar shows a waiting request (a lock with a clock), and the link"
+    say "in a notification opens on this Mac, not on a phone: none is the usual answer here."
+  fi
   say "ntfy needs no account: you install the free ntfy app and subscribe to a topic name that"
   say "this makes up. Telegram needs a bot of your own (@BotFather) and your chat id."
-  [ -n "$NOTIFY" ] || ask NOTIFY "Notifications: ntfy, telegram, or none" "ntfy"
+  [ -n "$NOTIFY" ] || ask NOTIFY "Notifications: ntfy, telegram, or none" "$(notify_usual)"
   NOTIFY_LINE= NOTIFY_BLOCK=
   case "$NOTIFY" in
   telegram)
@@ -316,14 +343,14 @@ pause() { local _; read -r -p "  ${C_B}?${C_0} $1 " _ </dev/tty; }
 notify_check() {
   local got
   while :; do
-    say "Sending a test notification to the iPhone..."
+    say "Sending a test notification..."
     "$SK" admin notify-test >/dev/null 2>&1 || say "it did not go out: is this Mac online?"
-    got=; ask got "Did it arrive on the iPhone? (y = yes, n = send again, s = skip)" "y"
+    got=; ask got "Did it arrive on your phone? (y = yes, n = send again, s = skip)" "y"
     case "$got" in
       y|Y|yes) ok "notifications work"; return 0 ;;
       s|S|skip) warn "skipped. Test: sudo secondkey admin notify-test    Set up again: sudo $SELF notify"; return 0 ;;
     esac
-    warn "Check on the iPhone: the topic name in the ntfy app matches the one above exactly;"
+    warn "Check on the phone. For ntfy: the topic name in the ntfy app matches the one above exactly;"
     say "Settings > Notifications > ntfy > Allow Notifications is on; no Focus mode hides it."
   done
 }
@@ -444,13 +471,21 @@ key_finish() {
   if printf '%s' "$LIST" | grep -q "^key $KEY .*waiting for an approver"; then
     CODE=$(printf '%s' "$LIST" | sed -n "s/^key $KEY .* code \([0-9a-f-]*\) .*/\1/p" | head -1)
     say "A new key can do nothing until you confirm it."
-    phone
-    say "Scan the QR code with the Camera app. Check that the key shows this same short code,"
-    say "and tap Confirm with passkey:"
-    echo; say "    ${C_B}$CODE${C_0}"; echo
-    "$SK" qr "$PUBLIC/"
-    say "$PUBLIC/"
-    say "Or open that link in Safari on this Mac, sign in with your passkey, and confirm there."
+    if site_local; then
+      here
+      say "Open the link below in Safari and sign in with your passkey. Check that the key shows"
+      say "this same short code, and click Confirm:"
+      echo; say "    ${C_B}$CODE${C_0}"; echo
+      say "$PUBLIC/"
+    else
+      phone
+      say "Scan the QR code with the Camera app. Check that the key shows this same short code,"
+      say "and tap Confirm:"
+      echo; say "    ${C_B}$CODE${C_0}"; echo
+      "$SK" qr "$PUBLIC/"
+      say "$PUBLIC/"
+      say "Or open that link in Safari on this Mac, sign in with your passkey, and confirm there."
+    fi
     printf '\n  waiting for you to confirm with your passkey (Ctrl-C to do it later)...'
     for _ in $(seq 300); do as_user "$SK" key list 2>/dev/null | grep -q "^key $KEY  locked" && break; sleep 2; done
     echo
@@ -612,7 +647,7 @@ add_key() {
   bold "Done"
   local via="ssh -F ~/.secondkey/ssh_config"
   grep -qs '^Include ~/.secondkey/ssh_config' "$(user_home)/.ssh/config" && via="ssh"
-  say "Connect:  secondkey ssh ${H_NAMES[0]}     unlocks it for that server if needed; approve on the phone"
+  say "Connect:  secondkey ssh ${H_NAMES[0]}     asks for an unlock for that server if needed; you approve"
   say "Or:       secondkey unlock $KEY --for 1h --reason \"what for\", then  $via ${H_NAMES[0]}"
 }
 
@@ -643,12 +678,12 @@ purge_confirm() {
   say "    and the audit log (/var/db/secondkey, /var/db/secondkey-signer, /var/log/secondkey-*)"
   say "  - the hidden accounts _secondkey, _secondkey_signer and _secondkey_web"
   if [ -n "$WHO" ] && [ "$WHO" != root ]; then
-    say "  - as $WHO: ~/.secondkey, the Tailscale address of the approval site, the SecondKey"
+    say "  - as $WHO: ~/.secondkey, the approval site's address on your tailnet if it has one, the SecondKey"
     say "    lines at the top of ~/.ssh/config (the file is backed up first), and the secondkey"
     say "    MCP server in Claude Code and Codex"
   fi
   say "Nothing else is touched: not your other SSH keys, not the rest of ~/.ssh/config, not"
-  say "the servers, not the iPhone."
+  say "the servers, not your phone."
   [ -r /dev/tty ] || die "purge asks for confirmation at a terminal; run it in one"
   local yes; read -r -p "  Type purge to go on, anything else stops: " yes </dev/tty
   [ "$yes" = purge ] || { say "stopped; nothing was removed"; exit 1; }
@@ -723,9 +758,11 @@ purge_all() {
   fi
 
   bold "Done. Left for you"
-  say "On the iPhone, for a clean start:"
-  say "  - the passkey: Settings > Passwords, search for ${PUB:-the name of this Mac}, delete it"
-  say "  - the ntfy topic: in the ntfy app, swipe left on it"
+  say "For a clean start:"
+  say "  - the passkey: in Passwords, on the iPhone or on this Mac, wherever you made it, search"
+  say "    for ${PUB:-the name of this Mac} and delete it"
+  say "  - an ntfy topic, if you used one: in the ntfy app, swipe left on it"
+  say "  - the SecondKey iPhone app, if you paired it: unpair this Mac in its Settings"
   [ -z "$found" ] && [ -n "$WHO" ] && say "If an AI agent still lists SecondKey tools:  claude mcp remove --scope user secondkey  (or codex mcp remove secondkey)"
   if [ -n "$SERVERS" ]; then
     say "On the servers $SERVERS, the key's line in ~/.ssh/authorized_keys"
@@ -759,7 +796,7 @@ done
 ARG2=${ARG2:-} ARG3=${ARG3:-}
 
 case "$CMD" in
-add-phone) add_phone "$ARG2"; exit 0 ;;
+add-phone|add-passkey) add_phone "$ARG2"; exit 0 ;;
 notify) notify_switch "${ARG2:-$NOTIFY_ARG}"; exit 0 ;;
 add-key) add_key; exit 0 ;;
 remove-key) [ -n "$ARG2" ] && KEY=$ARG2; remove_key; exit 0 ;;
@@ -823,15 +860,16 @@ esac
 printf '{"op":"available"}' | "$SRC/secondkey-enclave" >/dev/null 2>&1 || die "this Mac has no Secure Enclave, or the helper does not run"
 
 printf '\n%s%sSecondKey set-up%s\n' "$C_B" "$C_C" "$C_0"
-say "SSH keys in this Mac's chip that work only after you approve on your iPhone."
+say "SSH keys in this Mac's chip that work only after you approve."
 echo
-say "This installs SecondKey's services under three hidden accounts, enrols your iPhone's"
-say "passkey, and makes a first key. Your account ($WHO) is the one whose programs may use it."
-say "You need the iPhone at hand, with Tailscale on. It takes about five minutes, and is safe"
-say "to run again: it keeps what is done."
+say "This installs SecondKey's services under three hidden accounts, makes your passkey with"
+say "you, and makes a first key. Your account ($WHO) is the one whose programs may use it."
+say "To approve on your iPhone, have it at hand with Tailscale on, as on this Mac. Without"
+say "Tailscale you approve on this Mac, with Touch ID, and need no phone. It takes about five"
+say "minutes, and is safe to run again: it keeps what is done."
 
-# ---- where the phone finds the pages
-step "How your phone reaches this Mac"
+# ---- where the approval site is, which decides where you approve
+step "Where you approve"
 # ts_state: sets NAME to this Mac's tailnet name when Tailscale is connected and can give the
 # approval site an HTTPS certificate; otherwise sets TS_WHY to missing, off or nohttps.
 ts_state() {
@@ -855,22 +893,26 @@ else:
   case "$out" in "ok "*) NAME=${out#ok } ;; nohttps) TS_WHY=nohttps ;; *) TS_WHY=off ;; esac
   return 0
 }
-# want_tailnet: waits until Tailscale is ready, or the person picks this Mac only (returns 1)
+# want_tailnet: waits until Tailscale is ready (returns 0), or the person picks this Mac only
+# (returns 1). --local-only picks this Mac only whatever Tailscale's state, and asks nothing.
 want_tailnet() {
   local c
   while :; do
     ts_state
+    [ "$LOCAL_ONLY" = y ] && return 1
     [ -n "$NAME" ] && return 0
     case "$TS_WHY" in
-      missing) warn "Tailscale is not installed on this Mac. Your iPhone reaches the approval site through it."
-               say "  Install it on this Mac and on the iPhone (https://tailscale.com/download), sign in"
-               say "  to the same account on both, and turn it on." ;;
-      off)     warn "Tailscale is installed but not connected. Open it on this Mac, sign in and turn it on."
-               say "  The iPhone needs Tailscale too, signed in to the same account." ;;
-      nohttps) warn "Tailscale is on, but your tailnet gives no HTTPS certificates, which the iPhone needs."
-               say "  Turn them on: https://login.tailscale.com/admin/dns, HTTPS Certificates, Enable HTTPS." ;;
+      missing) warn "Tailscale is not installed on this Mac. A passkey on your iPhone needs it: the phone"
+               say "  reaches the approval site through it. For that, install it on this Mac and on the"
+               say "  iPhone (https://tailscale.com/download), sign in to the same account on both, and"
+               say "  turn it on. Or approve on this Mac only, with no phone." ;;
+      off)     warn "Tailscale is installed but not connected. A passkey on your iPhone needs it: open it"
+               say "  on this Mac, sign in and turn it on. The iPhone needs Tailscale too, signed in to"
+               say "  the same account. Or approve on this Mac only, with no phone." ;;
+      nohttps) warn "Tailscale is on, but your tailnet gives no HTTPS certificates, which a passkey on the"
+               say "  iPhone needs. Turn them on: https://login.tailscale.com/admin/dns, HTTPS Certificates,"
+               say "  Enable HTTPS. Or approve on this Mac only, with no phone." ;;
     esac
-    [ "$LOCAL_ONLY" = y ] && return 1
     c=; ask c "r = check again, l = this Mac only (approve here with Touch ID), q = quit" "r"
     case "$c" in
       l|L) return 1 ;;
@@ -892,7 +934,7 @@ if [ -n "$EXISTING_URL" ]; then
     if [ -n "$NAME" ] && [ "$LOCAL_ONLY" != y ] && [ "$(passkeys_enrolled)" = 0 ]; then
       # Nothing is tied to the address yet, since passkeys are made for one address: move it.
       ok "Tailscale is on now. This set-up has no passkey yet, so it can move to the tailnet."
-      MOVE=; ask MOVE "Move the approval site to https://$NAME:$PORT, for the iPhone? (y/n)" "y"
+      MOVE=; ask MOVE "Move the approval site to https://$NAME:$PORT, to approve on the iPhone? (y/n)" "y"
       if [ "$MOVE" = y ] || [ "$MOVE" = yes ]; then
         sudo -u "$SIGNER_U" sed -i '' "s|^public_url *=.*|public_url  = \"https://$NAME:$PORT\"|" "$POLICY" || die "could not change the address in $POLICY"
         PUBLIC="https://$NAME:$PORT"
@@ -900,15 +942,16 @@ if [ -n "$EXISTING_URL" ]; then
       fi
     elif [ -n "$NAME" ] && [ "$LOCAL_ONLY" != y ]; then
       warn "This set-up approves on this Mac only ($PUBLIC), and its passkeys are made for"
-      say "  that address. To approve from the iPhone instead, start over: sudo $SELF purge,"
-      say "  then run this again."
+      say "  that address. For a passkey on the iPhone, start over: sudo $SELF purge, then run"
+      say "  this again. The SecondKey iPhone app needs no start over: Approvers in the SecondKey app."
     else
       ok "kept the address from the existing set-up: $PUBLIC (this Mac only)"
     fi ;;
   *)
     ok "kept the address from the existing set-up: $PUBLIC"
+    [ "$LOCAL_ONLY" != y ] || warn "--local-only is for a new set-up. This one keeps its address: its passkeys are made for it."
     ts_state
-    [ -n "$NAME" ] || warn "Tailscale is not connected now: the iPhone cannot reach the site until it is." ;;
+    [ -n "$NAME" ] || warn "Tailscale is not connected now: a phone cannot reach the approval site until it is." ;;
   esac
 else
   if want_tailnet; then TAILNET=y; else TAILNET=n; fi
@@ -922,9 +965,11 @@ else
   else
     NAME=
     PUBLIC="http://localhost:$PORT"
-    warn "This Mac only: the approval site will be at $PUBLIC, and you approve in this Mac's"
-    say "  browser with Touch ID. The QR codes below will not work on the iPhone; open their links"
-    say "  on this Mac. To move to the iPhone later, start over: sudo $SELF purge, then run this again."
+    ok "This Mac only: the approval site will be at $PUBLIC, and you approve in Safari on this"
+    say "  Mac, with Touch ID. A QR code below is for a phone, which cannot open this address: open"
+    say "  the link under it on this Mac. The SecondKey iPhone app can be added later with no"
+    say "  start over (Approvers in the SecondKey app). A passkey on the iPhone needs a start over"
+    say "  with Tailscale on: sudo $SELF purge, then run this again."
   fi
 fi
 [ -n "${PORT:-}" ] || die "could not work out the port from $PUBLIC"
@@ -1006,8 +1051,8 @@ sys.stdout.write(re.sub(r"(\[\[agent\]\]\nname\s*=\s*\"" + re.escape(name) + r"\
 else
   say "A few questions. Enter keeps the answer in brackets."
   echo
-  # The approver is the person who approves, under your macOS name; each phone becomes a passkey
-  # under it. --approver NAME picks another name.
+  # The approver is the person who approves, under your macOS name; each device of theirs becomes
+  # a passkey under it. --approver NAME picks another name.
   APPROVER=${APPROVER:-$WHO}
   printf '%s' "$APPROVER" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' || die "the name may have letters, digits, dot, dash and underscore"
   ask_key
@@ -1081,11 +1126,11 @@ else
 fi
 
 # ---- the passkey
-step "Your iPhone's passkey"
+step "Your passkey"
 if "$SK" admin approver list | grep -q "^$APPROVER  no passkey"; then
   add_phone "$APPROVER"
 else
-  ok "$APPROVER already has a passkey. Add another phone with: sudo $SELF add-phone"
+  ok "$APPROVER already has a passkey. Add another with: sudo $SELF add-passkey"
   accept_passkeys "$APPROVER"
 fi
 
@@ -1106,11 +1151,12 @@ printf '\n%s%s✓ SecondKey is set up%s\n\n' "$C_B" "$C_G" "$C_0"
 row() { printf '  %s%-14s%s %s\n' "$C_D" "$1" "$C_0" "$2"; }
 row "Approval site" "$PUBLIC"
 if [ -n "$KEY" ]; then
-  row "Connect" "secondkey ssh ${H_NAMES[0]:-SERVER}   unlocks it for that server if needed; approve on the iPhone"
-  row "Unlock" "secondkey unlock $KEY --for 1h --reason \"what for\"   then approve on the iPhone, and: $SSHCMD"
+  row "Connect" "secondkey ssh ${H_NAMES[0]:-SERVER}   asks for an unlock for that server if needed; you approve"
+  row "Unlock" "secondkey unlock $KEY --for 1h --reason \"what for\"   then you approve, and: $SSHCMD"
   row "Lock" "secondkey lock $KEY"
   row "Status" "secondkey status"
 fi
 row "AI agent" "claude mcp add --scope user secondkey -- secondkey mcp   (or: codex mcp add ...)"
-row "More" "sudo $SELF add-key | remove-key KEY | notify | add-phone | purge"
+row "Approve" "$(if site_local; then echo "at the approval site in Safari on this Mac, with your passkey"; else echo "at the approval site on your iPhone, or in Safari on this Mac, with your passkey"; fi)"
+row "More" "sudo $SELF add-key | remove-key KEY | notify | add-passkey | purge"
 row "Logs" "/var/log/secondkey-signer.log, -web.log, -agent.log"

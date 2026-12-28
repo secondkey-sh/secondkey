@@ -1,0 +1,310 @@
+{
+ "_": "What the installed secondkey would say, by its arguments, for shoot.sh --made-up: no command is run. A value that is not text is given as JSON. \"~/\" at the start of a text is the made-up home folder.",
+ "servers --json": {
+  "servers": [
+   {
+    "name": "a-server-with-quite-a-long-name-eu-central",
+    "address": "10.0.0.31",
+    "port": 22,
+    "keys": [
+     "prod"
+    ],
+    "users": [
+     "ubuntu",
+     "deploy"
+    ],
+    "generated": 33
+   },
+   {
+    "name": "aws-111122223333",
+    "address": "sts.amazonaws.com",
+    "port": 443,
+    "keys": [
+     "aws-prod"
+    ],
+    "users": [
+     "aws"
+    ],
+    "generated": 0,
+    "account": "111122223333"
+   },
+   {
+    "name": "azure-11111111-2222-3333-4444-555555555555",
+    "address": "login.microsoftonline.com",
+    "port": 443,
+    "keys": [
+     "azure-work"
+    ],
+    "users": [
+     "azure"
+    ],
+    "generated": 0,
+    "account": "11111111-2222-3333-4444-555555555555"
+   },
+   {
+    "name": "db-1",
+    "address": "10.0.0.21",
+    "port": 22,
+    "keys": [
+     "prod"
+    ],
+    "users": [
+     "ubuntu",
+     "deploy"
+    ],
+    "generated": 27,
+    "entries": [
+     {
+      "alias": "db-1",
+      "file": "~/.ssh/config",
+      "line": 16,
+      "clash": true
+     }
+    ]
+   },
+   {
+    "name": "digitalocean-66666666-7777-8888-9999-aaaaaaaaaaaa",
+    "address": "api.digitalocean.com",
+    "port": 443,
+    "keys": [
+     "do-shop"
+    ],
+    "users": [
+     "digitalocean"
+    ],
+    "generated": 0,
+    "account": "66666666-7777-8888-9999-aaaaaaaaaaaa"
+   },
+   {
+    "name": "github.com",
+    "address": "github.com",
+    "port": 22,
+    "keys": [
+     "github"
+    ],
+    "users": [
+     "git"
+    ],
+    "generated": 57
+   },
+   {
+    "name": "nas",
+    "address": "192.168.1.20",
+    "port": 2222,
+    "keys": [
+     "home"
+    ],
+    "users": [
+     "admin"
+    ],
+    "generated": 0,
+    "entries": [
+     {
+      "alias": "nas",
+      "file": "~/.ssh/config",
+      "line": 22,
+      "clash": true
+     }
+    ],
+    "held": "your own ssh config has it at 192.168.1.20:22 (~/.ssh/config:22)",
+    "held_at": "192.168.1.20:2222"
+   },
+   {
+    "name": "office-vpn",
+    "address": "203.0.113.11",
+    "port": 22,
+    "keys": [
+     "office"
+    ],
+    "users": [
+     "root",
+     "ubuntu"
+    ],
+    "generated": 39,
+    "entries": [
+     {
+      "alias": "office-vpn-old",
+      "file": "~/.ssh/config.d/office",
+      "line": 2
+     }
+    ]
+   },
+   {
+    "name": "office-vpn-proxy",
+    "address": "203.0.113.12",
+    "port": 22,
+    "keys": [
+     "office"
+    ],
+    "users": [
+     "root",
+     "ubuntu"
+    ],
+    "generated": 45
+   },
+   {
+    "name": "office-web",
+    "address": "203.0.113.80",
+    "port": 22,
+    "keys": [
+     "office"
+    ],
+    "users": [
+     "root",
+     "ubuntu"
+    ],
+    "generated": 51,
+    "entries": [
+     {
+      "alias": "www",
+      "file": "~/.ssh/config.d/office",
+      "line": 14
+     }
+    ]
+   },
+   {
+    "name": "router",
+    "address": "192.168.1.1",
+    "port": 22,
+    "keys": [
+     "home"
+    ],
+    "users": [
+     "admin"
+    ],
+    "generated": 9
+   },
+   {
+    "name": "staging-1",
+    "address": "10.1.0.11",
+    "port": 22,
+    "keys": [
+     "staging"
+    ],
+    "users": [
+     "ubuntu"
+    ],
+    "generated": 0
+   },
+   {
+    "name": "web-1",
+    "address": "10.0.0.11",
+    "port": 22,
+    "keys": [
+     "prod"
+    ],
+    "users": [
+     "ubuntu",
+     "deploy"
+    ],
+    "generated": 15,
+    "entries": [
+     {
+      "alias": "web-1-old",
+      "file": "~/.ssh/config",
+      "line": 4
+     }
+    ]
+   },
+   {
+    "name": "web-2",
+    "address": "10.0.0.12",
+    "port": 22,
+    "keys": [
+     "prod"
+    ],
+    "users": [
+     "ubuntu",
+     "deploy"
+    ],
+    "generated": 21,
+    "entries": [
+     {
+      "alias": "web-2-old",
+      "file": "~/.ssh/config",
+      "line": 10
+     }
+    ]
+   }
+  ],
+  "others": [
+   {
+    "alias": "build-1",
+    "address": "10.0.2.14",
+    "port": 22,
+    "user": "ci",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "mail",
+    "address": "203.0.113.25",
+    "port": 2222,
+    "user": "root",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "old-laptop",
+    "address": "192.168.1.77",
+    "port": 22,
+    "user": "ann",
+    "file": "~/.ssh/config"
+   }
+  ],
+  "ssh_config": "~/.secondkey/ssh_config"
+ },
+ "import --help": "usage: secondkey import [--config FILE] [--list | --plan FILE [--keys] [--install]]",
+ "import --list --fast": {
+  "candidates": [
+   {
+    "alias": "build-1",
+    "address": "10.0.2.14",
+    "port": 22,
+    "user": "ci",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "mail",
+    "address": "203.0.113.25",
+    "port": 2222,
+    "user": "root",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "old-laptop",
+    "address": "192.168.1.77",
+    "port": 22,
+    "user": "ann",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "web-1-old",
+    "address": "10.0.0.11",
+    "port": 22,
+    "user": "ubuntu",
+    "file": "~/.ssh/config",
+    "key": "prod"
+   },
+   {
+    "alias": "bastion-eu",
+    "address": "198.51.100.7",
+    "port": 22,
+    "user": "ann",
+    "file": "~/.ssh/config"
+   },
+   {
+    "alias": "inner-db",
+    "address": "10.9.0.5",
+    "port": 22,
+    "user": "postgres",
+    "file": "~/.ssh/config",
+    "jump": "bastion-eu"
+   },
+   {
+    "alias": "printer",
+    "file": "~/.ssh/config",
+    "problem": "no HostName, and the name is not an address"
+   }
+  ]
+ },
+ "key --help": "usage: secondkey key create NAME | install NAME [SERVER] | uninstall NAME [SERVER] | check NAME | delete NAME [--force] | rotate NAME"
+}

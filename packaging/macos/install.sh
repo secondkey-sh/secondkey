@@ -129,5 +129,5 @@ sudo /bin/sh -c "$AS_ROOT" sh "$(b64 < "$tmp/signers")" "$(b64 < "$tmp/manifest"
 if [ -f /Library/LaunchDaemons/dev.secondkey.agent.plist ]; then
   printf '\nSecondKey %s is installed and its services restarted.\n' "$version"
 else
-  printf '\nSecondKey %s is installed. Next, set it up (it asks a few questions and shows a QR code\nfor your phone):\n\n  sudo /Library/SecondKey/setup.sh\n' "$version"
+  printf '\nSecondKey %s is installed. Next, set it up (it asks a few questions and makes a passkey\nwith you):\n\n  sudo /Library/SecondKey/setup.sh\n' "$version"
 fi

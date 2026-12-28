@@ -18,7 +18,7 @@ import (
 const sshUsage = `usage: secondkey ssh [--for 30m] [--reason TEXT] [--key NAME] [--scope process] [ssh options] SERVER [COMMAND...]
 
 Connects with ssh. If the key that reaches SERVER is locked, it first asks for an unlock of
-that server only and waits for the approval on your phone. The unlock is for this terminal tab
+that server only and waits for your approval. The unlock is for this terminal tab
 or agent; with --scope process it is for this one connection, and ends with it.`
 
 // sshDefaultFor is how long an unlock asked for by `secondkey ssh` lasts, unless --for or the
@@ -98,7 +98,7 @@ func cmdSSH(args []string) error {
 		return fmt.Errorf("key %s waits for you to confirm it with your passkey on the approval site's first page", k.Name)
 	case k.Covers(name):
 	case k.WaitingHere() != "":
-		return fmt.Errorf("request %s to unlock key %s is already waiting. Approve or deny it on your phone, then run this again", k.WaitingHere(), k.Name)
+		return fmt.Errorf("request %s to unlock key %s is already waiting. Approve or deny it, then run this again", k.WaitingHere(), k.Name)
 	default:
 		if err := unlockForSSH(f, &k, name, dur, reason, scope); err != nil {
 			return err
@@ -165,11 +165,11 @@ func shortDuration(d time.Duration) string {
 func approveWhere(touchID string) string {
 	switch touchID {
 	case "ready":
-		return "Approve with Touch ID on this Mac, or on your phone."
+		return "Approve with Touch ID on this Mac, or on the approval site."
 	case "next":
-		return "Approve on your phone. That approval also sets up Touch ID on this Mac for this key, for next time."
+		return "Approve with a passkey on the approval site. That approval also sets up Touch ID on this Mac for this key, for next time."
 	}
-	return "Approve on your phone."
+	return "Approve on the approval site, or in the iPhone app if one is paired."
 }
 
 // waitApproval waits while an unlock request is pending and says how it ended.

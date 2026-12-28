@@ -1564,11 +1564,16 @@ func confirmTests() async {
         for name in ["", "../x", "a b", "a#b", "a?b", "-x", "a/b", "k%2Fx", String(repeating: "a", count: 65)] {
             expect(Store.confirmURL(site: "https://mac.example.ts.net", key: name) == nil, "a link for the name \(name)")
         }
-        // The iPhone needs Tailscale for the site on the tailnet; on localhost it is not said at all.
-        expectContains(ConfirmGuide.phoneWords(site: "https://mac.example.ts.net"), "needs Tailscale")
+        // The iPhone needs Tailscale for the site on the tailnet. On localhost no phone opens the
+        // site, so there is no code to scan and nothing is said of one.
+        expectContains(ConfirmGuide.phoneWords(site: "https://mac.example.ts.net") ?? "", "with Tailscale on")
         for local in ["http://localhost:8446", "http://127.0.0.1:8446", "http://[::1]:8446"] {
-            expect(!ConfirmGuide.phoneWords(site: local).contains("Tailscale"), "Tailscale said for \(local)")
+            expect(ConfirmGuide.phoneWords(site: local) == nil, "a code for the phone at \(local)")
+            expect(!Phone.allowStep(siteOnThisMac: true).contains("scan"), "a code to scan for a site on this Mac")
         }
+        expectContains(Phone.allowStep(siteOnThisMac: false), "scan the code")
+        expectContains(Phone.allowStep(siteOnThisMac: true), "Allow with Passkey")
+        expectEqual(TouchIDWords.leave, "Leave Waiting")
         // A bad site or name opens nothing and watches nothing.
         let agent = try FakeAgent(["status": ["site": "file:///etc/passwd", "keys": [agentKey("staging", status: "unconfirmed")]]])
         defer { agent.stop() }

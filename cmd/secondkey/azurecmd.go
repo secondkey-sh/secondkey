@@ -37,7 +37,7 @@ const azureUsage = `usage: secondkey azure add [NAME] [--tenant TENANT]
 
 add keeps your sign-in to Microsoft under a key in this Mac's chip (NAME, or azure). It opens
 Microsoft's sign-in page in your browser, and Microsoft says which tenant the sign-in is in.
-Then the usual steps: the policy (with sudo, once), the key (confirmed on your phone), and the
+Then the usual steps: the policy (with sudo, once), the key (confirmed with your passkey), and the
 sign-in is stored. --tenant names a tenant you are a guest in, by its id or a domain.
 
 az runs the az command with what it asks for coming from SecondKey: secondkey az group list.

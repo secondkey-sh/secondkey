@@ -79,4 +79,47 @@ func viewTests() async {
         }
     }
     NSApp.appearance = nil
+
+    await Tests.run("with made-up keys a drawing asks nothing of this Mac: no agent, no installed command, no service") {
+        let answers = try require(probeMadeUpAnswers(beside: path), "fixture-commands.json beside the fixture")
+        let dir = try shortTempDir()
+        defer { probeMadeUp = nil; Program.installed = "/nonexistent/secondkey"; try? FileManager.default.removeItem(atPath: dir) }
+        // A command that would leave a mark, and an agent that would answer.
+        let program = dir + "/secondkey"
+        try "#!/bin/sh\necho ran >> '\(dir)/ran'\n".write(toFile: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program)
+        Program.installed = program
+        let agent = try FakeAgent { _, _ in .json(["status": "ok"]) }
+        defer { agent.stop() }
+        probeMadeUp = answers
+
+        let servers = ServersState()
+        await servers.load(socket: agent.path)
+        expectEqual(servers.error, nil, "the made-up servers are read")
+        let made = try AgentClient.decode(Data(contentsOf: URL(fileURLWithPath: path)))
+        let named = Set((made.keys ?? []).filter { !$0.isSign }.flatMap(\.hostNames))
+        expectEqual(Set(servers.servers.map(\.name)), named, "the made-up servers are the fixture's keys' servers")
+        expect(!servers.others.isEmpty, "and some entries of an ssh config that are in no key")
+        let other = await Program.run(["key", "check", "prod"], socket: agent.path, timeout: 5)
+        expect(!other.ok, "a command with no made-up answer worked: \(other)")
+        let split = await Program.runSplit(["import", "--list", "--fast"], socket: agent.path, timeout: 5) { _ in }
+        expect(split.ok && split.out.contains("candidates"), "the made-up ssh config: \(split)")
+        expect(!FileManager.default.fileExists(atPath: dir + "/ran"), "the installed command was run")
+
+        do {
+            _ = try AgentClient(path: agent.path).call(AgentRequest(op: "status"))
+            expect(false, "the agent was asked")
+        } catch {}
+        expectEqual(agent.requests.count, 0, "the agent heard something")
+        let services = await Services.read()
+        expectEqual(services.map(\.name), Services.names)
+        expect(services.allSatisfy { $0.installed && $0.running }, "made-up services run")
+        expectEqual(Update.candidates(), [])
+        expectEqual(SSHConfig.alias(address: "10.0.0.11", port: 22, not: "web-1"), nil)
+
+        // And without it, the same calls go where they always go.
+        probeMadeUp = nil
+        let real = await Program.run(["servers", "--json"], socket: agent.path, timeout: 5)
+        expect(real.ok && FileManager.default.fileExists(atPath: dir + "/ran"), "the stand-in command did not run once made-up was off: \(real)")
+    }
 }

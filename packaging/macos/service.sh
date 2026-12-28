@@ -153,4 +153,4 @@ echo "The agent unlocks a key only on an approval signed by a passkey on its own
 echo "broker cannot change. The list is empty until you fill it:"
 echo "  on the broker:  secondkey admin approver export > passkeys.json"
 echo "  bring the file here, then:  sudo $BIN/secondkey trust add < passkeys.json"
-echo "and compare each code it shows with the Passkeys page on your phone."
+echo "and compare each code it shows with the Passkeys page of the approval site."

@@ -1053,7 +1053,7 @@ says    "admin key move-server gives the server a new key, as the same users" "t
                                                            "$SK" admin key move-server imp imp4 imp4
 says    "the old key opens one server now"                 "key imp  locked, on 1 host(s)" "$SK" key list
 says    "the new key is declared, not made yet"            "key imp4  declared in the policy, not created yet" "$SK" key list
-says    "run again, it makes the new key and asks for a confirmation" "Confirm key imp4 on your phone" \
+says    "run again, it makes the new key and asks for a confirmation" "Confirm key imp4 on the approval site" \
                                                            env HOME="$W/importhome" PATH="$W/fakessh:$PATH" "$SK" key move-server imp imp4
 works   "the approver confirms it"                         tk -keep broker confirm imp4
 says    "run again, it puts the new key on the server"     "imp4 now opens with key imp4, and no longer with imp" \

@@ -6,7 +6,7 @@
 <title>SecondKey: your AI agent gets the keys only when you tap</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="alternate" type="text/markdown" href="/agent.md" title="Instructions for AI agents">
-<meta name="description" content="Your AI agent reaches your servers, git hosts and cloud accounts only while you approve it with a passkey on your iPhone. The keys live in your Mac's Secure Enclave and lock again by themselves.">
+<meta name="description" content="Your AI agent reaches your servers, git hosts and cloud accounts only while you approve it: with a passkey, with Touch ID on a Mac, or with Face ID in the iPhone app. The keys live in your Mac's Secure Enclave and lock again by themselves.">
 <link rel="stylesheet" href="/home.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
   <section class="lead">
     <div class="pitch">
       <h1>Your agent gets the keys.<br>Only when you <span class="mark">tap</span>.</h1>
-      <p class="sub">Keys for SSH, git and cloud providers stay locked in your Mac's chip until you approve, on your iPhone or with Touch ID. Works with any AI agent.</p>
+      <p class="sub">Keys for servers, git hosts and cloud accounts stay locked in your Mac's chip until you approve, on your iPhone or with Touch ID. Works with Claude Code, Codex and any agent that runs commands.</p>
     </div>
     <div class="get">
       <div class="row">
@@ -32,11 +32,11 @@
         <code id="install">curl -fsSL https://secondkey.secondstack.ai/install.sh | sh</code>
         <button type="button" class="copy" data-copy-text="#install" aria-label="Copy the install command">Copy</button>
       </div>
-      <p class="needs">Paste the first line into your agent and it sets everything up with you. Needs an Apple silicon Mac, an iPhone and Tailscale. <button type="button" id="copy-full">No web access? Copy it all</button></p>
+      <p class="needs">Paste the first line into your agent and it sets everything up with you. Needs an Apple silicon Mac; an iPhone and Tailscale are <a href="/quickstart.html#approve">optional</a>. <button type="button" id="copy-full">No web access? Copy it all</button></p>
     </div>
   </section>
 
-  <figure class="scene" id="scene" data-step="0" data-gate="locked" data-by="phone" aria-label="How an unlock works: the agent asks, the Mac that holds the keys asks you, you approve on your iPhone with Face ID or on another Mac with Touch ID, the Mac's Secure Enclave unlocks the key for a set time, the agent reaches the servers or the account that key is for, and the key locks again.">
+  <figure class="scene" id="scene" data-step="0" data-gate="locked" data-by="phone" aria-label="How an unlock works: the agent asks, the Mac that holds the keys asks you, you approve on your iPhone with Face ID or on a Mac with Touch ID, the Mac's Secure Enclave unlocks the key for a set time, the agent reaches the servers or the account that key is for, and the key locks again.">
    <div class="stage" id="stage">
     <svg class="lines" aria-hidden="true">
       <g class="for-wide">
@@ -87,7 +87,7 @@
       <div class="iphone">
         <div class="island"></div>
         <picture>
-          <img src="/img/phone-app.jpg" width="390" height="848" alt="The SecondKey app on the iPhone: any command as root on web1 and web2 for 30 minutes, with key work on mac, the agent's reason, and Approve with Face ID.">
+          <img src="/img/phone-app.jpg" width="390" height="848" alt="The SecondKey app on the iPhone: a request for any command as root on web1 and web2 with the key work, who can use it, the agent's reason, and the buttons Deny and Approve for 30 min.">
         </picture>
         <div class="faceid" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M4 13V9a5 5 0 0 1 5-5h4M27 4h4a5 5 0 0 1 5 5v4M36 27v4a5 5 0 0 1-5 5h-4M13 36H9a5 5 0 0 1-5-5v-4M14 15v3M26 15v3M20 15v8h-2M14 28c3.5 3 8.5 3 12 0"/></svg></div>
         <div class="approved" aria-hidden="true"><span></span>Approved</div>
@@ -101,7 +101,7 @@
         <span><b>Your Mac</b><em>Secure Enclave</em></span>
         <i class="led" aria-hidden="true"></i>
       </div>
-      <p class="tag">holds the keys,<br>runs the broker</p>
+      <p class="tag">holds the keys,<br>checks every approval</p>
     </div>
 
     <div class="actor mac">
@@ -111,7 +111,7 @@
             <div class="titlebar"><i></i><i></i><i></i></div>
             <picture>
               <source srcset="/img/app-approver-dark.jpg" media="(prefers-color-scheme: dark)">
-              <img src="/img/app-approver-light.jpg" width="1200" height="757" alt="The SecondKey app's map on another Mac: this Mac approves with Touch ID for the Mac that holds the keys, and shows that Mac's keys and the servers each one opens.">
+              <img src="/img/app-approver-light.jpg" width="1200" height="757" alt="The SecondKey app's map on another Mac: this Mac approves with Touch ID for the Mac that holds the keys, and shows that Mac's keys with the servers and git hosts each one opens.">
             </picture>
           </div>
           <div class="touch" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 8.5a7 7 0 0 1 11 0M4.5 13a7.5 7.5 0 0 1 15 0v2M8 20c.7-1.5 1-3.4 1-6a3 3 0 0 1 6 0c0 1 0 2-.2 3M12 13.5c0 3-.4 5.4-1.3 7.5M15.6 19.5c.2-.8.3-1.5.4-2.5M4.6 17c.3-.9.4-2 .4-3"/></svg><span><b>Unlock work?</b><em>Touch ID to approve</em></span></div>
@@ -133,14 +133,71 @@
    </div>
    <ol class="steps">
      <li><button type="button" data-go="0"><b>The agent asks</b><span>Which key, which servers or account, and why. It cannot approve, so your Mac asks you.</span></button></li>
-     <li><button type="button" data-go="1"><b>You approve</b><span>With Face ID on the iPhone, in the app or with your passkey, or Touch ID on a Mac. Each shows exactly what it asked.</span></button></li>
+     <li><button type="button" data-go="1"><b>You approve</b><span>With Face ID on the iPhone, in the app or with your passkey, or with Touch ID on a Mac. Each shows what the agent asked for.</span></button></li>
      <li><button type="button" data-go="2"><b>The chip unlocks the key</b><span>It was made in the Mac's Secure Enclave and never leaves it.</span></button></li>
      <li><button type="button" data-go="3"><b>The agent works</b><span>On what that key opens, for the time you chose. Other programs on the Mac cannot use it.</span></button></li>
-     <li><button type="button" data-go="4"><b>It locks again</b><span>By itself, or when the agent is done.</span></button></li>
+     <li><button type="button" data-go="4"><b>It locks again</b><span>By itself when the time is up, when the agent is done, or when you lock it.</span></button></li>
    </ol>
   </figure>
 
   <p class="honest">Runs on your Mac. No cloud service holds a key or can approve. A prototype with no security review yet, and it cannot stop malware with root on your Mac. <a href="/guide.html#protects">What it protects</a></p>
+
+  <section class="more" id="kinds" aria-labelledby="h-kinds">
+    <h2 id="h-kinds">What a key is for</h2>
+    <p class="say">Every key is made in the Mac's chip and stays there. Its kind decides what a program gets while it is unlocked.</p>
+    <ul class="kinds">
+      <li><b>Servers</b><span>An SSH login, on all of the key's servers or only the ones you leave ticked. A server needs one line in <code>authorized_keys</code> and nothing installed.</span></li>
+      <li><b>Git hosts</b><span>GitHub, GitLab or your own. <code>git push</code> and <code>git pull</code> work as usual, and a locked key asks by itself.</span></li>
+      <li><b>AWS accounts</b><span>Credentials that end by themselves, for the <code>aws</code> command. A program never gets the access key.</span></li>
+      <li><b>Azure tenants</b><span>Tokens that end by themselves, for <code>az</code>. A program never gets your sign-in to Microsoft.</span></li>
+      <li><b>DigitalOcean teams</b><span>The Mac makes each call for <code>doctl</code> and hands back the answer. The API token is handed to no program.</span></li>
+      <li><b>Signing files</b><span>Signatures over files, a release for example. Such a key never signs a login.</span></li>
+    </ul>
+    <p class="small">Not protected: a program can copy a cloud credential it was handed, and a copy works until it ends, even after a lock. One unlock of such a key covers everything its access key, sign-in or token may do. <a href="/architecture.html#kinds">Each kind and its limits</a></p>
+  </section>
+
+  <section class="more" id="approve" aria-labelledby="h-approve">
+    <h2 id="h-approve">How you approve</h2>
+    <p class="say">Each way shows the request and signs exactly that request. The Mac checks the signature itself before it unlocks anything.</p>
+    <div class="ways">
+      <figure>
+        <img class="tall" src="/img/site-request.png" width="780" height="1688" loading="lazy" alt="The approval site on a phone: a request for any command as root on web1 and web2, with the servers to untick, the time, the agent's reason, the key, and the buttons Deny and Approve with Passkey.">
+        <figcaption><b>A passkey</b>On SecondKey's approval site, in Safari on your iPhone or on the Mac. The setup makes the first one with you. A passkey also confirms a new key and allows the other two ways.</figcaption>
+      </figure>
+      <figure>
+        <picture>
+          <source srcset="/img/app-touchid-dark.png" media="(prefers-color-scheme: dark)">
+          <img class="win-shot" src="/img/app-touchid-light.png" width="630" height="595" loading="lazy" alt="The Touch ID window of the Mac app: a program wants to unlock the key prod as root on two servers, with the times to choose, the reason it gave, and Touch ID to approve.">
+        </picture>
+        <figcaption><b>Touch ID on a Mac</b>In a window the Mac app opens when a request waits. On the Mac that asked it needs no phone and no network. Another Mac of yours can approve too, over your tailnet.</figcaption>
+      </figure>
+      <figure>
+        <picture>
+          <source srcset="/img/phone-request-dark.png" media="(prefers-color-scheme: dark)">
+          <img class="tall" src="/img/phone-request-light.png" width="780" height="1696" loading="lazy" alt="The SecondKey iPhone app: the same request, with who can use the key, the agent's reason, and the buttons Deny and Approve for 30 min.">
+        </picture>
+        <figcaption><b>Face ID in the iPhone app</b>No web page and no passkey prompt, and it works with Tailscale off on the phone. <a href="https://apps.apple.com/us/app/secondkey-secrets-for-agents/id6849417520">SecondKey in the App Store</a></figcaption>
+      </figure>
+    </div>
+    <p class="small">Touch ID and Face ID approve unlocks and nothing else, and only after a passkey allowed them. <a href="/quickstart.html#approve">Where you approve, with and without Tailscale</a></p>
+  </section>
+
+  <section class="more two" aria-label="The Mac app and how SecondKey is built">
+    <div>
+      <h2>The Mac app</h2>
+      <p class="say">In the menu bar: every key and whether it is unlocked, the servers and accounts each one opens, who can approve, and what was asked for. It adds keys and servers, and locks a key with one click.</p>
+      <a class="frame" href="/guide.html#app"><img src="/img/app-keys-light.png" width="1470" height="958" loading="lazy" alt="The Keys page of the Mac app: ten keys for servers, a git host, an AWS account, an Azure tenant, a DigitalOcean team and signing files, three of them unlocked, each with a Lock Key or Unlock button."></a>
+      <p class="small"><a href="/guide.html#app">The app, in the user guide</a></p>
+    </div>
+    <div>
+      <h2>How it is built</h2>
+      <p class="say">Three services on your Mac, under three hidden accounts. The password the chip needs is in two halves, and the part that faces the network holds no secret.</p>
+      <a class="frame paper" href="/architecture.html"><img src="/img/architecture.png" width="2400" height="1640" loading="lazy" alt="The parts of SecondKey: on your Mac, the signer and the front end, the local agent and the Secure Enclave, and the AI agent in your account; outside it, your iPhone and your servers. Seven numbered arrows follow one unlock from the agent's request to the SSH login."></a>
+      <p class="small"><a href="/architecture.html">Architecture: the parts, what each holds, an unlock step by step</a></p>
+    </div>
+  </section>
+
+  <p class="start"><a class="go" href="/quickstart.html">Quickstart</a><a href="/guide.html">User guide</a><a href="/guide.html#protects">What it protects against</a></p>
 </main>
 
 <footer class="foot"><a href="/quickstart.html">Quickstart</a><a href="/guide.html">User guide</a><a href="/architecture.html">Architecture</a><a href="/privacy.html">Privacy</a><a href="/agent.md">For AI agents</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/secondkey-sh/secondkey">GitHub</a><span>Functional Source License, Apache 2.0 after two years</span></footer>

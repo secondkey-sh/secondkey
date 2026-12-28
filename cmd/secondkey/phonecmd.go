@@ -190,7 +190,7 @@ func phoneAdd(name string, rpc func(string, map[string]string, any) error, noWai
 		return errors.New("not paired: the phone was taken off again. If the codes differ, somebody else's phone scanned the code, or the app is not the real one; do not go on until you know which")
 	}
 
-	fmt.Printf("\nNow allow it with your passkey. Open the approval pages, go to Passkeys, find\n\"Face ID on the iPhone %s\" with the code %s, and tap Allow with passkey.\nWithout Tailscale on the phone, do it in Safari on this Mac, with the same passkey.\n\nWaiting for the passkey...\n", showName(name), p.Code)
+	fmt.Printf("\nNow allow it with your passkey. Open the approval pages, go to Passkeys, find\n\"Face ID on the iPhone %s\" with the code %s, and choose Allow with Passkey.\nWithout Tailscale on the phone, do it in Safari on this Mac, with the same passkey.\n\nWaiting for the passkey...\n", showName(name), p.Code)
 	allowed := false
 	for deadline := time.Now().Add(10 * time.Minute); !allowed && time.Now().Before(deadline); {
 		time.Sleep(2 * time.Second)

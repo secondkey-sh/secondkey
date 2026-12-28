@@ -8,10 +8,10 @@ import SwiftUI
 // Every name probePane knows, with a key of fixture.json where a name takes one. The tests draw
 // each of these; a new view added below belongs in this list too.
 let probePaneNames = [
-    "menu", "keys", "servers", "git", "map", "cloud", "signing", "passkeys", "agent", "settings", "settings:notifications", "settings:notifications:many", "notify:site", "notify:stop",
+    "menu", "keys", "servers", "git", "map", "cloud", "signing", "passkeys", "agent", "services", "settings", "settings:notifications", "settings:notifications:many", "notify:site", "notify:stop",
     "passkeys:offered", "passkeys:approver", "passkeys:setup", "passkeys:accept", "unlock:github", "unlock:aws-prod", "unlock:azure-work", "unlock:do-shop",
     "menu:approver", "mac", "mac:wait", "map:approver", "map:both", "mac:add", "mac:add:servers", "mac:add:sign", "mac:add:azure", "mac:add:digitalocean",
-    "touchid", "touchid:git", "touchid:mac", "touchid:mac:any", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:azure", "touchid:digitalocean", "touchid:sign",
+    "touchid", "touchid:two", "touchid:git", "touchid:mac", "touchid:mac:any", "touchid:shorter", "touchid:stopped", "touchid:many", "touchid:all", "touchid:aws", "touchid:azure", "touchid:digitalocean", "touchid:sign",
     "add", "add:git", "add:aws", "add:aws:key", "add:aws:confirm", "add:aws:done", "add:azure", "add:azure:signed", "add:azure:confirm", "add:azure:done", "add:digitalocean", "add:digitalocean:checked", "add:digitalocean:key", "add:digitalocean:confirm", "add:digitalocean:done", "add:result", "add:many", "passkey:add", "phone:add",
     "add:sign", "add:sign:confirm", "add:sign:done", "key:release", "key:backups", "add:confirm", "add:confirm:one", "key:staging", "guide:open",
     "backup", "backup:start", "backup:found", "backup:several",
@@ -21,21 +21,63 @@ let probePaneNames = [
     "setup", "search", "details:prod", "agent:services",
     "key:azure-work", "azure:empty", "azure:signing", "key:do-shop", "digitalocean:empty",
     "keys:problem", "cloud:problem", "menu:problem", "installagain:prod", "key:home",
+    "local:passkeys:setup", "local:phone:add", "local:passkey:add", "local:add:confirm:one", "local:guide:open",
+    "local:setup", "local:notify:stop", "local:settings:notifications",
 ]
+
+// What the installed secondkey would say, by its arguments, from fixture-commands.json beside
+// the fixture. A value that is not text is JSON, written out as the command would. "~/" at the
+// start of a text is the home folder of this run, so that the app shortens it as it does a
+// real one.
+func probeMadeUpAnswers(beside fixture: String) -> [String: String]? {
+    let file = URL(fileURLWithPath: fixture).deletingLastPathComponent().appendingPathComponent("fixture-commands.json")
+    guard let data = try? Data(contentsOf: file), let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    let home = NSHomeDirectory() + "/"
+    func expand(_ v: Any) -> Any {
+        if let s = v as? String { return s.hasPrefix("~/") ? home + s.dropFirst(2) : s.replacingOccurrences(of: "(~/", with: "(" + home) }
+        if let a = v as? [Any] { return a.map(expand) }
+        if let d = v as? [String: Any] { return d.mapValues(expand) }
+        return v
+    }
+    var out: [String: String] = [:]
+    for (args, said) in all where args != "_" {
+        if let s = said as? String {
+            out[args] = s
+        } else if let d = try? JSONSerialization.data(withJSONObject: expand(said)) {
+            out[args] = String(decoding: d, as: UTF8.self)
+        }
+    }
+    return out
+}
+
+// A key for servers, for a request that names servers: prod if there is one, else the first
+// that is for no git host, cloud or signing. The first key of all may be one for an AWS account.
+@MainActor
+func probeServerKey(_ store: Store) -> String {
+    let servers = store.keys.filter { !$0.isGit && !$0.isCloud && !$0.isSign }
+    return (servers.first { $0.name == "prod" } ?? servers.first)?.name ?? "prod"
+}
 
 // Draws one view by name: sets the store up for it and hands the view to draw, with its size
 // (nil: the view's own) and how long to let it settle. Returns why it could not, or nil.
 @MainActor
 func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
                draw: (AnyView, CGSize?, Double) async -> Void) async -> String? {
+    if name.hasPrefix("local:") {
+        // The same view on a Mac set up for this Mac only: the approval site at localhost, where
+        // no phone reaches it. Its words and its QR codes differ.
+        store.probeSite("http://localhost:8443")
+        return await probePane(String(name.dropFirst(6)), store: store, window: window, wait: wait, draw: draw)
+    }
     let panes = [
         "keys": Pane.keys, "servers": Pane.servers, "map": Pane.map,
-        "passkeys": Pane.passkeys, "agent": Pane.mac, "setup": Pane.setup, "settings": Pane.settings, "git": Pane.git, "cloud": Pane.cloud, "signing": Pane.signing,
+        "passkeys": Pane.passkeys, "agent": Pane.mac, "services": Pane.mac, "setup": Pane.setup, "settings": Pane.settings, "git": Pane.git, "cloud": Pane.cloud, "signing": Pane.signing,
     ]
-    if name == "touchid" || name == "touchid:git" || name == "touchid:stopped" || name == "touchid:shorter" {
+    if name == "touchid" || name == "touchid:git" || name == "touchid:stopped" || name == "touchid:shorter" || name == "touchid:two" {
         // The window a waiting request opens when Touch ID is on, with the time asked picked;
         // touchid:shorter, with a shorter time picked; touchid:git, for a key of git hosts;
-        // touchid:stopped, after macOS gave up waiting for a touch.
+        // touchid:stopped, after macOS gave up waiting for a touch; touchid:two, with two
+        // servers of short names, as the site shows the window.
         let git = name == "touchid:git"
         let times = ["2h0m0s", "1h0m0s", "30m0s", "15m0s"]
         probeTouchIDStopped = name == "touchid:stopped"
@@ -45,9 +87,9 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
             program: "claude", reason: "push the fix for the login page to octocat/website", duration: "2h0m0s",
             servers: ["github.com"], users: "git",
             intent: "", nonce: Data(), blob: Data(), times: times) : TouchIDPrompt(
-            id: "0123456789ab", key: store.keys.first?.name ?? "prod", for: "Claude Code, thread \"fix nginx on the edge proxies\"",
+            id: "0123456789ab", key: probeServerKey(store), for: "Claude Code, thread \"fix nginx on the edge proxies\"",
             program: "claude", reason: "restart nginx on web1 and web2 after the config change", duration: "2h0m0s",
-            servers: ["web1", "web2-with-a-rather-long-name.internal.example.com"], users: "root",
+            servers: name == "touchid:two" ? ["web1", "web2"] : ["web1", "web2-with-a-rather-long-name.internal.example.com"], users: "root",
             intent: "", nonce: Data(), blob: Data(), times: times)
         var picked: TouchIDPrompt?
         if name == "touchid:shorter" { picked = prompt; picked?.duration = "30m0s" }
@@ -82,7 +124,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         let many = (1...16).map { "web\($0)" } + (1...8).map { "db\($0)" } + (0...9).map { "worker-0\($0)" }
             + ["cache1", "cache2", "cache3", "edge-fra", "edge-ams", "bastion.internal.example.com"]
         let prompt = TouchIDPrompt(
-            id: "0123456789af", key: name == "touchid:aws" ? "aws-prod" : store.keys.first?.name ?? "prod",
+            id: "0123456789af", key: name == "touchid:aws" ? "aws-prod" : probeServerKey(store),
             for: "Claude Code, thread \"roll out the nginx fix\"", program: "claude",
             reason: name == "touchid:aws" ? "list the load balancers of the edge proxies" : "restart nginx everywhere after the config change",
             duration: "30m0s",
@@ -520,7 +562,7 @@ func probePane(_ name: String, store: Store, window: CGSize, wait: Double,
         store.selection = Pane.server(server)
         await draw(AnyView(MainWindow().environmentObject(store)), window, wait)
     } else {
-        return "no pane called \(name); there are: menu keys servers git cloud signing map passkeys passkeys:offered passkeys:approver passkeys:setup passkeys:accept unlock:NAME agent settings settings:notifications settings:notifications:many notify:site notify:stop menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:azure add:azure:signed add:azure:confirm add:azure:done azure:empty azure:signing touchid:azure mac:add:azure add:digitalocean add:digitalocean:checked add:digitalocean:key add:digitalocean:confirm add:digitalocean:done digitalocean:empty touchid:digitalocean mac:add:digitalocean add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME untillocked:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY cancelled:KEY server server:NAME servers:search servers:search:TEXT"
+        return "no pane called \(name); there are: menu keys servers git cloud signing map passkeys passkeys:offered passkeys:approver passkeys:setup passkeys:accept unlock:NAME agent services settings settings:notifications settings:notifications:many notify:site notify:stop menu:approver mac mac:wait map:approver map:both touchid touchid:git touchid:mac touchid:shorter touchid:sign add add:git add:aws add:aws:key add:aws:confirm add:aws:done add:azure add:azure:signed add:azure:confirm add:azure:done azure:empty azure:signing touchid:azure mac:add:azure add:digitalocean add:digitalocean:checked add:digitalocean:key add:digitalocean:confirm add:digitalocean:done digitalocean:empty touchid:digitalocean mac:add:digitalocean add:sign add:sign:confirm add:sign:done add:confirm add:confirm:one guide:open mac:add:sign add:result add:many passkey:add phone:add backup backup:start backup:found backup:several key key:NAME times:NAME users:NAME openonly:NAME untillocked:NAME remove:KEY:SERVER move:KEY:SERVER refused:KEY cancelled:KEY server server:NAME servers:search servers:search:TEXT"
     }
     return nil
 }

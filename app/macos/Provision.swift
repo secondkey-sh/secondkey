@@ -52,10 +52,23 @@ enum Program {
         }
     }
 
+#if PROBE
+    // With made-up keys the installed command is not run: the drawing tool's answer for these
+    // arguments, or that there is none.
+    static func madeUp(_ args: [String]) -> (ok: Bool, out: String)? {
+        guard let answers = probeMadeUp else { return nil }
+        if let out = answers[args.joined(separator: " ")] { return (true, out) }
+        return (false, "Not asked: the keys in this picture are made up.")
+    }
+#endif
+
     // Runs `secondkey ARGS` as you, with no terminal: ssh cannot ask for a password or about an
     // unknown host key, so such a server fails and is left to Terminal.
     // A secret the command needs goes in input, to its standard input, never in args.
     static func run(_ args: [String], socket: String, timeout: TimeInterval = 180, input: String? = nil) async -> (ok: Bool, output: String) {
+#if PROBE
+        if let said = madeUp(args) { return (said.ok, said.out) }
+#endif
         guard FileManager.default.isExecutableFile(atPath: installed) else {
             return (false, ProvisionError.notInstalled.localizedDescription)
         }
@@ -109,6 +122,9 @@ enum Program {
     // the app quits, since nothing would hear its answer.
     static func runSplit(_ args: [String], socket: String, timeout: TimeInterval, endAtQuit: Bool = false,
                          onErrLine: @escaping @Sendable (String) -> Void) async -> (ok: Bool, out: String, err: String) {
+#if PROBE
+        if let said = madeUp(args) { return (said.ok, said.ok ? said.out : "", said.ok ? "" : said.out) }
+#endif
         guard FileManager.default.isExecutableFile(atPath: installed) else {
             return (false, "", ProvisionError.notInstalled.localizedDescription)
         }
@@ -467,6 +483,9 @@ extension Store {
 // asks the server itself which key it then sees.
 enum SSHConfig {
     static func alias(address: String, port: Int, not skip: String) -> String? {
+#if PROBE
+        if probeMadeUp != nil { return nil }
+#endif
         let path = (NSHomeDirectory() as NSString).appendingPathComponent(".ssh/config")
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         return alias(address: address, port: port, not: skip, in: text)

@@ -128,7 +128,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 let before = last[k.name]
                 let newRequest = k.allWaiting.contains { w in !(before?.allWaiting.contains { $0.id == w.id } ?? false) }
                 if k.touchId == "next", newRequest {
-                    post("Approve \(k.name) on the phone",
+                    post("Approve \(k.name) with a passkey",
                          "This approval also sets up Touch ID for \(k.name).")
                 }
                 if before?.touchId == "next", k.touchId == "ready" {
@@ -405,11 +405,11 @@ struct More: View {
 func approveOnText(_ a: ApproveOn) -> String {
     switch a {
     case .auto:
-        return "While this Mac is in use, the Touch ID window opens here and the phone is notified after 30 seconds. "
-            + "When away, the phone is notified at once."
+        return "While this Mac is in use, the Touch ID window opens here and a notification follows after 30 seconds. "
+            + "When away, the notification is sent at once."
     case .mac:
-        return "The Touch ID window opens here. The phone is notified if the request still waits after 30 seconds."
+        return "The Touch ID window opens here. A notification is sent if the request still waits after 30 seconds."
     case .phone:
-        return "The phone is notified at once. The Touch ID window opens only from the menu."
+        return "A notification is sent at once. The Touch ID window opens only from the menu."
     }
 }

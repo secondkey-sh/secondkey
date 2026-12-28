@@ -9,7 +9,7 @@ import SwiftUI
 // A key's state on another Mac, in words.
 @MainActor
 func macKeyState(_ k: AgentMacKey, _ store: Store) -> String {
-    guard k.isUnlocked else { return k.ready == true ? "Locked" : "Locked · next unlock is approved on the phone" }
+    guard k.isUnlocked else { return k.ready == true ? "Locked" : "Locked · next unlock is approved with a passkey" }
     var s = "Unlocked · \(formatLeft(store.secondsLeft(k))) left"
     let programs = k.programs ?? []
     if programs.count > 1 { s += " · \(programs.count) programs" } else if let p = programs.first { s += " · \(p)" }
@@ -49,7 +49,7 @@ struct OtherMacPane: View {
             }
             if !mac.allowed {
                 Callout(systemImage: "hourglass", tint: .orange,
-                        text: "Setup is not finished. On the phone, open that Mac's approval site, go to Passkeys, and allow "
+                        text: "Setup is not finished. Open that Mac's approval site, go to Passkeys, and allow "
                         + "\"\(mac.agent ?? "this Mac")\" if it shows the code \(code).")
             } else if !mac.reached {
                 Callout(systemImage: "exclamationmark.triangle.fill", tint: .orange,
@@ -141,7 +141,7 @@ struct OtherRequestRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !request.ready {
-                    Text(Words.phoneFirst)
+                    Text(Words.passkeyFirst)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

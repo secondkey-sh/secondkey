@@ -33,8 +33,8 @@ const doUsage = `usage: secondkey digitalocean add [NAME]
 
 add keeps a DigitalOcean API token under a key in this Mac's chip (NAME, or digitalocean). It
 asks for the token, or reads it as one line from standard input. The steps: DigitalOcean is
-asked which team the token is for, the policy (with sudo, once), the key (confirmed on your
-phone), and then the token is stored.
+asked which team the token is for, the policy (with sudo, once), the key (confirmed with your
+passkey), and then the token is stored.
 
 doctl runs the doctl command with its calls going through SecondKey: secondkey doctl compute
 droplet list. run does the same for any command that calls DigitalOcean's API: secondkey

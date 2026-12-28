@@ -390,7 +390,7 @@ func refusedText(home string, r *Refusal) string {
 	add := TrustCommand(home)
 	switch r.Code {
 	case wire.RefusedNoList:
-		return "this Mac has no list of passkeys it accepts approvals from, so it unlocks nothing. At the Mac, run: " + add + "  and compare each code with the phone"
+		return "this Mac has no list of passkeys it accepts approvals from, so it unlocks nothing. At the Mac, run: " + add + "  and compare each code with the approval site's Passkeys page"
 	case wire.RefusedUnknown:
 		if strings.Contains(r.Why, "Face ID on the phone") {
 			return "the approval was made with Face ID on an iPhone that this Mac no longer accepts, so the key stays locked: the passkey that allowed it is off this Mac's list. If the phone is yours, allow it again on the Passkeys page, then run here: " + add + "  and compare its code with the one its SecondKey app shows"
@@ -401,7 +401,7 @@ func refusedText(home string, r *Refusal) string {
 		if strings.Contains(r.Why, "Touch ID") {
 			return "the approval was made with Touch ID on a Mac that this Mac does not accept, so the key stays locked. If that Mac is yours, run here: " + add + "  and compare its code with the one its SecondKey app shows in Settings. If it is not, somebody else approved this unlock: look at the Passkeys page"
 		}
-		return "the approval was signed by a passkey this Mac does not accept, so the key stays locked. If the passkey is yours, run at the Mac: " + add + "  and compare its code with the phone. If it is not, somebody else approved this unlock: look at the Passkeys page"
+		return "the approval was signed by a passkey this Mac does not accept, so the key stays locked. If the passkey is yours, run at the Mac: " + add + "  and compare its code with the approval site's Passkeys page. If it is not, somebody else approved this unlock: look at the Passkeys page"
 	case wire.RefusedNoProof:
 		return "the approval service said the unlock was approved but sent no passkey signature, and this Mac unlocks only on a signature it can check. Upgrade the approval service to the version on this Mac, then ask again"
 	case wire.RefusedSignature:

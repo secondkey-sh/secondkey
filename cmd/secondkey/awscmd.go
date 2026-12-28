@@ -27,7 +27,7 @@ const awsUsage = `usage: secondkey aws add [NAME] [--region REGION] [--role ROLE
 add keeps an access key of an IAM user under a key in this Mac's chip (NAME, or aws). It asks
 for the access key, or reads its two lines (the id, then the secret) from standard input. The
 steps: AWS is asked which account the access key is for, the policy (with sudo, once), the key
-(confirmed on your phone), and then the access key is stored. With --role the aws command acts
+(confirmed with your passkey), and then the access key is stored. With --role the aws command acts
 as that role, not as the user.
 
 credentials is what the aws command runs to get credentials (credential_process): they come

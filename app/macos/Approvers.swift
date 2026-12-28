@@ -486,7 +486,7 @@ struct ApproverLine<Actions: View, Notes: View>: View {
     }
 }
 
-// What is left before this Mac's Touch ID approves anything: a passkey allows it, on the phone.
+// What is left before this Mac's Touch ID approves anything: a passkey allows it, on the approval site.
 struct TouchIDSetupSheet: View {
     @EnvironmentObject var store: Store
     @ObservedObject var sheets: ApproverSheets
@@ -495,12 +495,15 @@ struct TouchIDSetupSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Finish Touch ID setup").font(.title3.weight(.semibold))
             VStack(alignment: .leading, spacing: 10) {
-                Step(n: 1) { Text("On your phone, open the approval site and go to Passkeys.") }
+                Step(n: 1) {
+                    Text("Open the approval site and go to Passkeys.")
+                    Button("Open Approval Site") { store.openSite() }.controlSize(.small).disabled(store.site == nil)
+                }
                 Step(n: 2) {
                     Text("Under Touch ID on the Mac, check that all five groups of this code match:")
                     CodeLine(store.touchID?.code ?? "", large: true)
                 }
-                Step(n: 3) { Text("Tap Allow with passkey. Touch ID cannot approve until then.") }
+                Step(n: 3) { Text("Choose Allow with Passkey. Touch ID cannot approve until then.") }
             }
             HStack {
                 Spacer()
@@ -544,12 +547,12 @@ struct OtherMacSetupSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Approve requests from \(row.shown)").font(.title3.weight(.semibold))
             VStack(alignment: .leading, spacing: 10) {
-                Step(n: 1) { Text("On your phone, open that Mac's approval site and go to Passkeys.") }
+                Step(n: 1) { Text("Open that Mac's approval site and go to Passkeys.") }
                 Step(n: 2) {
                     Text("Under Touch ID on the Mac, find \(row.agent.map { "\u{201C}\($0)\u{201D}" } ?? "this Mac") and check that it shows this Mac's code:")
                     CodeLine(code, large: true)
                 }
-                Step(n: 3) { Text(row.allowed ? "Tap Allow with passkey. Already done." : "Tap Allow with passkey.") }
+                Step(n: 3) { Text(row.allowed ? "Choose Allow with Passkey. Already done." : "Choose Allow with Passkey.") }
                 Step(n: 4) {
                     Text("On that Mac, run this in Terminal and answer y to the same code:")
                     HStack(spacing: 8) { CommandText("sudo secondkey trust add") }

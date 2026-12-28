@@ -44,12 +44,18 @@ enum Services {
     // Whether the installed set-up script has the service command (newer than the app's first
     // versions). Read from the file, which is readable by everyone.
     static var scriptControls: Bool {
-        (try? String(contentsOfFile: script, encoding: .utf8))?.contains("service start|stop|restart") ?? false
+#if PROBE
+        if probeMadeUp != nil { return true }
+#endif
+        return (try? String(contentsOfFile: script, encoding: .utf8))?.contains("service start|stop|restart") ?? false
     }
 
     // launchctl print answers without root for a system job.
     static func read() async -> [ServiceInfo] {
-        await withCheckedContinuation { cont in
+#if PROBE
+        if probeMadeUp != nil { return names.enumerated().map { ServiceInfo(name: $1, installed: true, running: true, pid: 411 + $0) } }
+#endif
+        return await withCheckedContinuation { cont in
             DispatchQueue.global().async {
                 let out = names.map { name -> ServiceInfo in
                     let plist = "/Library/LaunchDaemons/dev.secondkey.\(name).plist"

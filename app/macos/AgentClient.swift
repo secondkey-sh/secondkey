@@ -605,6 +605,9 @@ struct AgentClient {
 
     // The reply's JSON, not yet read.
     func callRaw(_ req: AgentRequest, timeout: Int = 30) throws -> Data {
+#if PROBE
+        if probeMadeUp != nil { throw AgentError.unreachable(path: path, why: "the keys are made up") }
+#endif
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw AgentError.unreachable(path: path, why: errnoText()) }
         defer { close(fd) }

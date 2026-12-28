@@ -531,12 +531,12 @@ func (a *KeyAgent) otherChallenge(o otherRequest, want string) AgentReply {
 	}
 	intent := wire.ApproveIntent("approve", r.ID, wire.RequestHash(facts), dur, nil)
 	ch, err := touchIDChallengeFor(o.l.c, "/v1/approvals/"+r.ID+"/touchid/challenge", dur, full, intent,
-		"the broker asked Touch ID to sign something other than the request it showed; approve it on your phone instead")
+		"the broker asked Touch ID to sign something other than the request it showed; approve it with a passkey instead")
 	if err != nil {
 		return AgentReply{Error: err.Error()}
 	}
 	if len(ch.Ephemeral) > 0 && (wire.TouchIDBoxKey(ch.Ephemeral) != nil || len(v.Recipient) != sealbox.PublicKeySize) {
-		return AgentReply{Error: "the broker sent a damaged Touch ID copy; approve on your phone"}
+		return AgentReply{Error: "the broker sent a damaged Touch ID copy; approve with a passkey"}
 	}
 	users := r.User
 	if u, err := wire.ParseKeyUsers(r.User); err == nil {
@@ -607,7 +607,7 @@ func (a *KeyAgent) otherApprove(o otherRequest, intent string, nonce, sig, share
 	signed, err := wire.ParseIntent(intent)
 	asked, aerr := time.ParseDuration(r.Duration)
 	if err != nil || aerr != nil || signed.Action != "approve" || signed.Request != r.ID || signed.Only || signed.Duration > asked {
-		return AgentReply{Error: "Touch ID signed something other than this request; approve it on your phone instead"}
+		return AgentReply{Error: "Touch ID signed something other than this request; approve it with a passkey instead"}
 	}
 	body := wire.MacApproval{Proof: wire.Proof{Intent: intent, Nonce: nonce, Local: &wire.LocalAssertion{PublicKey: st.PublicKey, Signature: sig}}}
 	if len(shared) > 0 {

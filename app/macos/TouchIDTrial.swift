@@ -34,6 +34,27 @@ struct TouchIDGlyph: NSViewRepresentable {
     }
 }
 
+// The fingerprint where a window shows it. In the app that is Apple's view, always.
+// DRAWING TOOL ONLY (-D PROBE, .claude/skills/app-ui and the view tests): Apple's view draws
+// nothing offscreen, so a picture gets the system's fingerprint symbol in its place. It takes no
+// touch and is in no build of the app.
+struct TouchIDMark: View {
+    let la: LAContext
+    var size: NSControl.ControlSize = .regular
+    var made: ((TouchIDGlyphHost) -> Void)?
+
+    var body: some View {
+#if PROBE
+        Image(systemName: "touchid")
+            .font(.system(size: size == .small ? 22 : 34, weight: .light))
+            .foregroundStyle(Color(nsColor: .systemPink))
+            .accessibilityHidden(true)
+#else
+        TouchIDGlyph(la: la, size: size, made: made)
+#endif
+    }
+}
+
 final class TouchIDGlyphHost: NSView {
     let la: LAAuthenticationView
 
@@ -120,11 +141,11 @@ struct TouchIDTrialView: View {
             Text("A sample request. No key is used and nothing is approved. Touch the sensor when the fingerprint appears.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
-                TouchIDGlyph(la: t.la, size: t.size, made: { t.host = $0 }).id(t.number)
+                TouchIDMark(la: t.la, size: t.size, made: { t.host = $0 }).id(t.number)
                     .border(Color.red.opacity(0.4))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.said).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text("Deny rejects the request. Closing this window leaves it waiting for the phone.")
+                    Text("Deny rejects the request. Closing this window leaves it waiting.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

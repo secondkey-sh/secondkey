@@ -102,9 +102,9 @@ func approveForCmd(args []string) error {
    sudo secondkey admin agent add %s '%s'
 
 2. Here, in the SecondKey app, Settings: turn on "Approve unlocks on this Mac with Touch ID" if it
-   is off. It shows a code. On your phone, open that Mac's approval page, Passkeys: under
-   "Touch ID on the Mac" it shows %s with a code. If it is the same code, all five groups, tap
-   Allow with passkey. If one of them shows only three groups, it runs an older SecondKey: update
+   is off. It shows a code. Open that Mac's approval site and go to Passkeys: under
+   "Touch ID on the Mac" it shows %s with a code. If it is the same code, all five groups,
+   choose Allow with Passkey. If one of them shows only three groups, it runs an older SecondKey: update
    that Mac first.
 
 3. On the Mac with that broker again:

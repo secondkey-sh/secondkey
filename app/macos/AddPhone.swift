@@ -14,6 +14,15 @@ enum Phone {
         Check.whole(s, "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
     }
 
+    // Step 4 of the sheet: a passkey allows the phone on the Passkeys page. On localhost that
+    // page opens on this Mac alone, so the step names the button and no code to scan.
+    static func allowStep(siteOnThisMac: Bool) -> String {
+        (siteOnThisMac
+            ? "On the approval site's Passkeys page (Open on This Mac), find the iPhone with the same code and choose Allow with Passkey. "
+            : "On the approval site's Passkeys page (scan the code on the right, or open it on this Mac), find the iPhone with the same code and choose Allow with Passkey. ")
+            + "Terminal confirms that the iPhone is added."
+    }
+
     // The command that pairs a phone called name, as root, in a terminal. Once the Mac accepts
     // the phone, `secondkey phone ready` follows there as you: for each key kept only with
     // passkeys it asks a one-minute unlock, during which the local agent makes the phone's copy.
@@ -49,7 +58,7 @@ struct AddPhoneSheet: View {
             Text("Add an iPhone").font(.title3.weight(.semibold))
             if store.accepts.isEmpty {
                 Label("Add a passkey first: one is needed to allow an iPhone. "
-                    + "In Terminal: sudo /Library/SecondKey/setup.sh add-phone",
+                    + "In Terminal: sudo /Library/SecondKey/setup.sh add-passkey",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else {
@@ -73,13 +82,12 @@ struct AddPhoneSheet: View {
                                 .buttonStyle(.borderedProminent)
                                 .disabled(!Phone.validName(name) || taken)
                         }
-                        Step(n: 2) { Text("On your iPhone, open the SecondKey app and scan the code in the Terminal window. The iPhone must be able to reach this Mac.") }
+                        Step(n: 2) { Text("On the iPhone, open the SecondKey app and scan the code in the Terminal window.") }
                         Step(n: 3) {
                             Text("Terminal and the app each show a five-group code. If the codes match, answer y.")
                         }
                         Step(n: 4) {
-                            Text("On the approval site's Passkeys page (scan the code on the right), find the iPhone with the same code and tap Allow with passkey. "
-                                + "Terminal confirms that the iPhone is added.")
+                            Text(Phone.allowStep(siteOnThisMac: store.siteOnThisMac))
                         }
                         Step(n: 5) {
                             Text("For each key kept only with passkeys, Terminal requests a one-minute unlock. "
@@ -91,10 +99,15 @@ struct AddPhoneSheet: View {
                         // holds the pairing's secret. This one is only the page's address.
                         VStack(spacing: 6) {
                             Text("For step 4").font(.caption.weight(.semibold))
-                            QRCode(text: site + "/passkeys").accessibilityLabel("QR code for the Passkeys page of the approval site")
-                            Text("The Passkeys page. Scan with the iPhone's Camera, not the SecondKey app.")
-                                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true).frame(width: 150)
+                            // On localhost no phone opens the page: it is opened here.
+                            if !ConfirmGuide.isLocal(site) {
+                                QRCode(text: site + "/passkeys").accessibilityLabel("QR code for the Passkeys page of the approval site")
+                                Text("The Passkeys page. Scan with the iPhone's Camera, not the SecondKey app.")
+                                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true).frame(width: 150)
+                            } else {
+                                Text("The Passkeys page").font(.caption).foregroundStyle(.secondary)
+                            }
                             Button("Open on This Mac") { store.openSite() }.controlSize(.small)
                         }
                     }

@@ -5,6 +5,13 @@ import UserNotifications
 
 // What the app knows, refreshed from the local agent. The agent is the only source: the app
 // keeps nothing on disk and changes nothing in ~/.secondkey.
+#if PROBE
+// Set by the drawing tool (.claude/skills/app-ui) when the keys are made up: what the installed
+// secondkey would say, by its arguments. While it is set nothing of this Mac is asked or read:
+// no agent's socket, no installed command, no service, so that a picture shows nothing real.
+nonisolated(unsafe) var probeMadeUp: [String: String]?
+#endif
+
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var keys: [AgentKey] = []
@@ -316,9 +323,10 @@ final class Store: ObservableObject {
         probing = true
         take(rep)
         notify = rep.notify
-        (agentName, broker, problem, loaded, readAt) = (rep.agent, rep.broker, nil, true, Date())
+        (agentName, broker, agentPubkey, problem, loaded, readAt) = (rep.agent, rep.broker, rep.pubkey, nil, true, Date())
     }
     func probeTouchID(_ t: AgentTouchID?) { touchID = t }
+    func probeSite(_ s: String?) { site = s }
     func probeOthers(_ o: [AgentOther]) { others = o; keys = [] }
     func probeOthersOnly(_ o: [AgentOther]) { others = o }
     func probeMacs(_ m: [AgentMac], _ a: [AgentApproved]) { macs = m; approved = a }
@@ -458,6 +466,9 @@ final class Store: ObservableObject {
     }
 
     private func readInfo() async {
+#if PROBE
+        if probing { return }
+#endif
         let c = client
         guard let rep = await offPool({ try? c.call(AgentRequest(op: "info")) }),
               rep.error == nil

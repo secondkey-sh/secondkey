@@ -94,6 +94,13 @@ enum TouchID {
 // the window: started earlier, macOS would show its own prompt instead, and the wait means a
 // touch already on its way when the window appeared does not count.
 @MainActor
+enum TouchIDWords {
+    // The button that closes the window without an answer. The request stays waiting for
+    // whatever else approves: the approval site, another Mac, an iPhone. Not "for the phone":
+    // a set-up on this Mac only has none.
+    static let leave = "Leave Waiting"
+}
+
 final class TouchIDWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     // The touch the window waits for, to end it when the window closes.
@@ -451,7 +458,7 @@ struct TouchIDPromptView: View {
 
     private var touch: some View {
         HStack(spacing: 14) {
-            TouchIDGlyph(la: attempt.la, made: { attempt.glyph = $0 }).id(attempt.number)
+            TouchIDMark(la: attempt.la, made: { attempt.glyph = $0 }).id(attempt.number)
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.touchIDSigning ? "Approving…" : attempt.listening ? "Touch ID to approve"
                      : attempt.fetching.map { "Asking for \(formatDuration(parseGoDuration($0) ?? 0))…" }
@@ -481,7 +488,7 @@ struct TouchIDPromptView: View {
                 .disabled(attempt.fetching != nil)
                 .keyboardShortcut(.defaultAction)
             }
-            Button(prompt.mac.map { "Leave for \($0) or the Phone" } ?? "Leave for the Phone") { store.leaveTouchID() }
+            Button(TouchIDWords.leave) { store.leaveTouchID() }
                 .keyboardShortcut(.cancelAction)
         }
     }

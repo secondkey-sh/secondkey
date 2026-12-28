@@ -1,9 +1,9 @@
 # SecondKey
 
-> Lets an AI agent use SSH on a person's servers only while they approve it with a passkey on their iPhone. The SSH key lives in the Mac's Secure Enclave.
+> Lets an AI agent use SSH on a person's servers only while they approve it. The SSH key lives in the Mac's Secure Enclave and works only after an approval: with a passkey on an iPhone or on the Mac, with Touch ID on a Mac, or with Face ID in the SecondKey iPhone app. Keys can also be for a git host, an AWS account, an Azure tenant or a DigitalOcean team, or sign files. A prototype, not security reviewed.
 
-- [Instructions for AI agents](https://secondkey.secondstack.ai/agent.md): set up, bring servers in from ssh config, add and remove keys, uninstall, troubleshooting
-- [Quickstart for people](https://secondkey.secondstack.ai/quickstart.html)
-- [User guide](https://secondkey.secondstack.ai/guide.html): the Mac app, keys, one key or several, servers, importing from ssh config (secondkey import), where servers are written down (secondkey servers), unlocking (secondkey ssh, lock all), phones and the Mac's list of passkeys, notifications, install and update, what it protects against, commands
+- [Instructions for AI agents](https://secondkey.secondstack.ai/agent.md): what an agent may and may not do, set up (on the iPhone with Tailscale, or on the Mac only), using a key over MCP or the shell, adding servers and keys, keys for git, AWS, Azure and DigitalOcean and for signing files, removing keys, uninstall, troubleshooting
+- [Quickstart for people](https://secondkey.secondstack.ai/quickstart.html): install, the setup step by step, a first approved login, connecting Claude Code or Codex
+- [User guide](https://secondkey.secondstack.ai/guide.html): the Mac app, keys, one key or several, servers, importing from ssh config (secondkey import), where servers are written down (secondkey servers), unlocking (secondkey ssh, lock all), approving with Touch ID, from another Mac and in the iPhone app, AWS, Azure, DigitalOcean, signing files, phones and the Mac's list of passkeys, notifications, install and update, what it protects against, commands
 - [Architecture](https://secondkey.secondstack.ai/architecture.html): the parts, what each holds, an unlock step by step
 - [Privacy](https://secondkey.secondstack.ai/privacy.html): what SecondKey collects (nothing), what the relay is told, and who else handles data

@@ -447,7 +447,7 @@ func adminMoveServer(path, from, server, to string, rpc rpcFunc) error {
 // keyMoveServer is `key move-server FROM SERVER [--to KEY] [--via H] [--force]`: SERVER stops
 // using key FROM and gets a key of its own, or KEY. In order: FROM's line comes off SERVER with
 // your own ssh, root moves the server in the policy, the local agent makes the new key, you
-// confirm it on the phone, and its line goes on SERVER with your own ssh. Run again, it goes on
+// confirm it with a passkey, and its line goes on SERVER with your own ssh. Run again, it goes on
 // from where it stopped.
 func keyMoveServer(f *client.Front, args []string, force bool) error {
 	usage := errors.New("usage: secondkey key move-server FROM SERVER [--to KEY] [--via SSH-HOST] [--force]")
@@ -551,7 +551,7 @@ func keyMoveServer(f *client.Front, args []string, force bool) error {
 		if err := agentErr(rep, err); err != nil {
 			return fmt.Errorf("key %s: %w", to, err)
 		}
-		fmt.Printf("key %s: made in this Mac's chip; code to compare on your phone: %s\n", to, wire.KeyCode(rep.Fingerprint))
+		fmt.Printf("key %s: made in this Mac's chip; code to compare on the approval site: %s\n", to, wire.KeyCode(rep.Fingerprint))
 		if keys, err = f.Sync(); err != nil {
 			return err
 		}
@@ -559,7 +559,7 @@ func keyMoveServer(f *client.Front, args []string, force bool) error {
 	}
 	if tk != nil && tk.Status == "unconfirmed" {
 		if !isTerminal(os.Stdin) {
-			fmt.Printf("Confirm key %s on your phone (code %s), then run again: %s\n", to, wire.KeyCode(tk.Fingerprint), again)
+			fmt.Printf("Confirm key %s on the approval site (code %s), then run again: %s\n", to, wire.KeyCode(tk.Fingerprint), again)
 			return nil
 		}
 		if err := waitConfirmed(f, &wire.ImportPlan{Keys: []wire.ImportKey{{Name: to}}}, again); err != nil {

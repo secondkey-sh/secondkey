@@ -99,7 +99,7 @@ func (c *Core) macRequestLocked(approver, id string) (*Req, *TouchID, int, error
 	return r, t, 0, nil
 }
 
-const macNotReady = "this key's password is kept only with passkeys, and this Mac gets its copy at the key's next unlock: approve this one on your phone"
+const macNotReady = "this key's password is kept only with passkeys, and this Mac gets its copy at the key's next unlock: approve this one with a passkey"
 
 // approvalsLocked lists the requests of other Macs that wait, for approver's Mac to show.
 func (c *Core) approvalsLocked(approver string) wire.ApprovalList {
@@ -274,7 +274,7 @@ func (c *Core) macChallenge(approver, id string, body []byte) (int, any) {
 	}
 	if held, _ := c.macCopyLocked(c.st.Keys[r.Key], approver, t); held != nil {
 		if n.ephemeral, err = sealbox.P256Ephemeral(held); err != nil {
-			return 500, errBody("this Mac's copy of key %q is damaged; approve on your phone", r.Key)
+			return 500, errBody("this Mac's copy of key %q is damaged; approve with a passkey", r.Key)
 		}
 	}
 	c.macNonces[macNonceKey(r.ID, approver)] = n

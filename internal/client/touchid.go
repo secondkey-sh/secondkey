@@ -245,7 +245,7 @@ func touchIDChallengeFor(c *Client, path string, dur, asked time.Duration, want,
 	}
 	if ch.Intent != want {
 		if in, err := wire.ParseIntent(ch.Intent); err == nil && dur != asked && in.Duration == asked {
-			return nil, errors.New("the broker cannot approve for a shorter time yet; pick the time asked, or approve on your phone")
+			return nil, errors.New("the broker cannot approve for a shorter time yet; pick the time asked, or approve on the approval site")
 		}
 		return nil, errors.New(other)
 	}
@@ -407,14 +407,14 @@ func (a *KeyAgent) touchIDChallenge(id, want string) AgentReply {
 	}
 	intent := wire.ApproveIntent("approve", id, wire.RequestHash(askedFacts(&asked)), dur, nil)
 	ch, err := touchIDChallengeFor(a.c, "/v1/requests/"+id+"/touchid/challenge", dur, full, intent,
-		"the broker asked Touch ID to sign something other than this request; approve it on your phone instead")
+		"the broker asked Touch ID to sign something other than this request; approve it with a passkey instead")
 	if err != nil {
 		return AgentReply{Error: err.Error()}
 	}
 	// Any P-256 key: the chip's answer goes only to this agent, and opens nothing but a copy
 	// the agent locked itself.
 	if len(ch.Ephemeral) > 0 && wire.TouchIDBoxKey(ch.Ephemeral) != nil {
-		return AgentReply{Error: "the broker sent a damaged Touch ID copy; approve on your phone"}
+		return AgentReply{Error: "the broker sent a damaged Touch ID copy; approve with a passkey"}
 	}
 	st, err := loadTouchID(a.c.Home)
 	if err != nil || st == nil || !bytes.Equal(st.PublicKey, list.Local.PublicKey) || !bytes.Equal(st.BoxKey, list.Local.BoxKey) {
